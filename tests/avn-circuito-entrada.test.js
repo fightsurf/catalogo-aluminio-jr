@@ -12,12 +12,13 @@ function trecho(inicio, fim) {
   return source.slice(start, end);
 }
 
-function entrada() {
+function entrada({unificada=false}={}) {
   const elements = new Map(), clicks = {normal: 0, retomar: 0, legado: 0};
   let preview = true, inserted = 0;
   const criar = () => ({disabled: false, hidden: false,
     click() {if (!this.disabled) this.onclick?.();}});
   const normal = criar(), retomar = criar(), selectDia = criar();
+  normal.dataset = {execucaoUnificada: String(unificada)};
   normal.onclick = () => {clicks.normal++;};
   retomar.onclick = () => {clicks.retomar++;};
   retomar.hidden = true;
@@ -42,6 +43,15 @@ function entrada() {
     button: elements.get('iniciarCircuitoWeb'),
     setPreview: value => {preview = value;}, get inserted() {return inserted;}};
 }
+
+test('entrada unificada não injeta um segundo botão nem abre configuração legada', () => {
+  const h = entrada({unificada:true});
+  h.instalar();
+  assert.equal(h.inserted,0);
+  assert.equal(h.button,undefined);
+  h.normal.click();
+  assert.deepEqual(h.clicks,{normal:1,retomar:0,legado:0});
+});
 
 test('botão de circuito do Montador inicia o fluxo Web corrigido sem abrir configuração legada', () => {
   const h = entrada();

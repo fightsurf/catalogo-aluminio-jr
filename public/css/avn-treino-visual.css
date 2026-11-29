@@ -171,82 +171,235 @@ body[data-page="treinar"] .avn-dialog-execucao .btn.primary{
  font-weight:800;
 }
 body[data-page="treinar"] .avn-exec-launch small{flex:1;min-width:180px;color:#c9c4b5!important;line-height:1.5}
+/* O espaço do modal é dividido entre controles e mídia flexível, sem cortar os botões. */
 body[data-page="treinar"] .avn-dialog-execucao{
- border:1px solid #454545;border-radius:24px;background:#111;color:#fff;
- width:min(920px,calc(100vw - 22px));max-width:none;
- max-height:94vh;max-height:94dvh;padding:clamp(14px,3vw,26px);
- overflow-x:hidden;overflow-y:auto;box-shadow:0 16px 100px #000c;
+ border:1px solid #454545;border-radius:22px;background:#111;color:#fff;
+ width:min(960px,calc(100vw - 20px));max-width:none;
+ height:min(820px,calc(100vh - 20px));height:min(820px,calc(100dvh - 20px));
+ max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);
+ padding:clamp(10px,2vw,20px);margin:auto;overflow:hidden;
+ box-shadow:0 16px 100px #000c;
 }
+body[data-page="treinar"] .avn-dialog-execucao[open]{display:flex;flex-direction:column}
 body[data-page="treinar"] .avn-dialog-execucao::backdrop{background:#000d}
+body[data-page="treinar"]:has(.avn-dialog-execucao[open]){overflow:hidden}
+body[data-page="treinar"] .avn-dialog-execucao [hidden],
+body[data-page="treinar"] .avn-exec-launch [hidden]{display:none!important}
 body[data-page="treinar"] .avn-dialog-execucao .web-modal-header{
- display:flex;justify-content:space-between;gap:14px;align-items:start;
+ display:flex;flex:0 0 auto;justify-content:space-between;gap:8px;align-items:start;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-modal-header small{color:#ffc400!important;letter-spacing:.06em;font-weight:800}
-body[data-page="treinar"] .avn-dialog-execucao .web-modal-header h2{font-size:clamp(20px,3vw,29px);margin:5px 0 8px}
-body[data-page="treinar"] .avn-dialog-execucao .web-modal-header span{color:#ddd;font-size:13px}
-body[data-page="treinar"] .avn-dialog-execucao .web-progress{height:8px;background:#393939;border-radius:40px;overflow:hidden;margin:18px 0}
-body[data-page="treinar"] .avn-dialog-execucao .web-progress div{height:100%;background:#ffc400;border-radius:40px;transition:width .2s}
-body[data-page="treinar"] .avn-dialog-execucao .web-choose{
- display:grid;gap:8px;font-weight:700;font-size:13px;margin-bottom:18px;
+body[data-page="treinar"] .avn-dialog-execucao .web-modal-header>div{min-width:0;flex:1}
+body[data-page="treinar"] .avn-dialog-execucao .web-modal-header small{
+ color:#ffc400!important;letter-spacing:.04em;font-size:11px;font-weight:800;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-modal-header h2{
+ font-size:clamp(18px,2.6vw,27px);line-height:1.2;margin:3px 0 4px;
+ overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-modal-header span{color:#ddd;font-size:12px;line-height:1.35}
+body[data-page="treinar"] .avn-dialog-execucao #webTempoTotal{font-variant-numeric:tabular-nums}
+body[data-page="treinar"] .avn-dialog-execucao #webFechar{
+ flex:0 0 40px;width:40px;min-height:40px;padding:0;font-size:25px;line-height:1;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-progress{
+ flex:0 0 5px;height:5px;background:#393939;border-radius:40px;overflow:hidden;margin:9px 0;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-progress div{
+ height:100%;background:#ffc400;border-radius:40px;transition:width .2s;
 }
 body[data-page="treinar"] .avn-dialog-execucao .web-focus{
- background:#202020;border:1px solid #373737;border-radius:20px;
- display:grid;grid-template-columns:minmax(250px,42%) minmax(0,1fr);align-items:center;gap:20px;padding:18px;
+ flex:1 1 0;min-height:0;min-width:0;background:#202020;border:1px solid #373737;border-radius:18px;
+ display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);align-items:stretch;gap:14px;padding:14px;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-focus h3{font-size:clamp(19px,2.8vw,25px);margin:6px 0}
-body[data-page="treinar"] .avn-dialog-execucao .web-focus small{color:#ffc400!important;font-weight:750}
-body[data-page="treinar"] .avn-dialog-execucao .web-focus p{color:#c9c9c9!important;font-size:14px;line-height:1.5}
+body[data-page="treinar"] .avn-dialog-execucao .web-details{
+ min-height:0;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:10px;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-instructions{min-width:0;flex:0 0 auto}
+body[data-page="treinar"] .avn-dialog-execucao .web-instructions h3{
+ font-size:clamp(19px,2.8vw,30px);line-height:1.15;margin:3px 0 5px;overflow-wrap:anywhere;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-instructions small{color:#ffc400!important;font-size:12px;font-weight:750}
+body[data-page="treinar"] .avn-dialog-execucao .web-instructions p{
+ color:#c9c9c9!important;font-size:13px;line-height:1.35;margin:0;overflow-wrap:anywhere;
+}
 body[data-page="treinar"] .avn-dialog-execucao .web-media{
- display:grid;place-items:center;border-radius:17px;background:#fff;aspect-ratio:1;min-height:250px;overflow:hidden;
+ display:grid;place-items:center;border-radius:14px;background:#fff;min-height:0;min-width:0;overflow:hidden;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-media .thumb-frame{width:100%;height:100%;aspect-ratio:1}
-body[data-page="treinar"] .avn-dialog-execucao .web-media .thumb{width:100%;height:100%;max-height:360px;object-fit:contain}
+body[data-page="treinar"] .avn-dialog-execucao .web-media .thumb-frame,
+body[data-page="treinar"] .avn-dialog-execucao .web-media .thumb{
+ width:100%;height:100%;min-height:0;max-height:100%;object-fit:contain;aspect-ratio:auto;
+}
 body[data-page="treinar"] .avn-dialog-execucao .web-fields{
- display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0 14px;
+ display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:0;
 }
 body[data-page="treinar"] .avn-dialog-execucao .web-fields label{
- display:grid;gap:7px;font-weight:700;font-size:13px;color:#d4d4d4;
+ min-width:0;display:grid;gap:4px;font-weight:700;font-size:11px;line-height:1.2;color:#d4d4d4;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-fields input,
+body[data-page="treinar"] .avn-dialog-execucao .web-fields select{
+ width:100%;min-width:0;min-height:42px;padding:6px 8px;font-size:16px;border-radius:9px;
 }
 body[data-page="treinar"] .avn-dialog-execucao .web-main-action{
- width:100%;padding:16px;font-size:19px;min-height:56px;
+ width:100%;padding:10px;font-size:16px;min-height:44px;line-height:1.2;
 }
 body[data-page="treinar"] .avn-dialog-execucao .web-rest{
- display:grid;justify-items:center;text-align:center;gap:10px;
- padding:26px 14px;border-radius:20px;background:#242015;border:1px solid #6e5626;margin:18px 0;
+ display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);align-items:center;gap:8px;
+ padding:11px;border-radius:15px;background:#242015;border:1px solid #6e5626;margin:0;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-rest span{color:#ffc400;font-size:13px;font-weight:800;letter-spacing:.15em}
-body[data-page="treinar"] .avn-dialog-execucao .web-rest strong{color:#fff;font-size:clamp(56px,9vw,92px);line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
-body[data-page="treinar"] .avn-dialog-execucao .web-rest p{color:#ded5c2!important}
-body[data-page="treinar"] .avn-dialog-execucao .web-rest .btn{min-height:50px;padding-inline:26px}
+body[data-page="treinar"] .avn-dialog-execucao .web-timed-exercise{background:#15291e;border-color:#3f7852}
+body[data-page="treinar"] .avn-dialog-execucao .web-clock{min-width:0;text-align:center;display:grid;gap:4px}
+body[data-page="treinar"] .avn-dialog-execucao .web-clock span{
+ color:#ffc400;font-size:11px;font-weight:800;line-height:1.2;letter-spacing:.035em;overflow-wrap:anywhere;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-clock strong{
+ color:#fff;font-size:clamp(46px,7.5vw,72px);line-height:1;letter-spacing:-.045em;font-variant-numeric:tabular-nums;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming{
+ min-width:0;display:grid;grid-template-columns:52px minmax(0,1fr);align-items:center;gap:8px;
+ border-left:1px solid #6a754e55;padding-left:8px;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming.web-upcoming-end{grid-template-columns:minmax(0,1fr)}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-media{
+ display:grid;place-items:center;width:52px;height:52px;overflow:hidden;border-radius:9px;background:#fff;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-media .thumb-frame,
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-media .thumb{
+ width:100%;height:100%;object-fit:contain;aspect-ratio:auto;min-width:0;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy{min-width:0;display:grid;gap:3px}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy small{
+ color:#d7d6b9!important;font-size:10px;line-height:1.15;font-weight:600;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy b{
+ color:#fff;font-size:13px;line-height:1.2;overflow-wrap:anywhere;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-rest>.btn{
+ grid-column:1/-1;min-height:40px;padding:7px 12px;font-size:13px;line-height:1.2;
+}
 body[data-page="treinar"] .avn-dialog-execucao .web-next{
- margin:18px 0;padding:18px;text-align:center;border:1px solid #4b4b4b;border-radius:18px;
+ margin:0;padding:12px;text-align:center;border:1px solid #4b4b4b;border-radius:14px;line-height:1.3;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-next p{color:#ccc!important;margin:8px 0 14px}
+body[data-page="treinar"] .avn-dialog-execucao .web-next p{color:#ccc!important;font-size:13px;margin:6px 0 8px}
 body[data-page="treinar"] .avn-dialog-execucao .web-footer{
- display:flex;flex-wrap:wrap;gap:9px;padding-top:18px;margin-top:18px;border-top:1px solid #373737;
+ flex:0 0 auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;
+ padding-top:10px;margin-top:10px;border-top:1px solid #373737;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-footer button{flex:1;min-width:130px}
+body[data-page="treinar"] .avn-dialog-execucao .web-footer button{
+ min-width:0;min-height:44px;padding:7px 6px;font-size:13px;line-height:1.2;overflow-wrap:normal;
+}
+body[data-page="treinar"] .avn-dialog-execucao #webPausar{
+ background:#443c1c!important;border-color:#8c7634!important;color:#fff4b6!important;
+}
 body[data-page="treinar"] .avn-dialog-execucao #webFinalizar{
  background:#254632!important;border-color:#46845a!important;color:#effff4!important;
 }
 body[data-page="treinar"] .avn-dialog-execucao #webCancelar{
  background:#53272b!important;border-color:#995053!important;color:#fff!important;
 }
-body[data-page="treinar"] .avn-dialog-execucao .web-save-hint{
- font-size:12px;line-height:1.6;color:#aaa!important;margin-top:14px;
+body[data-page="treinar"] .avn-dialog-execucao button:disabled{opacity:.38;cursor:not-allowed}
+body[data-page="treinar"] .avn-dialog-execucao .web-sync-row{
+ flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-height:0;
+}
+body[data-page="treinar"] .avn-dialog-execucao .web-sync{font-size:12px;line-height:1.3;color:#ddd;margin:6px 0 0}
+body[data-page="treinar"] .avn-dialog-execucao #webTentarSalvar{min-height:36px;font-size:12px;margin-top:5px;padding:6px 10px}
+body[data-page="treinar"] .avn-dialog-execucao .web-finished{
+ flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+ border-color:#46845a;background:#173021;padding:20px;
 }
 @media(max-width:620px){
  body[data-page="treinar"] .avn-exec-launch{display:grid}
  body[data-page="treinar"] .avn-exec-launch small{min-width:0}
- body[data-page="treinar"] .avn-dialog-execucao{border-radius:16px;padding:13px;width:calc(100vw - 12px);max-height:96dvh}
- body[data-page="treinar"] .avn-dialog-execucao .web-modal-header{align-items:center}
- body[data-page="treinar"] .avn-dialog-execucao .web-modal-header #webFechar{padding:8px 10px;font-size:12px}
- body[data-page="treinar"] .avn-dialog-execucao .web-focus{grid-template-columns:1fr;gap:12px;padding:12px}
- body[data-page="treinar"] .avn-dialog-execucao .web-media{width:min(100%,280px);min-height:0;justify-self:center}
- body[data-page="treinar"] .avn-dialog-execucao .web-media .thumb-frame,
- body[data-page="treinar"] .avn-dialog-execucao .web-media .thumb{width:100%;height:100%}
- body[data-page="treinar"] .avn-dialog-execucao .web-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
- body[data-page="treinar"] .avn-dialog-execucao .web-footer button{min-width:125px}
+ body[data-page="treinar"] .avn-dialog-execucao{
+  border-radius:15px;width:calc(100vw - 12px);padding:10px;
+  height:calc(100vh - 12px);height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height:calc(100vh - 12px);max-height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header h2{font-size:19px;margin:2px 0 3px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header span{font-size:11px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-focus{
+  display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:14px;
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-media{flex:1 1 0;width:100%;max-height:40dvh;border-radius:11px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-details{flex:0 0 auto;gap:8px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions h3{font-size:20px;line-height:1.1;margin:3px 0}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions small{font-size:11px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions p{font-size:12px;line-height:1.25}
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest{gap:7px;padding:9px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-clock strong{font-size:clamp(42px,12vw,62px)}
+ body[data-page="treinar"] .avn-dialog-execucao .web-clock span{font-size:10px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming{grid-template-columns:42px minmax(0,1fr);gap:6px;padding-left:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-media{width:42px;height:42px;border-radius:7px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy b{font-size:12px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy small{font-size:9px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-footer{
+  grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:8px;margin-top:8px;
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-footer button{font-size:12px;padding:7px 4px}
+}
+@media(max-width:620px) and (max-height:620px){
+ body[data-page="treinar"] .avn-dialog-execucao{padding:8px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header small{font-size:10px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header h2{font-size:17px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-progress{margin:6px 0;height:4px;flex-basis:4px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-focus{padding:8px;gap:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-details{gap:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions h3{font-size:18px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions p{font-size:11px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-fields input,
+ body[data-page="treinar"] .avn-dialog-execucao .web-fields select{min-height:36px;padding:5px 7px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-main-action{min-height:40px;padding:7px;font-size:14px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest{padding:7px;gap:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest>.btn{min-height:36px;padding:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-footer{margin-top:6px;padding-top:6px;gap:5px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-footer button{min-height:40px;font-size:11px}
+}
+/* Em paisagem, a altura da foto e a do painel compartilham a mesma linha. */
+@media(max-height:480px) and (min-width:500px){
+ body[data-page="treinar"] .avn-dialog-execucao{
+  width:calc(100vw - 12px);height:calc(100vh - 12px);height:calc(100dvh - 12px);
+  max-height:calc(100vh - 12px);max-height:calc(100dvh - 12px);padding:7px;border-radius:12px;
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header small{display:none}
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header h2{font-size:17px;margin:0 0 2px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-modal-header span{font-size:11px}
+ body[data-page="treinar"] .avn-dialog-execucao #webFechar{min-height:34px;width:34px;flex-basis:34px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-progress{margin:5px 0;height:4px;flex-basis:4px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-focus{
+  display:grid;grid-template-columns:minmax(0,31%) minmax(0,1fr);gap:9px;padding:8px;border-radius:12px;
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-media{width:100%;max-height:none;min-height:0}
+ body[data-page="treinar"] .avn-dialog-execucao .web-details{gap:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions h3{font-size:18px;margin:2px 0}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions small{font-size:10px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-instructions p{font-size:11px;line-height:1.2}
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest{padding:6px;gap:5px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-clock strong{font-size:43px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-clock span{font-size:9px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming{grid-template-columns:40px minmax(0,1fr);gap:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-media{width:40px;height:40px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy b{font-size:12px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-upcoming-copy small{font-size:9px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest>.btn{min-height:34px;padding:5px;font-size:12px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-fields{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-fields input,
+ body[data-page="treinar"] .avn-dialog-execucao .web-fields select{min-height:34px;padding:4px 7px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-main-action{min-height:36px;padding:6px;font-size:14px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-footer{
+  grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding-top:6px;margin-top:6px;
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-footer button{min-height:38px;padding:5px 3px;font-size:11px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-next{padding:8px;font-size:13px}
+ body[data-page="treinar"] .avn-dialog-execucao .web-next p{font-size:12px;margin:4px 0}
+ body[data-page="treinar"] .avn-dialog-execucao .web-sync{font-size:11px;margin-top:4px}
+}
+@media(max-height:480px) and (min-width:680px){
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest:has(>#webEncerrarDescanso){
+  grid-template-columns:110px minmax(0,1fr) 82px;column-gap:6px;
+ }
+ body[data-page="treinar"] .avn-dialog-execucao .web-rest>#webEncerrarDescanso{
+  grid-column:auto;align-self:stretch;min-height:44px;padding:6px 4px;font-size:11px;
+ }
 }
 
 /* Prévia dos blocos do montador, na mesma sequência da execução. */
@@ -265,10 +418,3 @@ body[data-page="treinar"] .web-plan-circuit-image .thumb-frame,
 body[data-page="treinar"] .web-plan-circuit-image .thumb{width:100%;height:100%;object-fit:contain;aspect-ratio:1;max-height:210px}
 body[data-page="treinar"] .web-plan-circuit-exercise figcaption{font-size:14px;line-height:1.4;margin-top:8px;overflow-wrap:anywhere}
 body[data-page="treinar"] .web-plan-circuit-exercise figcaption span{color:#ffc400;font-weight:800}
-body[data-page="treinar"] .avn-dialog-execucao .web-timed-exercise{background:#15291e;border-color:#3f7852}
-body[data-page="treinar"] .avn-dialog-execucao .web-timed-exercise strong{font-size:clamp(72px,11vw,112px)}
-body[data-page="treinar"] .avn-dialog-execucao .web-focus h3{font-size:clamp(23px,3vw,32px)}
-body[data-page="treinar"] .avn-dialog-execucao button{min-height:44px}
-body[data-page="treinar"] .avn-dialog-execucao button:disabled{opacity:.38;cursor:not-allowed}
-body[data-page="treinar"] .avn-dialog-execucao .web-sync{font-size:13px;line-height:1.5;color:#ddd;margin:16px 0 8px}
-body[data-page="treinar"] .avn-dialog-execucao .web-finished{padding:34px 20px;border-color:#46845a;background:#173021}

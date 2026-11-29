@@ -68,7 +68,8 @@
   }
   function instalarBotao() {
     const normal = byId('iniciarExecucaoWeb');
-    if (!normal || byId('iniciarCircuitoWeb')) return;
+    // A tela atual executa musculação e circuitos no mesmo botão, conforme o plano.
+    if (!normal || normal.dataset?.execucaoUnificada === 'true' || byId('iniciarCircuitoWeb')) return;
     const button = document.createElement('button');
     button.type = 'button';
     button.id = 'iniciarCircuitoWeb';

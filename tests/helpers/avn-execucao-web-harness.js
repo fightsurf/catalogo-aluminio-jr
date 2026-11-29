@@ -30,13 +30,14 @@ function createVM(options = {}) {
   const requests = [], sounds = [], messages = [], listeners = new Map(), failures = options.failures || [];
   const sessions = new Map((options.sessions || []).map(s => [s.id, structuredClone(s)]));
   class Element {
-    constructor(tag = 'div', id = '') { this.tagName = tag.toUpperCase(); this.id = id; this.children = []; this.disabled = false; this.hidden = false; this.value = ''; this.open = false; this.isConnected = true; this._html = ''; this.textContent = ''; if (id) nodes.set(id, this); }
+    constructor(tag = 'div', id = '') { this.tagName = tag.toUpperCase(); this.id = id; this.children = []; this.disabled = false; this.hidden = false; this.value = ''; this.open = false; this.isConnected = true; this._html = ''; this.textContent = ''; this.dataset = {}; this.attributes = new Map(); if (id) nodes.set(id, this); }
     set innerHTML(value) {
       this._html = value;
       for (const n of this.children) if (nodes.get(n.id) === n) nodes.delete(n.id);
       this.children = [];
       for (const match of value.matchAll(/<([a-z]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
         const n = new Element(match[1], match[3]); this.children.push(n);
+        for (const attribute of match[2].matchAll(/([\w:-]+)="([^"]*)"/g)) n.setAttribute(attribute[1], attribute[2]);
         n.disabled = /\bdisabled(?:\s|$|=)/.test(match[2]); n.hidden = /\bhidden(?:\s|$|=)/.test(match[2]);
         n.value = /\bvalue="([^"]*)"/.exec(match[2])?.[1] || '';
         if (n.tagName === 'SELECT') { const rest = value.slice(match.index + match[0].length); const opts = rest.slice(0, rest.indexOf('</select>')); n.value = /<option\b[^>]*value="([^"]*)"[^>]*selected/.exec(opts)?.[1] || /<option\b[^>]*value="([^"]*)"/.exec(opts)?.[1] || ''; }
@@ -49,6 +50,8 @@ function createVM(options = {}) {
     showModal() { this.open = true; }
     close() { this.open = false; }
     addEventListener() {}
+    setAttribute(name, value) { this.attributes.set(name, String(value)); if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = String(value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
   }
   const node = id => nodes.get(id) || new Element('div', id);
   new Element('button', 'iniciarExecucaoWeb'); new Element('button', 'retomarExecucaoWeb');
@@ -90,7 +93,7 @@ function createVM(options = {}) {
     toast: (text, error) => messages.push({ text, error }), confirm: () => true,
     cargaParaSessao: x => ({ ...x }), buscarNome: id => catalogo.find(x => x.id === Number(id))?.nome || 'Exercício ' + id,
     esc: value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
-    media: () => '<img class="thumb" src="/qa/exercicio.svg">', NOMES: ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'], abrirHistoricoTreinos: () => {},
+    media: (ex = {}) => '<img class="thumb" src="'+String(ex.midia_url || '/qa/exercicio.svg').replaceAll('"', '&quot;')+'" alt="'+String(ex.nome || '').replaceAll('"', '&quot;')+'">', NOMES: ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'], abrirHistoricoTreinos: () => {},
   });
   function $(id) { return nodes.get(id) || null; }
   const source = fs.readFileSync(sourcePath, 'utf8');
