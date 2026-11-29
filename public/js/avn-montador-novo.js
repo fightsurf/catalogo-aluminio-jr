@@ -75,7 +75,7 @@ function renderSelecaoCircuito(){
  if(!grupos.some(g=>Number(g.id)===grupoCircuito))grupoCircuito=Number(grupos[0]?.id);
  $('gruposCircuito').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+(Number(g.id)===grupoCircuito)+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
  $('gruposCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{grupoCircuito=Number(b.dataset.g);renderSelecaoCircuito();});
- $('listaCircuito').innerHTML=exercicios.filter(e=>Number(e.grupo_id)===grupoCircuito).map(e=>'<button type="button" data-e="'+e.id+'">+ '+esc(e.nome)+'</button>').join('');
+ $('listaCircuito').innerHTML=exercicios.filter(e=>Number(e.grupo_id)===grupoCircuito).map(e=>'<button type="button" aria-pressed="'+escolhidos.includes(Number(e.id))+'" aria-selected="'+escolhidos.includes(Number(e.id))+'" data-e="'+e.id+'">'+(escolhidos.includes(Number(e.id))?'✓ ':'+ ')+esc(e.nome)+'</button>').join('');
  $('listaCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{escolhidos.push(Number(b.dataset.e));renderSelecaoCircuito();});
  $('selecionadosCircuito').innerHTML=escolhidos.map((id,i)=>{
  const nome=exercicios.find(e=>Number(e.id)===id)?.nome||'Exercício';
