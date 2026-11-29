@@ -40,6 +40,14 @@ router.post('/equipamentos',run(async(req,res)=>{
  const r=await pool.query('INSERT INTO public.avn_equipamentos(slug,nome,categoria,padrao) VALUES($1,$2,$3,FALSE) RETURNING *',['personalizado-'+crypto.randomUUID(),nome,categoria]);
  res.status(201).json(r.rows[0]);
 }));
+router.put('/equipamentos/:id/nome',run(async(req,res)=>{
+ const id=req.params.id,uid=user(req.body?.usuario_id),nome=limited(req.body?.nome,150);
+ if(!validId(id)||nome.length<3)throw fail('Nome ou equipamento inválido.');
+ await validUser(uid);
+ const r=await pool.query('UPDATE public.avn_equipamentos e SET nome=$1 WHERE e.id=$2 AND e.ativo=TRUE AND EXISTS (SELECT 1 FROM public.avn_usuario_equipamentos u WHERE u.usuario_id=$3 AND u.equipamento_id=e.id) RETURNING e.id,e.nome',[nome,id,uid]);
+ if(!r.rowCount)throw fail('Equipamento não encontrado na academia.',404);
+ res.json(r.rows[0]);
+}));
 router.put('/equipamentos/selecionados',run(async(req,res)=>{
  const uid=user(req.body?.usuario_id),input=req.body?.ids;
  if(!Array.isArray(input)||input.length>200||input.some(x=>!validId(x)))throw fail('Lista de equipamentos inválida.');
