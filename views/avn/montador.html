@@ -1,25 +1,28 @@
 <!doctype html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
-  <title>AVN — Montador de Treinos</title>
-  <link rel="stylesheet" href="/css/avn-treinos.css">
-</head>
-<body data-page="montador-reconstrucao">
-  <div class="layout">
-    <main class="main">
-      <div class="heading">
-        <div><h1>Montador de Treinos</h1></div>
-      </div>
-      <div class="user-field" style="display:flex;flex-direction:column;align-items:stretch;gap:8px;max-width:480px;margin-top:20px">
-        <label for="nomePlano">Nome do plano</label>
-        <input type="text" id="nomePlano" name="nomePlano" autocomplete="off" placeholder="Digite o nome do plano">
-        <label for="descricaoPlano">Descrição</label>
-        <textarea id="descricaoPlano" name="descricaoPlano" rows="5" placeholder="Descreva o plano de treinamento" style="width:100%;box-sizing:border-box;resize:vertical"></textarea>
-      </div>
-    </main>
-  </div>
-</body>
-</html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark"><title>AVN — Montador de Treinos</title>
+<link rel="stylesheet" href="/css/avn-treinos.css"><script src="/js/avn-montador-novo.js?v=20261129-1" defer></script></head>
+<body data-page="montador-reconstrucao"><div class="layout"><main class="main">
+<div class="heading"><div><h1>Montador de Treinos</h1></div></div>
+<div class="stack" style="max-width:900px;margin-top:20px">
+<label class="label" for="nomePlano">Nome do plano<input type="text" id="nomePlano" maxlength="160" placeholder="Digite o nome do plano"></label>
+<label class="label" for="descricaoPlano">Descrição<textarea id="descricaoPlano" rows="5" placeholder="Descreva o plano de treinamento"></textarea></label>
+<div class="row"><button type="button" class="btn primary" id="adicionarExercicio">+ Adicionar exercício</button><button type="button" class="btn" id="adicionarCircuito">+ Adicionar circuito</button></div>
+<p id="mensagemCircuito" class="hint" hidden>O editor de circuitos será configurado na próxima etapa.</p>
+<h2>Exercícios do plano</h2><p class="hint">Os exercícios desta primeira etapa serão associados à segunda-feira. A organização por dias será acrescentada depois.</p>
+<div id="painelExercicios" class="stack" aria-live="polite"><p class="empty">Nenhum exercício adicionado.</p></div>
+<div class="row"><button type="button" class="btn primary" id="salvarPlano">Salvar plano</button></div>
+<p id="statusPlano" role="status" class="hint"></p>
+</div>
+<dialog id="modalAdicionarExercicio" class="avn-dialog" aria-labelledby="tituloModalAdicionar">
+<div class="avn-dialog-header"><h2 id="tituloModalAdicionar">Adicionar exercício</h2><button type="button" class="btn ghost" id="fecharModalExercicio">Fechar ×</button></div>
+<form id="formAdicionarExercicio" class="stack">
+<div class="filters"><label class="label">Grupo muscular<select id="grupoExercicio" required></select></label><label class="label">Exercício<select id="exercicioSelecionado" required></select></label></div>
+<div class="filters">
+<label class="label">Séries<input id="seriesExercicio" type="number" min="1" max="30" value="3" required></label>
+<label class="label">Repetições<input id="repeticoesExercicio" type="number" min="1" max="1000" value="10" required></label>
+<label class="label">Peso (kg)<input id="pesoExercicio" type="number" min="0" step="0.5" placeholder="Opcional"></label>
+<label class="label">Descanso (segundos)<input id="descansoExercicio" type="number" min="0" max="3600" value="60" required></label>
+</div><div class="row"><button type="submit" class="btn primary">Adicionar exercício ao plano</button><button type="button" class="btn" id="cancelarExercicio">Cancelar</button></div>
+</form></dialog>
+</main></div></body></html>
