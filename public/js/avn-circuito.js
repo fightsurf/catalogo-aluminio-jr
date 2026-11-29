@@ -133,7 +133,7 @@
         exercises = [];
         for (let volta = 1; volta <= voltas; volta++) ids.forEach((id, pos) => {
           const ex = catalogo.get(id) || {};
-          const descanso = pos === ids.length-1 ? Number(escolhido.entreVoltas || 0) : Number(escolhido.descanso || 0);
+          const descanso = pos === ids.length-1 ? (volta === voltas ? Number(escolhido.apos || 0) : Number(escolhido.entreVoltas || 0)) : Number(escolhido.descanso || 0);
           exercises.push({
             id, name: String(ex.exercicio_nome || 'Exercício ' + id) + ' · volta ' + volta + '/' + voltas,
             mediaUrl: String(ex.midia_url || ''), mediaType: String(ex.midia_tipo || ''),
@@ -161,7 +161,7 @@
     const modal = obterDialog();
     modal.classList.remove('avn-circuito-executando');
     const list = exercises.map((ex, i) =>
-      '<li><span class="avn-circuito-num">' + (i + 1) + '</span><span>' + escapeHtml(ex.name) + '</span></li>'
+      '<li><span class="avn-circuito-num">' + (i + 1) + '</span><span>' + escapeHtml(ex.name) + (ex.workSec ? ' · ' + ex.workSec + ' s' : '') + '</span></li>'
     ).join('');
     modal.innerHTML =
       '<header class="avn-circuito-topo"><div><small>AVN · REGISTRAR TREINO</small><h2>Treino em circuito</h2><p>' + escapeHtml(planName || '') + ' · ' + exercises.length + ' exercícios</p></div>' +
@@ -174,7 +174,7 @@
       '<label>Tempo de descanso (segundos)<input id="avnCircuitoDescansoSeg" name="descanso" type="number" min="0" max="3600" step="1" value="' + (presets?.rest ?? 15) + '" required inputmode="numeric"></label>' +
       '<label class="avn-circuito-voz"><input id="avnCircuitoVoz" type="checkbox"' + (vozAnterior() ? ' checked' : '') + '> 🔊 Anunciar próximo exercício por voz</label>' +
       '<p class="avn-circuito-nota">O anúncio utiliza a voz em português disponível no navegador. O volume depende do aparelho.</p>' +
-      '<p class="avn-circuito-nota">Sequência: preparo inicial (uma vez) → preparo por exercício → exercício → descanso. O circuito seguirá os ' + exercises.length + ' exercícios uma vez, sem descanso após o último.</p>' +
+      '<p class="avn-circuito-nota">Sequência: preparo inicial → preparo → exercício → descanso. Os circuitos importados seguem as voltas e os intervalos definidos no Montador; a lista mostra cada passagem.</p>' +
       '<div id="avnCircuitoErro" class="avn-circuito-erro" role="alert"></div>' +
       '<button class="avn-circuito-iniciar" type="submit">▶ Iniciar circuito</button></form></div>';
     byId('avnCircuitoFechar').onclick = fechar;
@@ -573,7 +573,7 @@
         s.phase = 'exercise';
         s.endsAt += segundosExercicio(s) * 1000;
         if (now < s.endsAt && document.visibilityState === 'visible') tocarSino(3);
-      } else if (s.phase === 'exercise' && descansoDepois(s) > 0 && s.index < s.exercises.length - 1) {
+      } else if (s.phase === 'exercise' && descansoDepois(s) > 0) {
         s.completed.add(s.index);
         s.phase = 'rest';
         s.lastRestBeep=null;
@@ -611,7 +611,7 @@
       s.paused = false;
       s.lastRestBeep = null;
       manterTelaAcordada();
-      if (s.phase === 'rest') anunciarExercicio(s, s.index + 1, 'rest');
+      if (s.phase === 'rest' && s.index < s.exercises.length - 1) anunciarExercicio(s, s.index + 1, 'rest');
     } else {
       cancelarFala();
       s.remainingMs = Math.max(0, s.endsAt - Date.now());
