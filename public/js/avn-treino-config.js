@@ -21,16 +21,316 @@ ${field('objetivo',p.objetivo,[['nao_informado','Não informado'],['recomposicao
 <div class="config-actions"><button class="btn primary" id="salvarPerfil">Salvar perfil</button><a class="btn" href="/avn/sistema/minha-academia">Minha Academia</a><a class="btn" href="/avn/sistema/montador">Abrir Montador</a></div></section>`;
  $('salvarPerfil').onclick=async()=>{try{const data={usuario_id:usuario};['nivel','anos_experiencia','regularidade','dias_semana','duracao_min','objetivo','limitacoes','preferencias'].forEach(k=>data[k]=$(k).value);await api('/perfil',{method:'PUT',body:JSON.stringify(data)});msg('Perfil salvo. A IA o usará na próxima sugestão semanal.');}catch(e){msg(e.message,true);}};
 }
-function equipHTML(){const grupos=new Map();equipamentos.forEach(e=>{if(!grupos.has(e.categoria))grupos.set(e.categoria,[]);grupos.get(e.categoria).push(e);});return [...grupos].map(([cat,items])=>`<section class="equip-group"><h3>${esc(cat)}</h3><div class="equip-grid">${items.map(x=>`<label class="equip-option"><input type="checkbox" data-equip="${x.id}" ${selecionados.has(Number(x.id))?'checked':''}><span>${esc(x.nome)}</span></label>`).join('')}</div></section>`).join('');}
+
+/* Classificação visual do inventário: não altera os requisitos de compatibilidade.
+ * Fotos de referência de exercícios: Free Exercise DB (Unlicense), revisão fixada.
+ * Não mostramos fotos de modelos diferentes para os aparelhos sem referência. */
+const EQUIP_INFO={
+ "maquina-supino": [
+  "Peito",
+  "Machine_Bench_Press/0.jpg"
+ ],
+ "supino-inclinado-maquina": [
+  "Peito",
+  "Leverage_Incline_Chest_Press/0.jpg"
+ ],
+ "peck-deck": [
+  "Peito",
+  "Butterfly/0.jpg"
+ ],
+ "puxada-alta": [
+  "Costas",
+  "Wide-Grip_Lat_Pulldown/0.jpg"
+ ],
+ "remada-baixa": [
+  "Costas",
+  "Seated_Cable_Rows/0.jpg"
+ ],
+ "remada-articulada": [
+  "Costas",
+  null
+ ],
+ "remada-cavalinho": [
+  "Costas",
+  "Lying_T-Bar_Row/0.jpg"
+ ],
+ "barra-assistida": [
+  "Costas",
+  null
+ ],
+ "barra-fixa": [
+  "Costas",
+  "Pullups/0.jpg"
+ ],
+ "crucifixo-inverso": [
+  "Ombros",
+  "Reverse_Machine_Flyes/0.jpg"
+ ],
+ "desenvolvimento-maquina": [
+  "Ombros",
+  "Machine_Shoulder_Military_Press/0.jpg"
+ ],
+ "elevacao-lateral-maquina": [
+  "Ombros",
+  null
+ ],
+ "banco-scott": [
+  "Bíceps",
+  "Preacher_Curl/0.jpg"
+ ],
+ "rosca-scott-maquina": [
+  "Bíceps",
+  "Machine_Preacher_Curls/0.jpg"
+ ],
+ "estacao-paralelas": [
+  "Tríceps",
+  "Parallel_Bar_Dip/0.jpg"
+ ],
+ "triceps-maquina": [
+  "Tríceps",
+  "Machine_Triceps_Extension/0.jpg"
+ ],
+ "paralela-assistida": [
+  "Tríceps",
+  null
+ ],
+ "leg-press-45": [
+  "Quadríceps",
+  "Leg_Press/0.jpg"
+ ],
+ "leg-press-horizontal": [
+  "Quadríceps",
+  null
+ ],
+ "hack-squat": [
+  "Quadríceps",
+  "Hack_Squat/0.jpg"
+ ],
+ "cadeira-extensora": [
+  "Quadríceps",
+  "Leg_Extensions/0.jpg"
+ ],
+ "cinto-agachamento": [
+  "Quadríceps",
+  null
+ ],
+ "mesa-flexora": [
+  "Posteriores de coxa",
+  "Lying_Leg_Curls/0.jpg"
+ ],
+ "cadeira-flexora": [
+  "Posteriores de coxa",
+  "Seated_Leg_Curl/0.jpg"
+ ],
+ "maquina-gluteos": [
+  "Glúteos",
+  null
+ ],
+ "maquina-elevacao-pelvica": [
+  "Glúteos",
+  null
+ ],
+ "cadeira-adutora": [
+  "Adutores",
+  "Thigh_Adductor/0.jpg"
+ ],
+ "cadeira-abdutora": [
+  "Abdutores",
+  "Thigh_Abductor/0.jpg"
+ ],
+ "panturrilha-em-pe": [
+  "Panturrilhas",
+  "Standing_Calf_Raises/0.jpg"
+ ],
+ "panturrilha-sentado": [
+  "Panturrilhas",
+  "Seated_Calf_Raise/0.jpg"
+ ],
+ "abdominal-maquina": [
+  "Abdômen",
+  "Ab_Crunch_Machine/0.jpg"
+ ],
+ "ab-wheel": [
+  "Abdômen",
+  "Ab_Roller/0.jpg"
+ ],
+ "banco-abdominal": [
+  "Abdômen",
+  "Decline_Crunch/0.jpg"
+ ],
+ "banco-lombar": [
+  "Lombar",
+  "Hyperextensions_Back_Extensions/0.jpg"
+ ],
+ "esteira": [
+  "Cardio",
+  "Running_Treadmill/0.jpg"
+ ],
+ "bicicleta-ergometrica": [
+  "Cardio",
+  "Bicycling_Stationary/0.jpg"
+ ],
+ "eliptico": [
+  "Cardio",
+  "Elliptical_Trainer/0.jpg"
+ ],
+ "remo-ergometro": [
+  "Cardio",
+  "Rowing_Stationary/0.jpg"
+ ],
+ "escada-ergometrica": [
+  "Cardio",
+  "Stairmaster/0.jpg"
+ ],
+ "corda-pular": [
+  "Cardio",
+  "Rope_Jumping/0.jpg"
+ ],
+ "halteres": [
+  "Multiuso",
+  "Dumbbell_Bench_Press/0.jpg"
+ ],
+ "barra-olimpica": [
+  "Multiuso",
+  "Barbell_Squat/0.jpg"
+ ],
+ "anilhas": [
+  "Multiuso",
+  "Plate_Pinch/0.jpg"
+ ],
+ "kettlebell": [
+  "Multiuso",
+  "Two-Arm_Kettlebell_Row/0.jpg"
+ ],
+ "barra-w": [
+  "Multiuso",
+  "EZ-Bar_Curl/0.jpg"
+ ],
+ "barra-h": [
+  "Multiuso",
+  null
+ ],
+ "banco-reto": [
+  "Multiuso",
+  "Bench_Dips/0.jpg"
+ ],
+ "banco-regulavel": [
+  "Multiuso",
+  "Incline_Dumbbell_Press/0.jpg"
+ ],
+ "rack-agachamento": [
+  "Multiuso",
+  "Barbell_Squat/0.jpg"
+ ],
+ "suporte-agachamento": [
+  "Multiuso",
+  null
+ ],
+ "smith": [
+  "Multiuso",
+  "Smith_Machine_Squat/0.jpg"
+ ],
+ "polia-ajustavel": [
+  "Multiuso",
+  "Cable_Chest_Press/0.jpg"
+ ],
+ "crossover": [
+  "Multiuso",
+  "Cable_Crossover/0.jpg"
+ ],
+ "faixa-elastica": [
+  "Multiuso",
+  "Band_Pull_Apart/0.jpg"
+ ],
+ "faixa-suspensao": [
+  "Multiuso",
+  "Suspended_Split_Squat/0.jpg"
+ ],
+ "bola-suica": [
+  "Multiuso",
+  "Exercise_Ball_Crunch/0.jpg"
+ ],
+ "mini-band": [
+  "Multiuso",
+  null
+ ],
+ "caneleira": [
+  "Multiuso",
+  null
+ ],
+ "tornozeleira": [
+  "Multiuso",
+  null
+ ],
+ "step": [
+  "Acessórios e mobilidade",
+  "Front_Box_Jump/0.jpg"
+ ],
+ "parede": [
+  "Acessórios e mobilidade",
+  "Calf_Stretch_Hands_Against_Wall/0.jpg"
+ ],
+ "cadeira": [
+  "Acessórios e mobilidade",
+  "Chair_Leg_Extended_Stretch/0.jpg"
+ ],
+ "colchonete": [
+  "Acessórios e mobilidade",
+  null
+ ],
+ "toalha": [
+  "Acessórios e mobilidade",
+  "Standing_Towel_Triceps_Extension/0.jpg"
+ ],
+ "porta": [
+  "Acessórios e mobilidade",
+  null
+ ]
+};
+const EQUIP_GROUPS=["Peito","Costas","Ombros","Bíceps","Tríceps","Quadríceps","Posteriores de coxa","Glúteos","Adutores","Abdutores","Panturrilhas","Abdômen","Lombar","Cardio","Multiuso","Acessórios e mobilidade","Pernas (geral)","Peito e ombros (geral)","Braços (geral)","Outros / a classificar"];
+const EQUIP_PHOTO_BASE='https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/';
+function equipGroup(e){
+ const info=Object.prototype.hasOwnProperty.call(EQUIP_INFO,e.slug)?EQUIP_INFO[e.slug]:null;
+ if(info)return info[0];
+ const cat=norm(e.categoria);
+ const exact=EQUIP_GROUPS.find(g=>norm(g)===cat);
+ if(exact)return exact;
+ return ({'pernas':'Pernas (geral)','peito e ombros':'Peito e ombros (geral)','bracos':'Braços (geral)','pesos livres':'Multiuso','cabos e polias':'Multiuso','bancos e suportes':'Multiuso','acessorios':'Acessórios e mobilidade','posteriores':'Posteriores de coxa'})[cat]||'Outros / a classificar';
+}
+function equipGroupsHTML(){
+ const available=new Set(equipamentos.map(equipGroup));
+ return '<option value="">Selecione o grupo muscular</option>'+EQUIP_GROUPS.filter(g=>available.has(g)).map(g=>'<option value="'+esc(g)+'">'+esc(g)+'</option>').join('');
+}
+function equipPhoto(e){
+ const info=Object.prototype.hasOwnProperty.call(EQUIP_INFO,e.slug)?EQUIP_INFO[e.slug]:null;
+ const path=info?.[1];
+ const image=path?'<img class="equip-photo" src="'+esc(EQUIP_PHOTO_BASE+path)+'" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">':'';
+ return '<span class="equip-thumb">'+image+'<span class="equip-photo-fallback" '+(path?'hidden':'')+'>Sem foto</span></span>';
+}
+function equipHTML(group='',query=''){
+ if(!group)return '<p class="equip-empty">Escolha o grupo muscular para ver os equipamentos.</p>';
+ const q=norm(query);
+ const items=equipamentos.filter(e=>equipGroup(e)===group&&norm(e.nome).includes(q));
+ if(!items.length)return '<p class="equip-empty">Nenhum equipamento encontrado neste grupo.</p>';
+ return '<div class="equip-grid equip-photo-grid">'+items.map(x=>'<label class="equip-option equip-photo-option"><input type="checkbox" data-equip="'+esc(x.id)+'" '+(selecionados.has(Number(x.id))?'checked':'')+'>'+equipPhoto(x)+'<span class="equip-name">'+esc(x.nome)+'</span></label>').join('')+'</div>';
+}
+function bindEquipPhotos(root){
+ root.querySelectorAll('img.equip-photo').forEach(img=>{
+  const fallback=()=>{img.hidden=true;const el=img.parentElement.querySelector('.equip-photo-fallback');if(el)el.hidden=false;};
+  img.addEventListener('error',fallback,{once:true});
+  if(img.complete&&!img.naturalWidth)fallback();
+ });
+}
 async function academy(){const res=await api('/equipamentos?usuario_id='+usuario);equipamentos=res.equipamentos;selecionados=new Set(res.selecionados.map(Number));
  $('config-content').innerHTML=`<section class="card stack"><div class="config-actions between"><div><h2>Equipamentos disponíveis na sua academia</h2><p class="hint">Marque apenas o que existe e está disponível. Equipamentos não selecionados nunca serão oferecidos à IA como disponíveis.</p></div><a class="btn" href="/avn/sistema/perfil-treinamento">Perfil de treinamento</a></div>
-<label>Pesquisar máquina ou acessório<input id="filtroEquip" type="search" placeholder="Ex.: panturrilha, leg press, polia"></label><div id="equipList" class="equipment-list">${equipHTML()}</div>
+<div class="config-grid"><label>Grupo muscular principal<select id="grupoEquip">${equipGroupsHTML()}</select></label><label>Pesquisar neste grupo<input id="filtroEquip" type="search" placeholder="Ex.: leg press" disabled></label></div><div id="equipList" class="equipment-list" aria-live="polite">${equipHTML()}</div><p class="hint equip-credits">Fotos de referência de equipamentos em uso: <a href="https://github.com/yuhonas/free-exercise-db/tree/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5" target="_blank" rel="noopener noreferrer">Free Exercise DB</a>. O modelo real pode variar. Itens sem foto identificada estão sinalizados.</p>
 <div class="config-actions"><button id="salvarEquip" class="btn primary">Salvar equipamentos</button><span class="hint" id="resumoEquip">${selecionados.size} selecionados</span></div>
 <div class="config-add"><h3>Adicionar equipamento não listado</h3><div class="config-grid"><label>Nome<input id="nomeEquip" maxlength="150" placeholder="Nome do equipamento"></label><label>Categoria<input id="catEquip" maxlength="50" placeholder="Ex.: Pernas"></label></div><button class="btn" id="criarEquip">Cadastrar equipamento</button></div></section>
 <section class="card stack"><h2>Quais aparelhos cada exercício exige?</h2><p class="hint">Associações automáticas são conservadoras. Corrija as pendentes ou imprecisas. Quando um exercício exige vários itens, todos devem estar disponíveis.</p>
 <div class="config-grid"><label>Buscar exercício<input id="filtroEx" type="search" placeholder="Ex.: supino, leg press, abdominal"></label><label>Mostrar<select id="tipoEx"><option value="todos">Todos</option><option value="pendente">A classificar</option><option value="incompativel">Indisponíveis</option><option value="compativel">Compatíveis</option></select></label></div><div id="listaEx" class="config-ex-list"></div>
 <div id="editorReq" class="config-editor" hidden></div></section>`;
- const equipList=$('equipList');function filterEquip(){const q=norm($('filtroEquip').value);equipList.querySelectorAll('.equip-option').forEach(x=>{x.hidden=!norm(x.textContent).includes(q);});}
+ const equipList=$('equipList');function filterEquip(){const group=$('grupoEquip').value;$('filtroEquip').disabled=!group;equipList.innerHTML=equipHTML(group,$('filtroEquip').value);bindEquipPhotos(equipList);}
+ $('grupoEquip').onchange=()=>{$('filtroEquip').value='';filterEquip();};
  $('filtroEquip').oninput=filterEquip;
  equipList.onchange=e=>{if(!e.target.matches('[data-equip]'))return;const id=Number(e.target.dataset.equip);e.target.checked?selecionados.add(id):selecionados.delete(id);formDirty=true;$('resumoEquip').textContent=selecionados.size+' selecionados (não salvos)';};
  $('salvarEquip').onclick=async()=>{try{await api('/equipamentos/selecionados',{method:'PUT',body:JSON.stringify({usuario_id:usuario,ids:[...selecionados]})});formDirty=false;msg('Equipamentos salvos. Recalculando exercícios compatíveis…');await refreshReq();}catch(e){msg(e.message,true);}};
