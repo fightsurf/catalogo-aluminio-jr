@@ -12,25 +12,33 @@ async function json(url,options){
  if(!r.ok)throw Error(d?.erro||'Falha HTTP '+r.status);
  return d;
 }
+function foto(ex,classe='avn-card-image'){
+ const url=ex?.midia_url;
+ if(!url||!(/^https:\/\//i.test(url)||url.startsWith('/avn/sistema/midias/'))||ex.midia_tipo==='video')return '<span class="avn-no-photo" title="Sem imagem">Sem foto</span>';
+ return '<img class="'+classe+'" src="'+esc(url)+'" alt="'+esc(ex.nome)+'" loading="lazy">';
+}
 function render(){
- $('painelExercicios').innerHTML=itens.length?itens.map((x,i)=>{
+ const cards=itens.map((x,i)=>{
  const ex=exercicios.find(e=>Number(e.id)===Number(x.exercicio_id));
- return '<div class="item"><div class="grow"><strong>'+esc(ex?.nome||'Exercício')+'</strong><small>'+esc(ex?.grupo||'')+' · '+x.series+' séries · '+x.repeticoes+' repetições · '+(x.carga_kg??'sem carga definida')+' kg · '+x.descanso_seg+' s descanso</small></div><div class="row"><button type="button" class="btn small" data-editar="'+i+'">Editar</button><button type="button" class="btn small" data-subir="'+i+'">↑</button><button type="button" class="btn small" data-descer="'+i+'">↓</button><button type="button" class="btn small danger" data-excluir="'+i+'">Excluir</button></div></div>';
- }).join(''):'<p class="empty">Nenhum exercício adicionado.</p>';
- $('painelExercicios').insertAdjacentHTML('beforeend',circuitos.map((c,i)=>'<div class="item"><div class="grow"><strong>'+esc(c.nome)+'</strong><small>'+c.voltas+' voltas · '+c.exercicios.length+' exercícios · '+c.tempo+' s por exercício</small></div><button type="button" data-circuito="'+i+'" class="btn danger small">Excluir</button></div>').join(''));
+ return '<div class="item avn-workout-card" style="display:flex;gap:12px;align-items:center">'+foto(ex)+'<div class="avn-card-content"><strong>'+esc(ex?.nome||'Exercício')+'</strong><div class="avn-circuit-meta">'+esc(ex?.grupo||'')+' · '+x.series+' séries · '+x.repeticoes+' repetições · '+(x.carga_kg===null?'Peso não definido':x.carga_kg+' kg')+' · '+x.descanso_seg+' s descanso</div><div class="avn-card-actions"><button type="button" class="btn small" data-editar="'+i+'">Editar</button><button type="button" class="btn small" data-subir="'+i+'">↑</button><button type="button" class="btn small" data-descer="'+i+'">↓</button><button type="button" class="btn small danger" data-excluir="'+i+'">Excluir</button></div></div></div>';
+ });
+ const blocos=circuitos.map((c,i)=>'<div class="avn-circuit-card"><strong>'+esc(c.nome)+'</strong><div class="avn-circuit-thumbs">'+c.exercicios.map(id=>foto(exercicios.find(e=>Number(e.id)===id),'avn-card-image')).join('')+'</div><div class="avn-circuit-meta">'+c.voltas+' voltas · '+c.exercicios.length+' exercícios · '+c.tempo+' s por exercício · '+c.descanso+' s entre exercícios · '+c.entreVoltas+' s entre voltas · '+c.apos+' s após circuito</div><button type="button" class="btn small danger" data-circuito="'+i+'">Excluir circuito</button></div>');
+ $('painelExercicios').innerHTML=[...cards,...blocos].join('')||'<p class="empty">Nenhum exercício adicionado.</p>';
  $('painelExercicios').querySelectorAll('[data-circuito]').forEach(b=>b.onclick=()=>{circuitos.splice(Number(b.dataset.circuito),1);render();});
  $('painelExercicios').querySelectorAll('button:not([data-circuito])').forEach(b=>b.onclick=()=>{
  const i=Number(b.dataset.editar??b.dataset.subir??b.dataset.descer??b.dataset.excluir);
  if(b.hasAttribute('data-excluir'))itens.splice(i,1);
  else if(b.hasAttribute('data-editar')){abrir(i);return;}
- else {const j=b.hasAttribute('data-subir')?i-1:i+1;if(j>=0&&j<itens.length)[itens[i],itens[j]]=[itens[j],itens[i]];}
+ else {const n=b.hasAttribute('data-subir')?i-1:i+1;if(n>=0&&n<itens.length)[itens[i],itens[n]]=[itens[n],itens[i]];}
  render();
  });
 }
 function preencherGrupos(){
- $('grupoExercicio').innerHTML=grupos.map(g=>'<option value="'+esc(g.id)+'">'+esc(g.nome)+'</option>').join('');
- $('listaGrupos').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+($('grupoExercicio').value===String(g.id))+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
- $('listaGrupos').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('grupoExercicio').value=b.dataset.g;preencherGrupos();});
+ const select=$('grupoExercicio'),before=select.value;
+ select.innerHTML=grupos.map(g=>'<option value="'+g.id+'">'+esc(g.nome)+'</option>').join('');
+ if(grupos.some(g=>String(g.id)===before))select.value=before;
+ $('listaGrupos').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+(select.value===String(g.id))+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
+ $('listaGrupos').querySelectorAll('button').forEach(b=>b.onclick=()=>{select.value=b.dataset.g;preencherGrupos();});
  preencherExercicios();
 }
 function preencherExercicios(){
@@ -62,18 +70,29 @@ $('grupoExercicio').onchange=preencherExercicios;
 $('adicionarExercicio').onclick=()=>{if(!exercicios.length){status('Catálogo de exercícios indisponível.',true);return;}abrir();};
 $('fecharModalExercicio').onclick=$('cancelarExercicio').onclick=()=>$('modalAdicionarExercicio').close();
 const circuitos=[];
-$('adicionarCircuito').onclick=()=>{
- $('exerciciosCircuito').innerHTML=exercicios.map(e=>'<option value="'+e.id+'">'+esc(e.grupo)+' — '+esc(e.nome)+'</option>').join('');
- $('modalAdicionarCircuito').showModal();
-};
+let grupoCircuito=null, escolhidos=[];
+function renderSelecaoCircuito(){
+ if(!grupos.some(g=>Number(g.id)===grupoCircuito))grupoCircuito=Number(grupos[0]?.id);
+ $('gruposCircuito').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+(Number(g.id)===grupoCircuito)+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
+ $('gruposCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{grupoCircuito=Number(b.dataset.g);renderSelecaoCircuito();});
+ $('listaCircuito').innerHTML=exercicios.filter(e=>Number(e.grupo_id)===grupoCircuito).map(e=>'<button type="button" data-e="'+e.id+'">+ '+esc(e.nome)+'</button>').join('');
+ $('listaCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{escolhidos.push(Number(b.dataset.e));renderSelecaoCircuito();});
+ $('selecionadosCircuito').innerHTML=escolhidos.map((id,i)=>'<div class="row" style="gap:3px;flex-wrap:nowrap"><span style="flex:1;font-size:12px">'+(i+1)+'. '+esc(exercicios.find(e=>Number(e.id)===id)?.nome||'Exercício')+'</span><button type="button" data-up="'+i+'" aria-label="Subir">↑</button><button type="button" data-down="'+i+'" aria-label="Descer">↓</button><button type="button" data-remove="'+i+'" aria-label="Remover">×</button></div>').join('')||'<p class="hint">Clique nos exercícios da coluna central.</p>';
+ $('selecionadosCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+ const i=Number(b.dataset.remove??b.dataset.up??b.dataset.down);
+ if(b.hasAttribute('data-remove'))escolhidos.splice(i,1);
+ else {const n=b.hasAttribute('data-up')?i-1:i+1;if(n>=0&&n<escolhidos.length)[escolhidos[i],escolhidos[n]]=[escolhidos[n],escolhidos[i]];}
+ renderSelecaoCircuito();
+ });
+}
+$('adicionarCircuito').onclick=()=>{escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
 $('cancelarCircuito').onclick=()=>$('modalAdicionarCircuito').close();
 $('formCircuito').onsubmit=e=>{
  e.preventDefault();
- const ids=Array.from($('exerciciosCircuito').selectedOptions,o=>Number(o.value));
- if(!ids.length)return status('Selecione exercícios para o circuito.',true);
- circuitos.push({nome:$('nomeCircuito').value,voltas:Number($('voltasCircuito').value),tempo:Number($('tempoCircuito').value),descanso:Number($('descansoCircuito').value),entreVoltas:Number($('descansoVoltas').value),apos:Number($('descansoApos').value),exercicios:ids});
+ if(!escolhidos.length)return status('Selecione ao menos um exercício para o circuito.',true);
+ circuitos.push({nome:$('nomeCircuito').value.trim(),voltas:Number($('voltasCircuito').value),tempo:Number($('tempoCircuito').value),descanso:Number($('descansoCircuito').value),entreVoltas:Number($('descansoVoltas').value),apos:Number($('descansoApos').value),exercicios:[...escolhidos]});
  $('modalAdicionarCircuito').close();render();
- status('Circuito adicionado à prévia. Ainda não está conectado ao banco ou à execução.');
+ status('Circuito adicionado à prévia. A gravação de circuitos ainda não está disponível.');
 };
 $('formAdicionarExercicio').onsubmit=e=>{
  e.preventDefault();
