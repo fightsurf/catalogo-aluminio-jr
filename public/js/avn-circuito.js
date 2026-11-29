@@ -112,14 +112,43 @@
       if (!response.ok) throw Error('Não foi possível carregar os exercícios deste treino.');
       const plan = await response.json();
       const day = (plan.dias || []).find(d => Number(d.dia_semana) === dia);
-      const exercises = (day?.exercicios || []).map(x => ({
-        id: Number(x.exercicio_id),
-        name: String(x.exercicio_nome || 'Exercício ' + x.exercicio_id),
-        mediaUrl: String(x.midia_url || ''),
-        mediaType: String(x.midia_tipo || '')
-      }));
+      const catalogo = new Map((day?.exercicios || []).map(x => [Number(x.exercicio_id), x]));
+      const blocos = (plan.blocos_montador || []).find(d => Number(d.dia_semana) === dia)?.blocos || [];
+      const circuitos = blocos.filter(b => b.tipo === 'circuito');
+      let escolhido = null;
+      if (circuitos.length === 1) escolhido = circuitos[0];
+      else if (circuitos.length > 1) {
+        const escolha = window.prompt('Qual circuito deseja executar?\\n' + circuitos.map((c,i) => (i+1)+'. '+c.nome).join('\\n'), '1');
+        if (escolha === null) return;
+        const indice = Number(escolha)-1;
+        if (!Number.isInteger(indice) || indice < 0 || indice >= circuitos.length) throw Error('Selecione um número de circuito válido.');
+        escolhido = circuitos[indice];
+      }
+      let exercises;
+      if (escolhido) {
+        const ids = (escolhido.exercicios || []).map(x => Number(typeof x === 'object' ? x.exercicio_id ?? x.id : x));
+        if (!ids.length || ids.some(id => !Number.isSafeInteger(id) || id < 1)) throw Error('Circuito sem exercícios válidos.');
+        const voltas = Number(escolhido.voltas);
+        if (!Number.isInteger(voltas) || voltas < 1 || voltas > 30) throw Error('Quantidade de voltas inválida.');
+        exercises = [];
+        for (let volta = 1; volta <= voltas; volta++) ids.forEach((id, pos) => {
+          const ex = catalogo.get(id) || {};
+          const descanso = pos === ids.length-1 ? Number(escolhido.entreVoltas || 0) : Number(escolhido.descanso || 0);
+          exercises.push({
+            id, name: String(ex.exercicio_nome || 'Exercício ' + id) + ' · volta ' + volta + '/' + voltas,
+            mediaUrl: String(ex.midia_url || ''), mediaType: String(ex.midia_tipo || ''),
+            workSec: Number(escolhido.tempo) || 45, restAfterSec: descanso
+          });
+        });
+      } else {
+        exercises = (day?.exercicios || []).map(x => ({
+          id: Number(x.exercicio_id), name: String(x.exercicio_nome || 'Exercício ' + x.exercicio_id),
+          mediaUrl: String(x.midia_url || ''), mediaType: String(x.midia_tipo || '')
+        }));
+      }
       if (!exercises.length) throw Error('O dia selecionado não contém exercícios.');
-      configurar(plan.nome, exercises, Number(planoId), dia);
+      configurar(escolhido ? plan.nome + ' · ' + escolhido.nome : plan.nome, exercises, Number(planoId), dia,
+        escolhido ? {work:Number(escolhido.tempo)||45,rest:Number(escolhido.descanso)||0} : null);
     } catch (e) {
       window.alert(e.message || 'Não foi possível preparar o circuito.');
     } finally {
@@ -127,7 +156,7 @@
     }
   }
 
-  function configurar(planName, exercises, planId, day) {
+  function configurar(planName, exercises, planId, day, presets = null) {
     if (session) return;
     const modal = obterDialog();
     modal.classList.remove('avn-circuito-executando');
@@ -141,8 +170,8 @@
       '<form class="avn-circuito-controles" id="avnCircuitoFormulario"><h3>Configurar tempos</h3>' +
       '<label>Tempo de preparo inicial (segundos)<input id="avnCircuitoPreparoInicialSeg" name="preparoInicial" type="number" min="0" max="3600" step="1" value="' + preparoInicialAnterior() + '" required inputmode="numeric"></label>' +
       '<label>Preparo antes de cada exercício (segundos)<input id="avnCircuitoPreparoSeg" name="preparo" type="number" min="0" max="3600" step="1" value="' + preparoAnterior() + '" required inputmode="numeric"></label>' +
-      '<label>Tempo de exercício (segundos)<input id="avnCircuitoExercicioSeg" name="exercicio" type="number" min="1" max="3600" step="1" value="60" required inputmode="numeric"></label>' +
-      '<label>Tempo de descanso (segundos)<input id="avnCircuitoDescansoSeg" name="descanso" type="number" min="0" max="3600" step="1" value="15" required inputmode="numeric"></label>' +
+      '<label>Tempo de exercício (segundos)<input id="avnCircuitoExercicioSeg" name="exercicio" type="number" min="1" max="3600" step="1" value="' + (presets?.work ?? 60) + '" required inputmode="numeric"></label>' +
+      '<label>Tempo de descanso (segundos)<input id="avnCircuitoDescansoSeg" name="descanso" type="number" min="0" max="3600" step="1" value="' + (presets?.rest ?? 15) + '" required inputmode="numeric"></label>' +
       '<label class="avn-circuito-voz"><input id="avnCircuitoVoz" type="checkbox"' + (vozAnterior() ? ' checked' : '') + '> 🔊 Anunciar próximo exercício por voz</label>' +
       '<p class="avn-circuito-nota">O anúncio utiliza a voz em português disponível no navegador. O volume depende do aparelho.</p>' +
       '<p class="avn-circuito-nota">Sequência: preparo inicial (uma vez) → preparo por exercício → exercício → descanso. O circuito seguirá os ' + exercises.length + ' exercícios uma vez, sem descanso após o último.</p>' +
@@ -270,7 +299,7 @@
   }
 
 
-  function segundosExercicio(s) {
+  function descansoDepois(s) {\n    const valor = Number(s.exercises[s.index]?.restAfterSec);\n    return Number.isInteger(valor) && valor >= 0 && valor <= 3600 ? valor : s.rest;\n  }\n\n  function segundosExercicio(s) {
     const value = Number(s.exercises[s.index]?.workSec);
     return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : s.work;
   }
@@ -544,11 +573,11 @@
         s.phase = 'exercise';
         s.endsAt += segundosExercicio(s) * 1000;
         if (now < s.endsAt && document.visibilityState === 'visible') tocarSino(3);
-      } else if (s.phase === 'exercise' && s.rest > 0 && s.index < s.exercises.length - 1) {
+      } else if (s.phase === 'exercise' && descansoDepois(s) > 0 && s.index < s.exercises.length - 1) {
         s.completed.add(s.index);
         s.phase = 'rest';
         s.lastRestBeep=null;
-        s.endsAt += s.rest * 1000;
+        s.endsAt += descansoDepois(s) * 1000;
         if (now < s.endsAt && document.visibilityState === 'visible') {
           tocarSino(2);
           anunciarExercicio(s, s.index + 1, 'rest');
