@@ -151,6 +151,31 @@ router.get('/planos',route(async(req,res)=>{
   const r=await pool.query(`SELECT id,usuario_id,nome,descricao,criado_em,atualizado_em FROM public.avn_planos_treino WHERE usuario_id=$1 AND ativo=TRUE ORDER BY atualizado_em DESC LIMIT 100`,[req.query.usuario_id]);
   res.json(r.rows);
 }));
+async function garantirBlocosMontador(client=pool){
+ await client.query(`CREATE TABLE IF NOT EXISTS public.avn_plano_blocos_montador (
+ plano_id BIGINT PRIMARY KEY REFERENCES public.avn_planos_treino(id) ON DELETE CASCADE,
+ usuario_id BIGINT NOT NULL,
+ dias JSONB NOT NULL,
+ atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ )`);
+}
+function validarBlocosMontador(dias){
+ if(!Array.isArray(dias)||dias.length!==7)throw V.erro('O planejamento deve conter sete dias.');
+ const ids=new Set();
+ return dias.map((dia,idx)=>{
+  if(dia.dia_semana!==idx||!Array.isArray(dia.blocos)||dia.blocos.length>50)throw V.erro('Dia ou sequência inválida.');
+  return {dia_semana:idx,blocos:dia.blocos.map(b=>{
+   if(b.tipo==='exercicio'){
+    if(!V.id(b.exercicio_id))throw V.erro('Exercício inválido.');
+    ids.add(Number(b.exercicio_id));
+    return {tipo:'exercicio',exercicio_id:Number(b.exercicio_id),series:V.inteiro(b.series,1,30,'Séries'),repeticoes:String(V.inteiro(b.repeticoes,1,1000,'Repetições')),carga_kg:b.carga_kg==null?null:Number(b.carga_kg),descanso_seg:V.inteiro(b.descanso_seg,0,3600,'Descanso')};
+   }
+   if(b.tipo!=='circuito'||!Array.isArray(b.exercicios)||!b.exercicios.length||b.exercicios.length>40)throw V.erro('Circuito inválido.');
+   for(const id of b.exercicios){if(!V.id(id))throw V.erro('Exercício do circuito inválido.');ids.add(Number(id));}
+   return {tipo:'circuito',nome:V.texto(b.nome,160,true),voltas:V.inteiro(b.voltas,1,999,'Voltas'),tempo:V.inteiro(b.tempo,1,999,'Tempo'),descanso:V.inteiro(b.descanso,0,999,'Descanso'),entreVoltas:V.inteiro(b.entreVoltas,0,999,'Descanso entre voltas'),apos:V.inteiro(b.apos,0,999,'Descanso após circuito'),exercicios:b.exercicios.map(Number)};
+  })};
+ });
+}
 async function consultarPlano(id,client=pool){
  await ensureCarga();
   const r=await client.query('SELECT id,usuario_id,nome,descricao,criado_em,atualizado_em FROM public.avn_planos_treino WHERE id=$1 AND ativo=TRUE',[id]);
@@ -160,17 +185,21 @@ async function consultarPlano(id,client=pool){
     LEFT JOIN public.avn_exercicios e ON e.id=i.exercicio_id WHERE d.plano_id=$1 ORDER BY d.dia_semana,i.posicao`,[id]);
   const days=new Map();for(const row of d.rows){if(!days.has(row.dia_semana))days.set(row.dia_semana,{dia_semana:row.dia_semana,exercicios:[]});if(row.exercicio_id!==null)days.get(row.dia_semana).exercicios.push({...row,midia_url:catalogo.normalizarMidia(row.midia_url)});}
   const dias=[...days.values()];
+  await garantirBlocosMontador(client);
+  const blocosMontador=await client.query('SELECT dias FROM public.avn_plano_blocos_montador WHERE plano_id=$1',[id]);
   await aplicarUltimasCargas(r.rows[0].usuario_id,dias,client);
-  return {...r.rows[0],dias};
+  return {...r.rows[0],dias,blocos_montador:blocosMontador.rows[0]?.dias||null};
 }
 router.get('/planos/:id',route(async(req,res)=>{if(!V.id(req.params.id))throw V.erro('Plano inválido.');res.json(await consultarPlano(req.params.id));}));
 async function salvarPlano(req,res,atualizar=false){
  await ensureCarga();
+  const blocosMontador=req.body?.blocos_montador?validarBlocosMontador(req.body.blocos_montador):null;
   const v=V.plano(req.body||{});
   if(atualizar&&!V.id(req.params.id))throw V.erro('Plano inválido.');
   const client=await pool.connect();let committed=false;
   try{
     await client.query('BEGIN');
+    if(blocosMontador)await garantirBlocosMontador(client);
     const u=await client.query('SELECT 1 FROM public.avn_usuario WHERE id=$1 FOR KEY SHARE',[v.usuario_id]);
     if(!u.rowCount)throw V.erro('Usuário inexistente.',404);
     const ids=[...new Set(v.dias.flatMap(d=>d.itens.map(i=>i.exercicio_id)))];
@@ -190,6 +219,12 @@ async function salvarPlano(req,res,atualizar=false){
       for(const i of d.itens){await client.query(`INSERT INTO public.avn_plano_itens(plano_dia_id,exercicio_id,posicao,series,repeticoes,carga_kg,carga_unidade,carga_placas,descanso_seg,observacoes)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[diaId,i.exercicio_id,i.posicao,i.series,i.repeticoes,i.carga_kg,i.carga_unidade,i.carga_placas,i.descanso_seg,i.observacoes]);}
     }
+    if(blocosMontador){
+      const allIds=[...new Set(blocosMontador.flatMap(d=>d.blocos.flatMap(b=>b.tipo==='circuito'?b.exercicios:[b.exercicio_id])))];
+      if(allIds.length){const found=await client.query('SELECT id FROM public.avn_exercicios WHERE id=ANY($1::bigint[]) AND ativo=TRUE',[allIds]);if(found.rowCount!==allIds.length)throw V.erro('Circuito contém exercício inexistente.');}
+      await client.query(`INSERT INTO public.avn_plano_blocos_montador(plano_id,usuario_id,dias)
+        VALUES($1,$2,$3::jsonb) ON CONFLICT(plano_id) DO UPDATE SET dias=EXCLUDED.dias,atualizado_em=NOW()`,[planoId,v.usuario_id,JSON.stringify(blocosMontador)]);
+    }else if(atualizar){await garantirBlocosMontador(client);await client.query('DELETE FROM public.avn_plano_blocos_montador WHERE plano_id=$1',[planoId]);}
     await client.query('COMMIT');committed=true;res.status(atualizar?200:201).json({ok:true,id:planoId});
   }catch(e){if(!committed)await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
