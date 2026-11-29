@@ -88,7 +88,7 @@ function resolver(ex,overrides,equipIds){
 async function dadosCompatibilidade(usuarioId,client=pool){
  const [e,eq,have,over,links]=await Promise.all([
   client.query(`SELECT e.id,e.slug,e.nome,e.equipamento,g.nome AS grupo FROM public.avn_exercicios e JOIN public.avn_exercicio_grupos g ON g.id=e.grupo_id WHERE e.ativo=TRUE ORDER BY g.ordem,e.nome LIMIT 800`),
-  client.query('SELECT id,slug,nome,categoria,foto_url FROM public.avn_equipamentos WHERE ativo=TRUE ORDER BY categoria,nome'),
+  client.query('SELECT id,slug,nome,categoria,foto_url,observacao FROM public.avn_equipamentos WHERE ativo=TRUE ORDER BY categoria,nome'),
   client.query('SELECT equipamento_id FROM public.avn_usuario_equipamentos WHERE usuario_id=$1',[usuarioId]),
   client.query('SELECT exercicio_id,modo FROM public.avn_exercicio_requisitos'),
   client.query('SELECT exercicio_id,equipamento_id FROM public.avn_exercicio_equipamentos')
