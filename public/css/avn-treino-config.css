@@ -8,3 +8,14 @@
 .config-ex-list{display:grid;gap:7px;max-height:500px;overflow:auto}.config-ex-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;background:#101c2e;border:1px solid #34465f;padding:11px;border-radius:9px}.config-ex-row strong{display:block;color:#f4f7fd;font-size:13px}.config-ex-row small{display:block;color:#a9b9d1;font-size:11px;margin-top:3px}.status-ok{color:#89e0b7;font-size:11px}.status-warn{color:#f6ce8a;font-size:11px}.config-editor{display:grid;gap:12px;background:#172b45;border:1px solid #547196;border-radius:12px;padding:16px}.config-editor[hidden]{display:none}.config-editor .req-grid{max-height:260px;overflow:auto}.config-editor .req-grid[hidden]{display:none}
 @media(max-width:800px){.equip-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.config-grid{grid-template-columns:1fr}}
 @media(max-width:510px){.equip-grid{grid-template-columns:1fr}.config-ex-row{grid-template-columns:1fr auto}.config-ex-row .btn{grid-column:1/-1;justify-self:start}}
+
+/* Minha Academia: seleção por músculo e fotos de referência. */
+.equip-empty{margin:0;padding:16px 12px;border:1px dashed #34465f;border-radius:9px;color:#a9b9d1;text-align:center}
+.equip-photo-grid{gap:10px}.equip-photo-option{min-width:0;min-height:88px;gap:10px;padding:9px}
+.equip-photo-option:has(input:checked){border-color:#54a1ff;background:#172e4a}
+.equip-photo-option:focus-within{outline:2px solid #54a1ff;outline-offset:2px}
+.equip-thumb{width:88px;height:72px;min-width:88px;display:grid;place-items:center;background:#e6edf4;border-radius:6px;overflow:hidden}
+.equip-photo{width:100%;height:100%;object-fit:contain;display:block}.equip-photo[hidden],.equip-photo-fallback[hidden]{display:none}
+.equip-photo-fallback{color:#45566c;font-size:11px;text-align:center;padding:5px}
+.equip-photo-option .equip-name{min-width:0;flex:1}.equip-credits{margin:0;font-size:11px}.equip-credits a{color:#8fc1ff}
+@media(max-width:510px){.equip-thumb{width:100px;min-width:100px;height:82px}.equip-photo-option{min-height:100px}.equipment-list{max-height:none;overflow:visible}}
