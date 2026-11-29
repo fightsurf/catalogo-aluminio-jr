@@ -133,7 +133,7 @@ $('salvarPlano').onclick=async()=>{
  const body={usuario_id:Number(usuarioId),nome,descricao:$('descricaoPlano').value,dias,blocos_montador};
  const result=await json(API+'/planos'+(planoSalvoId?'/'+planoSalvoId:''),{method:planoSalvoId?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  planoSalvoId=result.id;
- status('Plano salvo no PostgreSQL (ID '+result.id+').');
+ status('Plano salvo no PostgreSQL (ID '+result.id+').');atualizarPlanosSalvos().catch(()=>{});
  }catch(e){status('Não foi possível salvar: '+e.message,true);}
  finally{btn.disabled=false;}
 };
@@ -157,12 +157,53 @@ $('gerarPromptIA').onclick=()=>{
  const equipamentos=JSON.parse($('modalInstrucoesIA').dataset.equipamentos||'[]');
  if(!equipamentos.length){$('resumoEquipamentosIA').textContent='Nenhum equipamento selecionado foi carregado. Confira Minha Academia antes de gerar.';return;}
  const tipo=document.querySelector('input[name="tipoTreinoIA"]:checked').value;
+ const objetivos=$('objetivosPromptIA').value.trim();const duracao=Number($('duracaoPromptIA').value)||60;
  const schema={nome:'Nome do plano',descricao:'Descrição',dias:[{dia_semana:0,blocos:[{tipo:'exercicio',exercicio_id:123,series:3,repeticoes:10,carga_kg:null,descanso_seg:60},{tipo:'circuito',nome:'Circuito A',voltas:3,tempo:45,descanso:15,entreVoltas:90,apos:90,exercicios:[123,{'novo_exercicio':{nome:'Novo exercício',grupo:'Peito',equipamento:'Máquina',instrucoes:'Como executar'}}]}]}]};
- $('textoPromptIA').value=['Você é um planejador de treinos. Tipo: '+(tipo==='hibrido'?'treino híbrido de hipertrofia':'musculação tradicional')+'.','Utilize preferencialmente os IDs reais do catálogo. Não invente IDs. Só use máquinas disponíveis. Distribua exercícios e circuitos pelos sete dias, em ordem de execução. Considere recuperação muscular e segurança.','EQUIPAMENTOS DISPONÍVEIS:',JSON.stringify(equipamentos,null,2),'CATÁLOGO DE EXERCÍCIOS:',JSON.stringify(exercicios.map(e=>({id:e.id,nome:e.nome,grupo:e.grupo,equipamento:e.equipamento})),null,2),'Retorne SOMENTE JSON válido. dias usa dia_semana de 0 (segunda) a 6 (domingo). blocos preserva a ordem e aceita tipo exercicio ou circuito. Para novo exercício, use objeto novo_exercicio com nome, grupo, equipamento e instrucoes, sem inventar ID. Para exercícios existentes, use exercicio_id numérico. Circuitos usam exercicios como lista de IDs ou objetos novo_exercicio.','EXEMPLO DE ESTRUTURA (substitua IDs ilustrativos pelos IDs reais):',JSON.stringify(schema,null,2)].join('\n\n');
+ $('textoPromptIA').value=['Você é um planejador de treinos. Tipo: '+(tipo==='hibrido'?'treino híbrido de hipertrofia':'musculação tradicional')+'.','Utilize preferencialmente os IDs reais do catálogo. Não invente IDs. Só use máquinas disponíveis. Distribua exercícios e circuitos pelos sete dias, em ordem de execução. Considere recuperação muscular e segurança.','Objetivos e prioridades: '+objetivos+'. Duração-alvo por sessão: '+duracao+' minutos. Ajuste volume, intensidade e recuperação aos objetivos e à duração.','EQUIPAMENTOS DISPONÍVEIS:',JSON.stringify(equipamentos,null,2),'CATÁLOGO DE EXERCÍCIOS:',JSON.stringify(exercicios.map(e=>({id:e.id,nome:e.nome,grupo:e.grupo,equipamento:e.equipamento})),null,2),'Retorne SOMENTE JSON válido. dias usa dia_semana de 0 (segunda) a 6 (domingo). blocos preserva a ordem e aceita tipo exercicio ou circuito. Para novo exercício, use objeto novo_exercicio com nome, grupo, equipamento e instrucoes, sem inventar ID. Para exercícios existentes, use exercicio_id numérico. Circuitos usam exercicios como lista de IDs ou objetos novo_exercicio.','EXEMPLO DE ESTRUTURA (substitua IDs ilustrativos pelos IDs reais):',JSON.stringify(schema,null,2)].join('\n\n');
 };
 $('copiarPromptIA').onclick=async()=>{try{await navigator.clipboard.writeText($('textoPromptIA').value);$('resumoEquipamentosIA').textContent='Prompt copiado.';}catch(e){$('textoPromptIA').select();$('resumoEquipamentosIA').textContent='Selecione e copie o texto manualmente.';}};
 $('importarIA').onclick=()=>$('modalImportarIA').showModal();
 $('fecharImportarIA').onclick=()=>$('modalImportarIA').close();
+$('validarImportacaoIA').onclick=()=>{
+ const out=$('previaImportacaoIA');out.replaceChildren();
+ try{
+ const d=JSON.parse($('textoImportacaoIA').value);
+ if(!Array.isArray(d.dias)||d.dias.length>7)throw Error('Formato de dias inválido.');
+ const dias=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'];
+ const seen=new Set(),rows=[];
+ for(const dia of d.dias){
+ if(!Number.isInteger(dia.dia_semana)||dia.dia_semana<0||dia.dia_semana>6||seen.has(dia.dia_semana)||!Array.isArray(dia.blocos))throw Error('Dia inválido ou repetido.');
+ seen.add(dia.dia_semana);
+ const novos=dia.blocos.flatMap(b=>b.tipo==='circuito'?b.exercicios:[b]).filter(x=>x?.novo_exercicio).length;
+ rows.push(dias[dia.dia_semana]+': '+dia.blocos.filter(b=>b.tipo==='exercicio').length+' exercícios, '+dia.blocos.filter(b=>b.tipo==='circuito').length+' circuitos, '+novos+' novos cadastros');
+ }
+ out.textContent='Prévia (sem alterar o banco): '+rows.join(' | ');
+ }catch(e){out.textContent='JSON inválido: '+e.message;}
+};
+async function atualizarPlanosSalvos(){
+ if(!usuarioId)return;
+ const planos=await json(API+'/planos?usuario_id='+encodeURIComponent(usuarioId));
+ $('planosSalvos').innerHTML='<option value="">Novo plano</option>'+planos.map(p=>'<option value="'+p.id+'">'+esc(p.nome)+'</option>').join('');
+}
+$('abrirPlanoSalvo').onclick=async()=>{
+ const id=$('planosSalvos').value;if(!id)return status('Selecione um plano salvo.',true);
+ try{
+ const plano=await json(API+'/planos/'+id);
+ if(String(plano.usuario_id)!==String(usuarioId))throw Error('Plano pertence a outro usuário.');
+ const dias=plano.blocos_montador;
+ if(!dias)throw Error('Este plano é anterior ao novo Montador e não contém a sequência de circuitos.');
+ for(let d=0;d<7;d++){
+ const blocos=dias.find(x=>x.dia_semana===d)?.blocos||[];
+ semana[d]={itens:[],circuitos:[],ordem:[]};
+ for(const b of blocos){
+ if(b.tipo==='exercicio'){semana[d].ordem.push({tipo:'exercicio',index:semana[d].itens.length});semana[d].itens.push({...b});}
+ else if(b.tipo==='circuito'){semana[d].ordem.push({tipo:'circuito',index:semana[d].circuitos.length});semana[d].circuitos.push({...b});}
+ }
+ }
+ planoSalvoId=Number(id);$('nomePlano').value=plano.nome;$('descricaoPlano').value=plano.descricao||'';
+ diaAtivo=0;$('diaMontador').value='0';itens.splice(0,itens.length,...semana[0].itens);circuitos.splice(0,circuitos.length,...semana[0].circuitos);ordem=semana[0].ordem.map(o=>({...o}));render();status('Plano carregado para edição.');
+ }catch(e){status('Falha ao abrir plano: '+e.message,true);}
+};
 $('executarImportacaoIA').onclick=async()=>{
  const out=$('statusImportacaoIA'),btn=$('executarImportacaoIA');out.textContent='';
  let data,novos=[];
@@ -229,7 +270,7 @@ $('executarImportacaoIA').onclick=async()=>{
  grupos=g;exercicios=e;
  const stored=localStorage.getItem('avn_treinos_usuario');
  usuarioId=String(u.find(x=>String(x.id)===stored)?.id||u[0]?.id||'');
- if(!usuarioId)status('Nenhum usuário do AVN disponível para salvar.',true);
+ if(!usuarioId)status('Nenhum usuário do AVN disponível para salvar.',true);else await atualizarPlanosSalvos();
  }catch(e){status('Erro ao carregar catálogo: '+e.message,true);}
 })();
 render();
