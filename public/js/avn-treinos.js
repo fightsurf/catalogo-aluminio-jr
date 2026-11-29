@@ -258,9 +258,31 @@ const webEvento=async(tipo,extra={})=>{
  await webAPI('/execucoes/'+webExec.id+'/eventos',{eventos:[evento]});
  webExec.eventoPendente=null;
 };
+function blocosDiaTreino(){
+ const dia=state.treino?.blocos_montador?.find(d=>Number(d.dia_semana)===Number(state.treinoDia));
+ return Array.isArray(dia?.blocos)?dia.blocos:null;
+}
 function webItensPlano(){
  const d=state.treino?.dias.find(x=>Number(x.dia_semana)===Number(state.treinoDia));
- return (d?.exercicios||[]).map(cargaParaSessao);
+ const convencionais=d?.exercicios||[];
+ const blocos=blocosDiaTreino();
+ if(!blocos)return convencionais.map(cargaParaSessao);
+ const porId=new Map();
+ for(const ex of convencionais){const id=Number(ex.exercicio_id);if(!porId.has(id))porId.set(id,[]);porId.get(id).push(ex);}
+ const saida=[];
+ for(const bloco of blocos){
+  if(bloco.tipo==='exercicio'){
+   const ex=porId.get(Number(bloco.exercicio_id))?.shift()||bloco;
+   saida.push(cargaParaSessao({...ex,...bloco,exercicio_nome:ex.exercicio_nome||buscarNome(bloco.exercicio_id)}));
+  }else if(bloco.tipo==='circuito'){
+   const ids=(bloco.exercicios||[]).map(x=>Number(typeof x==='object'?x.exercicio_id??x.id:x)).filter(Number.isInteger);
+   for(let volta=1;volta<=Math.max(1,Number(bloco.voltas)||1);volta++)for(const id of ids){
+    const base=convencionais.find(x=>Number(x.exercicio_id)===id)||{};
+    saida.push(cargaParaSessao({...base,exercicio_id:id,exercicio_nome:(base.exercicio_nome||buscarNome(id))+' · '+bloco.nome+' ('+volta+'/'+bloco.voltas+')',series:1,repeticoes:String(bloco.tempo||45)+' s',descanso_seg:Number(bloco.descanso)||0,circuito_nome:bloco.nome,circuito_volta:volta,circuito_tempo_seg:Number(bloco.tempo)||45}));
+   }
+  }
+ }
+ return saida;
 }
 function webSerieTotal(item){return Math.min(30,Math.max(1,Number(item?.series)||3));}
 function webRestante(item){return Math.min(3600,Math.max(0,Number(item?.descanso_seg)||0));}
