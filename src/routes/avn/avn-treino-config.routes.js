@@ -38,7 +38,7 @@ function fotoVal(v){if(!v)return null;const s=String(v).trim();if(s.length>15000
 router.put('/equipamentos/:id/catalogo',run(async(req,res)=>{
  const id=req.params.id,b=req.body||{};await validUser(user(b.usuario_id));const nome=limited(b.nome,150),categoria=limited(b.categoria,50),foto=fotoVal(b.foto_url);
  if(!validId(id)||nome.length<3||!categoria)throw fail('Dados inválidos.');
- const r=await pool.query('UPDATE public.avn_equipamentos SET nome=$1,categoria=$2,foto_url=$3 WHERE id=$4 AND ativo=TRUE RETURNING *',[nome,categoria,foto,id]);if(!r.rowCount)throw fail('Equipamento não encontrado.',404);res.json(r.rows[0]);
+ const r=await pool.query('UPDATE public.avn_equipamentos SET nome=$1,categoria=$2,foto_url=$3,observacao=COALESCE($5,observacao) WHERE id=$4 AND ativo=TRUE RETURNING *',[nome,categoria,foto,id,b.observacao==null?null:limited(b.observacao,4000)]);if(!r.rowCount)throw fail('Equipamento não encontrado.',404);res.json(r.rows[0]);
 }));
 router.delete('/equipamentos/:id/catalogo',run(async(req,res)=>{
  const id=req.params.id;await validUser(user(req.body?.usuario_id));if(!validId(id))throw fail('Equipamento inválido.');
@@ -47,7 +47,7 @@ router.delete('/equipamentos/:id/catalogo',run(async(req,res)=>{
 router.post('/equipamentos',run(async(req,res)=>{
  const nome=limited(req.body?.nome,150),categoria=limited(req.body?.categoria,50)||'Outros',foto=fotoVal(req.body?.foto_url);
  if(nome.length<3)throw fail('Informe o nome do equipamento com pelo menos 3 caracteres.');
- const r=await pool.query('INSERT INTO public.avn_equipamentos(slug,nome,categoria,padrao,foto_url) VALUES($1,$2,$3,FALSE,$4) RETURNING *',['personalizado-'+crypto.randomUUID(),nome,categoria,foto]);
+ const r=await pool.query('INSERT INTO public.avn_equipamentos(slug,nome,categoria,padrao,foto_url,observacao) VALUES($1,$2,$3,FALSE,$4,$5) RETURNING *',['personalizado-'+crypto.randomUUID(),nome,categoria,foto,limited(req.body?.observacao,4000)]);
  res.status(201).json(r.rows[0]);
 }));
 router.put('/equipamentos/:id/nome',run(async(req,res)=>{
