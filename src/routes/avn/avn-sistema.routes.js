@@ -83,6 +83,15 @@ async function inserirTreinosNoResumo(summary) {
     const primeiro=summary.apps.findIndex(a=>a.categoria==='Atividades Físicas');
     summary.apps.splice(primeiro>=0?primeiro:0,0,academia);
   }
+  // Mantém o registro ao lado do montador também quando há uma ordem salva.
+  const montadorRota='/avn/sistema/montador';
+  const registrarIndex=summary.apps.findIndex(a=>a.rota==='/avn/sistema/treinar' && a.categoria==='Atividades Físicas');
+  const temMontador=summary.apps.some(a=>a.rota===montadorRota && a.categoria==='Atividades Físicas');
+  if(registrarIndex>=0 && temMontador){
+    const [registrar]=summary.apps.splice(registrarIndex,1);
+    const montadorIndex=summary.apps.findIndex(a=>a.rota===montadorRota && a.categoria==='Atividades Físicas');
+    summary.apps.splice(montadorIndex+1,0,registrar);
+  }
   summary.categorias = summary.categoriasDetalhes.map(c=>c.nome);
   summary.total = summary.apps.length;
   summary.visiveis = summary.apps.filter(app=>app.visibilidade!=='oculto').length;

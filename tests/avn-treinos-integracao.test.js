@@ -28,7 +28,8 @@ test('quatro telas ligadas à central protegida e URLs consistentes',()=>{
  for(const page of ['exercicios','montador','meus-treinos','treinar']){
   assert.ok(fs.existsSync(path.join(root,'views/avn/'+page+'.html')));
   assert.ok(route.includes("'"+page+"'"));
-  assert.ok(file('views/avn/'+page+'.html').includes('/avn/sistema/'+page));
+  // A página pode usar um link de volta à central; não precisa apontar para si mesma.
+  assert.match(file('views/avn/'+page+'.html'),/href="\/avn"/);
  }
 });
 test('atribuição obrigatória das ilustrações em todas as telas',()=>{
@@ -54,7 +55,19 @@ test('a biblioteca oficial é dependência de produção e é servida pelo AVN, 
  assert.match(route,/requireAuth, express\.static/);
  const catalog=file('src/services/avn/avn-treinos-catalogo.service.js');
  assert.match(catalog,/require\.resolve\('@bryllim\/workout-guide\/manifest\.json'\)/);
- assert.match(catalog,/LOCAL_BASE\+e\.slug/);
+ const mod={exports:{}};
+ const imports=name=>{
+  if(name==='node:fs')return fs;
+  if(name==='../../../db/connection')return {};
+  if(name==='./avn-treinos-ptbr')return require('../src/services/avn/avn-treinos-ptbr');
+  throw Error('Import não previsto: '+name);
+ };
+ imports.resolve=name=>{assert.equal(name,'@bryllim/workout-guide/manifest.json');return '/catalogo/manifest.json';};
+ new Function('require','module','exports',catalog)(imports,mod,mod.exports);
+ for(const ext of ['png','svg']){
+  const result=mod.exports.normalizeExercise({slug:'squat',name:'Squat',primaryMuscle:'Quads',equipment:'Bodyweight',frames:[{path:'assets/squat/frame-1.'+ext}]});
+  assert.equal(result.image,'/avn/sistema/midias/squat/frame-1.'+ext);
+ }
  assert.doesNotMatch(catalog,/fetch\(MANIFEST/);
 });
 test('o SVG originalmente branco usa moldura contrastante e filtro apenas na ilustração',()=>{

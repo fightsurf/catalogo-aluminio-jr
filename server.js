@@ -139,6 +139,8 @@ app.use('/api/whatsapp/webhook', express.json({ limit: '1mb' }));
 // Aplicar o limite ampliado somente à API de sincronização, antes do parser global.
 app.use('/api/avn/health/sync', express.json({ limit: '1mb' }));
 app.use('/api/avn/treinos-mobile/sono', express.json({ limit: '1mb' }));
+// A programação de circuitos inclui uma ocorrência por exercício e por volta.
+app.use('/avn/sistema/api/treinos/mobile/web/execucoes', requireAuth, express.json({ limit: '8mb' }));
 // Importacao de planilhas autorizadas: limite ampliado somente nesta API autenticada.
 app.use('/api/logistica/importacao-modacenter', requireAuth, express.json({ limit: '2mb' }));
 app.use('/api/logistica/transportadoras/:id/importacao-cidades', requireAuth, express.json({ limit: '256kb' }));

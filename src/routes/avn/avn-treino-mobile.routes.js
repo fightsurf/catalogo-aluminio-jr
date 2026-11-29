@@ -2,11 +2,14 @@
 const express=require('express');
 const crypto=require('node:crypto');
 const path=require('node:path');
+const {isDeepStrictEqual}=require('node:util');
 const pool=require('../../../db/connection');
 const V=require('../../services/avn/avn-treinos-validacao');
 const catalogo=require('../../services/avn/avn-treinos-catalogo.service');
 const sharp=require('sharp');
 const ensureCarga=require('../../services/avn/avn-treinos-carga.service');
+const ensureCircuitos=require('../../services/avn/avn-treino-circuitos-schema.service');
+const {MAX_WEB_ITENS,validarSnapshot}=require('../../services/avn/avn-treino-snapshot');
 const {aplicarUltimasCargas}=require('../../services/avn/avn-treinos-ultimas-cargas.service');
 // Migração mínima autoaplicável: dificuldade subjetiva não é RIR.
 const dificuldadeReady=pool.query("ALTER TABLE public.avn_treino_execucao_eventos ADD COLUMN IF NOT EXISTS dificuldade VARCHAR(10) CHECK(dificuldade IN ('facil','moderado','dificil'))");
@@ -127,11 +130,12 @@ execRoutes.post('/execucoes',wrap(async(req,res)=>{
  const b=req.body||{};
  if(!uuid(b.execucao_id)||!validId(b.plano_id))throw err('ID de execução/plano inválido.');
  const day=number(b.dia_semana,0,6,'Dia');
- if(!Array.isArray(b.snapshot_exercicios)||b.snapshot_exercicios.length>50||b.snapshot_exercicios.some(x=>!validId(x)))throw err('Exercícios inválidos.');
- const ids=b.snapshot_exercicios.map(Number);
+ const snapshot=validarSnapshot(b,req.avnm.web===true);
+ const ids=snapshot.ids;
  const u=await pool.query('SELECT id FROM public.avn_planos_treino WHERE id=$1 AND usuario_id=$2',[b.plano_id,req.avnm.usuario_id]);if(!u.rowCount)throw err('Plano não pertence ao usuário.',403);
  if(ids.length){const count=await pool.query('SELECT id FROM public.avn_exercicios WHERE id=ANY($1::bigint[])',[[...new Set(ids)]]);if(count.rowCount!==new Set(ids).size)throw err('Exercício inexistente.');}
  const at=instant(b.iniciada_em);
+ await ensureCircuitos();
  const client=await pool.connect();let inserted=false;
  try{
   await client.query('BEGIN');
@@ -139,10 +143,11 @@ execRoutes.post('/execucoes',wrap(async(req,res)=>{
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[b.execucao_id]);
   const tombstone=await client.query('SELECT usuario_id FROM public.avn_treino_mobile_descartes WHERE execucao_id=$1',[b.execucao_id]);
   if(tombstone.rowCount)throw err('Treino cancelado e descartado.',410);
-  const created=await client.query("INSERT INTO public.avn_treino_execucoes(id,usuario_id,plano_id,dia_semana,iniciada_em,snapshot_exercicios) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(id) DO NOTHING RETURNING id",[b.execucao_id,req.avnm.usuario_id,b.plano_id,day,at,JSON.stringify(ids)]);
+  const created=await client.query("INSERT INTO public.avn_treino_execucoes(id,usuario_id,plano_id,dia_semana,iniciada_em,snapshot_exercicios,snapshot_itens) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb) ON CONFLICT(id) DO NOTHING RETURNING id",[b.execucao_id,req.avnm.usuario_id,b.plano_id,day,at,JSON.stringify(ids),snapshot.itens===null?null:JSON.stringify(snapshot.itens)]);
   inserted=!!created.rowCount;
-  const saved=await client.query('SELECT usuario_id,plano_id,dia_semana FROM public.avn_treino_execucoes WHERE id=$1',[b.execucao_id]);
+  const saved=await client.query('SELECT usuario_id,plano_id,dia_semana,snapshot_exercicios,snapshot_itens FROM public.avn_treino_execucoes WHERE id=$1',[b.execucao_id]);
   if(!saved.rowCount||String(saved.rows[0].usuario_id)!==String(req.avnm.usuario_id)||String(saved.rows[0].plano_id)!==String(b.plano_id)||Number(saved.rows[0].dia_semana)!==day)throw err('Execução duplicada com dados diferentes.',409);
+  if(!isDeepStrictEqual(saved.rows[0].snapshot_exercicios,ids)||(snapshot.itens!==null&&!isDeepStrictEqual(saved.rows[0].snapshot_itens,snapshot.itens)))throw err('Execução duplicada com programação diferente.',409);
   await client.query('COMMIT');
  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
  res.status(inserted?201:200).json({ok:true,criada:inserted});
@@ -166,6 +171,7 @@ execRoutes.post('/execucoes/:id/cancelar',wrap(async(req,res)=>{
 }));
 execRoutes.post('/execucoes/:id/eventos',wrap(async(req,res)=>{
  await ensureCarga();
+ await ensureCircuitos();
  const id=req.params.id,items=req.body?.eventos;if(!uuid(id)||!Array.isArray(items)||items.length<1||items.length>50)throw err('Eventos inválidos.');
  const c=await pool.connect();try{
   await c.query('BEGIN');
@@ -176,7 +182,7 @@ execRoutes.post('/execucoes/:id/eventos',wrap(async(req,res)=>{
   for(const e of items){
    if(!uuid(e?.id)||!['TREINO_INICIADO','SERIE_CONCLUIDA','DESCANSO_INICIADO','DESCANSO_FINALIZADO','EXERCICIO_PULADO','TREINO_FINALIZADO'].includes(e.tipo))throw err('Evento desconhecido.');
    const need=['SERIE_CONCLUIDA','DESCANSO_INICIADO','DESCANSO_FINALIZADO','EXERCICIO_PULADO'].includes(e.tipo);
-   const pos=need?number(e.posicao_exercicio,1,50,'Posição'):null;
+   const pos=need?number(e.posicao_exercicio,1,req.avnm.web===true?MAX_WEB_ITENS:50,'Posição'):null;
    const exercise=need?Number(e.exercicio_id):null;
    if(need&&(!validId(exercise)||Number(snapshot[pos-1])!==exercise))throw err('Exercício incompatível com a posição da execução.',409);
    const serie=e.tipo==='SERIE_CONCLUIDA'?number(e.numero_serie,1,30,'Série'):null;
@@ -204,8 +210,9 @@ execRoutes.post('/execucoes/:id/eventos',wrap(async(req,res)=>{
 }));
 execRoutes.get('/execucoes/:id',wrap(async(req,res)=>{
  await ensureCarga();
+ await ensureCircuitos();
  if(!uuid(req.params.id))throw err('Execução inválida.');
- const x=await pool.query('SELECT id,plano_id,dia_semana,iniciada_em,finalizada_em,status,snapshot_exercicios FROM public.avn_treino_execucoes WHERE id=$1 AND usuario_id=$2',[req.params.id,req.avnm.usuario_id]);if(!x.rowCount)throw err('Execução não encontrada.',404);
+ const x=await pool.query('SELECT id,plano_id,dia_semana,iniciada_em,finalizada_em,status,snapshot_exercicios,snapshot_itens FROM public.avn_treino_execucoes WHERE id=$1 AND usuario_id=$2',[req.params.id,req.avnm.usuario_id]);if(!x.rowCount)throw err('Execução não encontrada.',404);
  const events=await pool.query('SELECT id,tipo,exercicio_id,posicao_exercicio,numero_serie,carga_kg,carga_unidade,carga_placas,repeticoes,rir,descanso_seg,ocorrido_em FROM public.avn_treino_execucao_eventos WHERE execucao_id=$1 ORDER BY ocorrido_em,id',[req.params.id]);res.json({...x.rows[0],eventos:events.rows});
 }));
 // A Web autenticada utiliza os mesmos validadores e eventos do Android.
@@ -213,7 +220,7 @@ mobile.use(execRoutes);
 admin.use('/web',(req,res,next)=>{
  const usuario=req.method==='GET'?req.query.usuario_id:req.body?.usuario_id;
  if(!validId(usuario))return res.status(400).json({erro:'Selecione um usuário válido.'});
- req.avnm={usuario_id:Number(usuario)};
+ req.avnm={usuario_id:Number(usuario),web:true};
  next();
 },execRoutes);
 module.exports={admin,mobile};

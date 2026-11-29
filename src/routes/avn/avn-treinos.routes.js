@@ -228,6 +228,24 @@ async function salvarPlano(req,res,atualizar=false){
     await client.query('COMMIT');committed=true;res.status(atualizar?200:201).json({ok:true,id:planoId});
   }catch(e){if(!committed)await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
+// Mantém a sequência híbrida na mesma transação das alterações dos itens tradicionais.
+async function alterarBlocosDiaMontador(client,planoId,diaSemana,itens,alterar){
+ await garantirBlocosMontador(client);
+ const result=await client.query('SELECT dias FROM public.avn_plano_blocos_montador WHERE plano_id=$1 FOR UPDATE',[planoId]);
+ // Planos anteriores ao Montador continuam usando somente avn_plano_itens.
+ if(!result.rowCount)return;
+ const dias=result.rows[0].dias;
+ const dia=Array.isArray(dias)?dias.find(d=>Number(d.dia_semana)===diaSemana):null;
+ if(!dia||!Array.isArray(dia.blocos))throw V.erro('A sequência do plano está inconsistente. Revise o plano no Montador.',409);
+ const posicoes=dia.blocos.flatMap((b,i)=>b?.tipo==='exercicio'?[i]:[]);
+ const atuais=[...itens].sort((a,b)=>Number(a.posicao)-Number(b.posicao));
+ if(posicoes.length!==atuais.length||posicoes.some((p,i)=>Number(dia.blocos[p].exercicio_id)!==Number(atuais[i].exercicio_id))){
+  throw V.erro('A sequência do plano está inconsistente. Revise o plano no Montador.',409);
+ }
+ alterar(dia.blocos,posicoes);
+ if(dia.blocos.length>50)throw V.erro('O limite é 50 blocos por dia, incluindo exercícios e circuitos.');
+ await client.query('UPDATE public.avn_plano_blocos_montador SET dias=$2::jsonb,atualizado_em=NOW() WHERE plano_id=$1',[planoId,JSON.stringify(dias)]);
+}
 // Insere um único exercício sem regravar o plano inteiro, preservando suas demais configurações.
 router.post('/planos/:id/dias/:dia/exercicios',route(async(req,res)=>{
  const planoId=req.params.id,usuarioId=req.body?.usuario_id;
@@ -249,9 +267,13 @@ router.post('/planos/:id/dias/:dia/exercicios',route(async(req,res)=>{
   let dia=await client.query('SELECT id FROM public.avn_plano_dias WHERE plano_id=$1 AND dia_semana=$2 FOR UPDATE',[planoId,diaSemana]);
   if(!dia.rowCount)dia=await client.query('INSERT INTO public.avn_plano_dias(plano_id,dia_semana) VALUES($1,$2) RETURNING id',[planoId,diaSemana]);
   const diaId=dia.rows[0].id;
-  const list=await client.query('SELECT id,posicao FROM public.avn_plano_itens WHERE plano_dia_id=$1 ORDER BY posicao DESC FOR UPDATE',[diaId]);
+  const list=await client.query('SELECT id,posicao,exercicio_id FROM public.avn_plano_itens WHERE plano_dia_id=$1 ORDER BY posicao DESC FOR UPDATE',[diaId]);
   if(list.rowCount>=50)throw V.erro('O limite é 50 exercícios por dia.');
   if(posicao>list.rowCount)throw V.erro('Posição inválida. Atualize o treino e tente novamente.');
+  await alterarBlocosDiaMontador(client,planoId,diaSemana,list.rows,(blocos,posicoes)=>{
+   const destino=posicao===0?(posicoes[0]??0):posicoes[posicao-1]+1;
+   blocos.splice(destino,0,{tipo:'exercicio',exercicio_id:Number(exercicioId),series:3,repeticoes:'10',carga_kg:null,carga_unidade:'kg',carga_placas:null,descanso_seg:60,observacoes:''});
+  });
   // Desloca de trás para frente para evitar violações de UNIQUE(plano_dia_id,posicao).
   for(const item of list.rows){
    if(Number(item.posicao)>=posicao){
@@ -287,11 +309,15 @@ router.post('/planos/:id/dias/:dia/exercicios/mover',route(async(req,res)=>{
   if(!plano.rowCount)throw V.erro('Plano não encontrado para este usuário.',404);
   const dia=await client.query('SELECT id FROM public.avn_plano_dias WHERE plano_id=$1 AND dia_semana=$2 FOR UPDATE',[planoId,diaSemana]);
   if(!dia.rowCount)throw V.erro('Dia do plano não encontrado.',404);
-  const list=await client.query('SELECT id,posicao FROM public.avn_plano_itens WHERE plano_dia_id=$1 ORDER BY posicao,id FOR UPDATE',[dia.rows[0].id]);
+  const list=await client.query('SELECT id,posicao,exercicio_id FROM public.avn_plano_itens WHERE plano_dia_id=$1 ORDER BY posicao,id FOR UPDATE',[dia.rows[0].id]);
   const destino=indice+direcao;
   if(destino<0||destino>=list.rows.length)throw V.erro('Exercício já está no limite da lista.',400);
   const origem=list.rows[indice],vizinho=list.rows[destino];
   if(Number(origem.posicao)!==posicaoAtual||String(origem.id)!==String(planoItemId))throw V.erro('A ordem foi alterada por outra operação. Atualize a página.',409);
+  await alterarBlocosDiaMontador(client,planoId,diaSemana,list.rows,(blocos,posicoes)=>{
+   const a=posicoes[indice],b=posicoes[destino];
+   [blocos[a],blocos[b]]=[blocos[b],blocos[a]];
+  });
   // A posição temporária respeita CHECK(0..99) e evita conflito da UNIQUE(plano_dia_id,posicao).
   const ocupadas=new Set(list.rows.map(x=>Number(x.posicao)));
   let temporaria=99;

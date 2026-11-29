@@ -236,7 +236,7 @@ async function treinoPlanos(){
  const r=$('conteudo');
  if(!planId){r.innerHTML='<div class="avn-registrar-centered card"><h2>Nenhum programa ativo</h2><button class="btn" id="verHistoricoSemPlano">Ver histórico recente</button></div>';$('verHistoricoSemPlano').onclick=abrirHistoricoTreinos;return;}
  await carregarTreino(planId);
- r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary">▶ Iniciar treino pela Web</button><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Realize séries, descansos e trocas de exercícios em um único modal, com histórico compartilhado com o Android.</small></div><div id="treinoItens"></div><label class="label">Observações da sessão<textarea id="sessaoObs" maxlength="1000"></textarea></label><button id="salvarSessao" class="btn primary">Registrar sessão realizada</button></section></div>`;
+ r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary">▶ Iniciar treino pela Web</button><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Execute musculação e circuitos na ordem do plano. Os circuitos avançam automaticamente, com os tempos e intervalos programados.</small></div><div id="treinoItens"></div><label class="label">Observações da sessão<textarea id="sessaoObs" maxlength="1000"></textarea></label><button id="salvarSessao" class="btn primary">Registrar sessão realizada</button></section></div>`;
  $('verHistoricoTreinos').onclick=abrirHistoricoTreinos;
  $('iniciarExecucaoWeb').onclick=()=>iniciarExecucaoWeb().catch(e=>toast(e.message,true));
  $('retomarExecucaoWeb').onclick=()=>retomarExecucaoWeb().catch(e=>toast(e.message,true));
@@ -246,47 +246,113 @@ async function treinoPlanos(){
  $('selectDia').value=String(state.treinoDia);renderTreinoItens();await buscarExecucaoWeb();
 }
 
-/* Execução Web: eventos idênticos aos usados pelo AVN Android; um único modal para todo o fluxo. */
-let webExec=null,webExecPendente=null,webTimer=null,webAvisoDescanso=false;
+/* Execução Web: relógio local e fila idempotente de eventos compartilhada com o Android. */
+let webExec=null,webExecPendente=null,webTimer=null,webIniciando=false,webAudio=null,webAudioOutput=null,webSinoLivreEm=0;
+const webCriacoesPendentes=new Map();
 const webUuid=()=>crypto.randomUUID();
 const webAPI=(uri,data,method='POST')=>fetchJSON('/mobile/web'+uri,method==='GET'?{}:{method,body:JSON.stringify({usuario_id:Number(state.usuarioId),...data})});
-const webEvento=async(tipo,extra={})=>{
- if(!webExec)throw Error('Nenhuma execução aberta.');
- const evento=webExec.eventoPendente||{id:webUuid(),tipo,ocorrido_em:new Date().toISOString(),...extra};
- if(evento.tipo!==tipo)throw Error('Existe um evento anterior aguardando confirmação.');
- webExec.eventoPendente=evento;
- await webAPI('/execucoes/'+webExec.id+'/eventos',{eventos:[evento]});
- webExec.eventoPendente=null;
-};
+const webNumero=(valor,padrao,min,max)=>Number.isInteger(Number(valor))&&Number(valor)>=min&&Number(valor)<=max?Number(valor):padrao;
+const webFormato=seg=>String(Math.floor(Math.max(0,seg)/60)).padStart(2,'0')+':'+String(Math.max(0,seg)%60).padStart(2,'0');
 function blocosDiaTreino(){
  const dia=state.treino?.blocos_montador?.find(d=>Number(d.dia_semana)===Number(state.treinoDia));
  return Array.isArray(dia?.blocos)?dia.blocos:null;
 }
+function webIdsCircuito(bloco){
+ return (bloco.exercicios||[]).map(x=>Number(typeof x==='object'?x.exercicio_id??x.id:x)).filter(x=>Number.isInteger(x)&&x>0);
+}
+function webItemSnapshot(original){
+ const item=cargaParaSessao(original),catalogo=state.exercicios.find(x=>Number(x.id)===Number(item.exercicio_id))||{};
+ const unidade=item.carga_unidade==='placas'?'placas':'kg';
+ const carga=valor=>valor===null||valor===undefined||valor===''?null:Number(valor);
+ return {exercicio_id:Number(item.exercicio_id),exercicio_nome:String(item.exercicio_nome||catalogo.nome||buscarNome(item.exercicio_id)).slice(0,300),
+  series:webNumero(item.series,3,1,30),repeticoes:String(item.repeticoes??'10'),descanso_seg:webNumero(item.descanso_seg,0,0,3600),
+  carga_unidade:unidade,carga_kg:unidade==='kg'?carga(item.carga_kg):null,carga_placas:unidade==='placas'?carga(item.carga_placas):null,
+  midia_url:item.midia_url||catalogo.midia_url||null,midia_tipo:item.midia_tipo||catalogo.midia_tipo||null};
+}
 function webItensPlano(){
- const d=state.treino?.dias.find(x=>Number(x.dia_semana)===Number(state.treinoDia));
- const convencionais=d?.exercicios||[];
+ const convencionais=state.treino?.dias?.find(x=>Number(x.dia_semana)===Number(state.treinoDia))?.exercicios||[];
  const blocos=blocosDiaTreino();
- if(!blocos)return convencionais.map(cargaParaSessao);
+ if(!blocos?.length)return convencionais.map(webItemSnapshot);
  const porId=new Map();
  for(const ex of convencionais){const id=Number(ex.exercicio_id);if(!porId.has(id))porId.set(id,[]);porId.get(id).push(ex);}
  const saida=[];
- for(const bloco of blocos){
+ for(const [b,bloco] of blocos.entries()){
   if(bloco.tipo==='exercicio'){
    const ex=porId.get(Number(bloco.exercicio_id))?.shift()||bloco;
-   saida.push(cargaParaSessao({...ex,...bloco,exercicio_nome:ex.exercicio_nome||buscarNome(bloco.exercicio_id)}));
+   saida.push(webItemSnapshot({...ex,...bloco,exercicio_nome:ex.exercicio_nome||buscarNome(bloco.exercicio_id)}));
   }else if(bloco.tipo==='circuito'){
-   const ids=(bloco.exercicios||[]).map(x=>Number(typeof x==='object'?x.exercicio_id??x.id:x)).filter(Number.isInteger);
-   for(let volta=1;volta<=Math.max(1,Number(bloco.voltas)||1);volta++)for(const id of ids){
+   const ids=webIdsCircuito(bloco),voltas=webNumero(bloco.voltas,1,1,999),tempo=webNumero(bloco.tempo,45,1,999);
+   if(saida.length+ids.length*voltas>5000)throw Error('Este dia ultrapassa 5.000 exercícios contando as voltas. Divida o plano em mais dias.');
+   for(let volta=1;volta<=voltas;volta++)for(const [pos,id] of ids.entries()){
+    const fimVolta=pos===ids.length-1,fimCircuito=fimVolta&&volta===voltas;
+    const descanso=fimCircuito?bloco.apos:fimVolta?bloco.entreVoltas:bloco.descanso;
     const base=convencionais.find(x=>Number(x.exercicio_id)===id)||{};
-    saida.push(cargaParaSessao({...base,exercicio_id:id,exercicio_nome:(base.exercicio_nome||buscarNome(id))+' · '+bloco.nome+' ('+volta+'/'+bloco.voltas+')',series:1,repeticoes:String(bloco.tempo||45)+' s',descanso_seg:Number(bloco.descanso)||0,circuito_nome:bloco.nome,circuito_volta:volta,circuito_tempo_seg:Number(bloco.tempo)||45}));
+    saida.push({...webItemSnapshot({...base,exercicio_id:id,series:1,repeticoes:'0',descanso_seg:webNumero(descanso,0,0,3600)}),
+     circuito_nome:String(bloco.nome||'Circuito').slice(0,160),circuito_bloco:b,circuito_volta:volta,circuito_voltas:voltas,
+     circuito_posicao:pos,circuito_exercicios:ids.length,circuito_tempo_seg:tempo,
+     circuito_descanso_tipo:fimCircuito?'circuitos':fimVolta?'voltas':'exercicios'});
    }
   }
+  if(saida.length>5000)throw Error('Este dia ultrapassa o limite de 5.000 exercícios.');
  }
  return saida;
 }
-function webSerieTotal(item){return Math.min(30,Math.max(1,Number(item?.series)||3));}
-function webRestante(item){return Math.min(3600,Math.max(0,Number(item?.descanso_seg)||0));}
-function webChave(){return 'avn_execucao_web_'+state.usuarioId;}
+function webSerieTotal(item){return item?.circuito_tempo_seg?1:webNumero(item?.series,3,1,30);}
+function webRestante(item){return webNumero(item?.descanso_seg,0,0,3600);}
+function webChave(id){return 'avn_execucao_web_'+state.usuarioId+(id?'_'+id:'');}
+function webLerLocal(id){
+ try{const atual=JSON.parse(localStorage.getItem(webChave(id))||'null');if(atual?.id===id)return atual;
+  const legado=JSON.parse(localStorage.getItem(webChave())||'null');return legado?.id===id?legado:null;
+ }catch(_){return null;}
+}
+function webSalvarPosicao(w=webExec){
+ if(!w||w.salvoFinal||(webExec?.id===w.id&&webExec!==w))return;
+ const dados={versao:2,id:w.id,itens:w.itens,indice:w.indice,etapa:w.etapa,concluidas:w.concluidas,pulados:[...w.pulados],
+  faseAte:w.faseAte,descansoInicio:w.descansoInicio,descansoSeg:w.descansoSeg,descansoDestino:w.descansoDestino,
+  pausadoRestante:w.pausadoRestante,temposRestantes:w.temposRestantes,comeco:w.comeco,filaEventos:w.filaEventos,
+  finalizadaLocal:w.finalizadaLocal,finalizadaEm:w.finalizadaEm,ultimoEventoEm:w.ultimoEventoEm};
+ try{localStorage.setItem(w.chave,JSON.stringify(dados));}catch(_){
+  if(!w.avisoArmazenamento){w.avisoArmazenamento=true;toast('O navegador não conseguiu guardar a retomada local. Mantenha esta tela aberta até salvar o treino.',true);}
+ }
+}
+function webRemoverLocal(w){
+ try{localStorage.removeItem(w.chave);const antigo=JSON.parse(localStorage.getItem(webChave())||'null');if(antigo?.id===w.id)localStorage.removeItem(webChave());}catch(_){}
+}
+function webEvento(tipo,extra={},quando=Date.now()){
+ const w=webExec;if(!w)throw Error('Nenhuma execução aberta.');
+ // Ordem explícita evita empates entre fim de exercício, descanso e finalização.
+ w.ultimoEventoEm=Math.max(quando,(w.ultimoEventoEm||0)+1);
+ const evento={id:webUuid(),tipo,ocorrido_em:new Date(w.ultimoEventoEm).toISOString(),...extra};
+ w.filaEventos.push(evento);webSalvarPosicao(w);webSincronizar(w);return evento;
+}
+function webMostrarSync(w=webExec){
+ if(!w||webExec!==w)return;
+ const status=$('webSyncStatus'),retry=$('webTentarSalvar');
+ if(status)status.textContent=w.salvoFinal?'Treino finalizado e salvo no histórico Web/Android.':w.erroSync?'Há registros aguardando envio. '+w.erroSync:w.filaEventos.length?'Salvando '+w.filaEventos.length+' registro(s)…':'Registros salvos.';
+ if(retry)retry.hidden=!w.erroSync;
+}
+function webSincronizar(w=webExec){
+ if(!w)return Promise.resolve(false);
+ if(w.sincronizacao)return w.sincronizacao;
+ if(!w.filaEventos.length)return Promise.resolve(true);
+ w.sincronizacao=(async()=>{
+  try{
+   while(w.filaEventos.length){
+    const lote=w.filaEventos.slice(0,50);
+    await webAPI('/execucoes/'+w.id+'/eventos',{usuario_id:w.usuarioId,eventos:lote});
+    const enviados=new Set(lote.map(x=>x.id));w.filaEventos=w.filaEventos.filter(x=>!enviados.has(x.id));
+    w.erroSync='';webSalvarPosicao(w);webMostrarSync(w);
+   }
+   if(w.finalizadaLocal){
+    w.salvoFinal=true;webRemoverLocal(w);webMostrarSync(w);
+    if(String(state.usuarioId)===String(w.usuarioId))buscarExecucaoWeb().catch(()=>{});
+   }
+   return true;
+  }catch(e){w.erroSync=e.message||'Não foi possível enviar agora.';webSalvarPosicao(w);webMostrarSync(w);return false;}
+  finally{w.sincronizacao=null;}
+ })();
+ webMostrarSync(w);return w.sincronizacao;
+}
 async function buscarExecucaoWeb(){
  const start=$('iniciarExecucaoWeb'),resume=$('retomarExecucaoWeb');
  if(!start||!resume)return;
@@ -294,214 +360,292 @@ async function buscarExecucaoWeb(){
  const sessoes=await fetchJSON('/mobile/execucoes?usuario_id='+encodeURIComponent(state.usuarioId));
  if(!start.isConnected||String(state.treino?.id||'')!==currentPlano||Number(state.treinoDia)!==currentDia)return;
  webExecPendente=sessoes.find(x=>x.status!=='finalizada'&&String(x.plano_id)===currentPlano&&Number(x.dia_semana)===currentDia)||null;
- start.hidden=!!webExecPendente;
- resume.hidden=!webExecPendente;
- start.disabled=!webItensPlano().length;
+ start.hidden=!!webExecPendente;resume.hidden=!webExecPendente;
+ try{start.disabled=!webItensPlano().length;}catch(e){start.disabled=false;start.title=e.message;}
  resume.textContent=webExecPendente?'↻ Retomar treino em andamento · '+webExecPendente.series_concluidas+' séries':'↻ Retomar treino';
 }
 function webMontarExecucao(id,itens){
- webExec={id,itens,indice:0,etapa:'serie',concluidas:{},pulados:new Set(),descansoAte:0,eventoPendente:null,ocupado:false,comeco:Date.now()};
+ webExec={id,itens,usuarioId:Number(state.usuarioId),chave:webChave(id),indice:0,etapa:'serie',concluidas:{},pulados:new Set(),
+  faseAte:0,descansoInicio:0,descansoSeg:0,descansoDestino:-1,pausadoRestante:null,temposRestantes:{},
+  filaEventos:[],sincronizacao:null,erroSync:'',ocupado:false,comeco:Date.now(),ultimoEventoEm:0,ultimoBip:null,finalizadaLocal:false,finalizadaEm:null,salvoFinal:false};
+ return webExec;
 }
 async function iniciarExecucaoWeb(){
- if(webExecPendente)return retomarExecucaoWeb();
- const itens=webItensPlano().map(x=>({...x}));if(!itens.length)throw Error('Este dia não possui exercícios.');
+ webIniciarAudio();if(webIniciando)return;if(webExecPendente)return retomarExecucaoWeb();
  if(!window.crypto?.randomUUID)throw Error('O navegador precisa de conexão HTTPS para iniciar o treino.');
- const id=webUuid();
- await webAPI('/execucoes',{execucao_id:id,plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia),snapshot_exercicios:itens.map(x=>Number(x.exercicio_id)),iniciada_em:new Date().toISOString()});
- webMontarExecucao(id,itens);
- localStorage.setItem(webChave(),JSON.stringify({id,indice:0}));
- await webEvento('TREINO_INICIADO');
- webAbrirModal();await buscarExecucaoWeb();
+ webIniciando=true;
+ try{
+  const chave='avn_criacao_web_'+state.usuarioId+'_'+state.treino.id+'_'+state.treinoDia;
+  let criacao=webCriacoesPendentes.get(chave);
+  if(!criacao){try{criacao=JSON.parse(localStorage.getItem(chave)||'null');}catch(_){} }
+  if(!criacao){
+   const itens=webItensPlano();if(!itens.length)throw Error('Este dia não possui exercícios.');
+   if(itens.length>5000)throw Error('Divida este plano: o limite é 5.000 exercícios contando as voltas.');
+   criacao={execucao_id:webUuid(),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia),snapshot_exercicios:itens.map(x=>x.exercicio_id),snapshot_itens:itens,iniciada_em:new Date().toISOString()};
+  }
+  // Reutilizar o UUID também quando o servidor grava e a resposta se perde.
+  webCriacoesPendentes.set(chave,criacao);try{localStorage.setItem(chave,JSON.stringify(criacao));}catch(_){}
+  try{await webAPI('/execucoes',criacao);}catch(e){
+   if(/HTTP (400|403|404)\b/.test(e.message)){webCriacoesPendentes.delete(chave);try{localStorage.removeItem(chave);}catch(_){} }
+   throw e;
+  }
+  webCriacoesPendentes.delete(chave);try{localStorage.removeItem(chave);}catch(_){}
+  webMontarExecucao(criacao.execucao_id,criacao.snapshot_itens.map(x=>({...x})));webExec.comeco=new Date(criacao.iniciada_em).getTime();webEvento('TREINO_INICIADO');
+  webTrocarIndice(0,{render:false});webAbrirModal();await buscarExecucaoWeb();
+ }finally{webIniciando=false;}
 }
-async function retomarExecucaoWeb(){
- const pend=webExecPendente;
- if(!pend)throw Error('Nenhum treino em andamento para este dia.');
- const d=await fetchJSON('/mobile/web/execucoes/'+pend.id+'?usuario_id='+encodeURIComponent(state.usuarioId));
- if(d.status==='finalizada'){await buscarExecucaoWeb();throw Error('Este treino já foi finalizado.');}
- const mapa=new Map(webItensPlano().map(x=>[Number(x.exercicio_id),x]));
- const itens=(d.snapshot_exercicios||[]).map(id=>mapa.get(Number(id))||{exercicio_id:Number(id),exercicio_nome:buscarNome(id),series:3,repeticoes:'10',descanso_seg:60,carga_unidade:'kg'});
- if(!itens.length)throw Error('Execução sem exercícios.');
- webMontarExecucao(d.id,itens);
- webExec.comeco=new Date(d.iniciada_em).getTime();
+function webItensRetomada(d,local){
+ const ids=(d.snapshot_exercicios||[]).map(Number);
+ const valido=itens=>Array.isArray(itens)&&itens.length===ids.length&&itens.every((x,i)=>Number(x.exercicio_id)===ids[i]);
+ if(valido(d.snapshot_itens))return d.snapshot_itens.map(x=>({...x}));
+ if(valido(local?.itens))return local.itens.map(x=>({...x}));
+ // Sessões antigas não têm metadados: consumir cada ocorrência, nunca Map(id -> último item).
+ const filas=new Map();
+ for(const item of webItensPlano()){if(!filas.has(item.exercicio_id))filas.set(item.exercicio_id,[]);filas.get(item.exercicio_id).push(item);}
+ return ids.map(id=>({...filas.get(id)?.shift()||webItemSnapshot({exercicio_id:id,series:3,repeticoes:'10',descanso_seg:60})}));
+}
+function webReproduzirEventos(w,eventos){
  let descanso=null;
- for(const ev of d.eventos||[]){
-  if(ev.tipo==='SERIE_CONCLUIDA'){
-   const p=Number(ev.posicao_exercicio)-1;
-   if(p>=0&&p<webExec.itens.length){
-    webExec.concluidas[p]=Math.max(webExec.concluidas[p]||0,Number(ev.numero_serie)||0);
-    const item=webExec.itens[p],u=ev.carga_unidade==='placas'?'placas':'kg';
-    const valor=u==='placas'?ev.carga_placas:ev.carga_kg;
-    if(valor!==null&&valor!==undefined){
-     item.carga_unidade=u;item.carga_kg=u==='kg'?valor:null;item.carga_placas=u==='placas'?valor:null;
-    }
+ for(const ev of eventos){
+  w.ultimoEventoEm=Math.max(w.ultimoEventoEm,new Date(ev.ocorrido_em).getTime()||0);
+  const p=Number(ev.posicao_exercicio)-1,item=w.itens[p];
+  if(ev.tipo==='SERIE_CONCLUIDA'&&item){
+   w.concluidas[p]=Math.max(w.concluidas[p]||0,Number(ev.numero_serie)||0);
+   if(!item.circuito_tempo_seg){
+    const unidade=ev.carga_unidade==='placas'?'placas':'kg',valor=unidade==='placas'?ev.carga_placas:ev.carga_kg;
+    if(valor!==null&&valor!==undefined){item.carga_unidade=unidade;item.carga_kg=unidade==='kg'?valor:null;item.carga_placas=unidade==='placas'?valor:null;}
     if(ev.repeticoes!==null&&ev.repeticoes!==undefined)item.repeticoes=String(ev.repeticoes);
    }
   }
-  if(ev.tipo==='EXERCICIO_PULADO')webExec.pulados.add(Number(ev.posicao_exercicio)-1);
-  if(ev.tipo==='DESCANSO_INICIADO')descanso=ev;
+  if(ev.tipo==='EXERCICIO_PULADO'&&item)w.pulados.add(p);
+  if(ev.tipo==='DESCANSO_INICIADO'&&item)descanso=ev;
   if(ev.tipo==='DESCANSO_FINALIZADO')descanso=null;
+  if(ev.tipo==='TREINO_FINALIZADO'){w.finalizadaLocal=true;w.finalizadaEm=new Date(ev.ocorrido_em).getTime();}
  }
- const loc=JSON.parse(localStorage.getItem(webChave())||'null');
- const indice=loc?.id===d.id?Number(loc.indice):-1;
- webExec.indice=Number.isInteger(indice)&&indice>=0&&indice<itens.length?indice:itens.findIndex((x,i)=>!webExec.pulados.has(i)&&(webExec.concluidas[i]||0)<webSerieTotal(x));
- if(webExec.indice<0)webExec.indice=0;
- if(descanso){
-  const indiceDescanso=Number(descanso.posicao_exercicio)-1;
-  if(indiceDescanso>=0&&indiceDescanso<itens.length)webExec.indice=indiceDescanso;
-  webExec.descansoAte=new Date(descanso.ocorrido_em).getTime()+Number(descanso.descanso_seg||0)*1000;
-  webExec.etapa='descanso';
- }else webExec.etapa=(webExec.concluidas[webExec.indice]||0)>=webSerieTotal(itens[webExec.indice])?'proximo':'serie';
- webAbrirModal();
+ return descanso;
 }
-function webSalvarPosicao(){
- if(webExec)localStorage.setItem(webChave(),JSON.stringify({id:webExec.id,indice:webExec.indice}));
+async function retomarExecucaoWeb(){
+ webIniciarAudio();if(webIniciando)return;
+ const pend=webExecPendente;if(!pend)throw Error('Nenhum treino em andamento para este dia.');
+ webIniciando=true;
+ try{
+  const d=await fetchJSON('/mobile/web/execucoes/'+pend.id+'?usuario_id='+encodeURIComponent(state.usuarioId));
+  if(d.status==='finalizada'){await buscarExecucaoWeb();throw Error('Este treino já foi finalizado.');}
+  const local=webLerLocal(d.id),itens=webItensRetomada(d,local);if(!itens.length)throw Error('Execução sem exercícios.');
+  const w=webMontarExecucao(d.id,itens);w.comeco=new Date(d.iniciada_em).getTime()||Date.now();
+  const remotos=new Set((d.eventos||[]).map(x=>x.id));w.filaEventos=(local?.filaEventos||[]).filter(x=>!remotos.has(x.id));
+  const eventos=[...(d.eventos||[]),...w.filaEventos].sort((a,b)=>new Date(a.ocorrido_em)-new Date(b.ocorrido_em));
+  const descanso=webReproduzirEventos(w,eventos);
+  const indice=Number(local?.indice),localValido=local?.versao===2&&Number.isInteger(indice)&&indice>=0&&indice<itens.length;
+  w.indice=localValido?indice:itens.findIndex((x,i)=>!webTerminado(i,w));if(w.indice<0)w.indice=itens.length-1;
+  if(w.finalizadaLocal){w.etapa='finalizado';w.finalizadaEm=Number(local?.finalizadaEm)||w.finalizadaEm||Date.now();}
+  else if(localValido){
+   w.temposRestantes=local.temposRestantes||{};w.etapa=local.etapa;
+   w.faseAte=Number(local.faseAte)||0;w.descansoInicio=Number(local.descansoInicio)||0;
+   w.descansoSeg=Number(local.descansoSeg)||0;w.descansoDestino=Number(local.descansoDestino);
+   if(local.pausadoRestante!==null&&local.pausadoRestante!==undefined){
+    const faltam=Math.max(0,Number(local.pausadoRestante)||0);w.faseAte=Date.now()+faltam;
+    if(w.etapa==='descanso')w.descansoInicio=w.faseAte-w.descansoSeg*1000;
+   }
+   if(w.etapa==='exercicio'&&webTerminado(w.indice,w))webDepoisExercicio(false);
+   else if(!['exercicio','descanso','serie','proximo'].includes(w.etapa))webTrocarIndice(w.indice,{render:false,som:false});
+  }else if(descanso){
+   w.indice=Number(descanso.posicao_exercicio)-1;w.etapa='descanso';w.descansoSeg=Number(descanso.descanso_seg)||0;
+   w.descansoInicio=new Date(descanso.ocorrido_em).getTime();w.faseAte=w.descansoInicio+w.descansoSeg*1000;
+   w.descansoDestino=webTerminado(w.indice,w)?webProximoIndice(1):w.indice;
+  }else webTrocarIndice(w.indice,{render:false,som:false});
+  webSalvarPosicao(w);webAbrirModal();webSincronizar(w);
+ }finally{webIniciando=false;}
 }
 function webModal(){
  let modal=$('avn-modal-execucao');
  if(!modal){modal=document.createElement('dialog');modal.id='avn-modal-execucao';modal.className='avn-dialog-execucao';document.body.appendChild(modal);
-  modal.addEventListener('cancel',ev=>{ev.preventDefault();webFecharModal();});
- }
+  modal.addEventListener('cancel',ev=>{ev.preventDefault();webFecharModal();});}
  return modal;
 }
 function webAbrirModal(){
- const modal=webModal();
- if(!modal.open)modal.showModal();
- webAvisoDescanso=false;
- webRender();
- if(webTimer)clearInterval(webTimer);
- webTimer=setInterval(webAtualizarRelogios,500);
+ const modal=webModal();if(!modal.open)modal.showModal();webRender();
+ if(webTimer)clearInterval(webTimer);webTimer=setInterval(webAtualizarRelogios,200);
 }
-function webFecharModal({force=false}={}){
- if(webExec?.ocupado&&!force){toast('Aguarde a gravação da série ou do descanso antes de fechar.');return;}
+function webFecharModal(){
+ const w=webExec;if(w?.ocupado){toast('Aguarde a operação antes de fechar.');return;}
+ if(w&&['exercicio','descanso'].includes(w.etapa)){w.pausadoRestante=Math.max(0,w.faseAte-Date.now());webSalvarPosicao(w);}
  if(webTimer)clearInterval(webTimer);webTimer=null;
- const modal=$('avn-modal-execucao');
- if(modal?.open)modal.close();
- webExec=null;
+ const modal=$('avn-modal-execucao');if(modal?.open)modal.close();webExec=null;
  buscarExecucaoWeb().catch(()=>{});
 }
-function webSomFim(){
- try{const AudioContext=window.AudioContext||window.webkitAudioContext;if(!AudioContext)return;
-  const ctx=new AudioContext(),osc=ctx.createOscillator(),gain=ctx.createGain();
-  osc.type='sine';osc.frequency.value=880;gain.gain.value=.12;osc.connect(gain);gain.connect(ctx.destination);
-  osc.start();osc.stop(ctx.currentTime+.18);osc.onended=()=>ctx.close();
+function webIniciarAudio(){
+ try{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;
+  if(!webAudio){webAudio=new Audio();webAudioOutput=webAudio.createGain();webAudioOutput.gain.value=2.8;
+   const compressor=webAudio.createDynamicsCompressor();compressor.threshold.value=-6;compressor.knee.value=0;compressor.ratio.value=16;compressor.attack.value=.003;compressor.release.value=.15;
+   webAudioOutput.connect(compressor);compressor.connect(webAudio.destination);}
+  if(webAudio.state==='suspended')webAudio.resume().catch(()=>{});
  }catch(_){}
 }
-function webAtualizarRelogios(){
- if(!webExec)return;
- const rel=$('webTempoTotal');if(rel){const sec=Math.max(0,Math.floor((Date.now()-webExec.comeco)/1000));rel.textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
- const r=$('webTempoDescanso');if(r){
-  const faltam=Math.max(0,Math.ceil((webExec.descansoAte-Date.now())/1000));
-  r.textContent=String(Math.floor(faltam/60)).padStart(2,'0')+':'+String(faltam%60).padStart(2,'0');
-  if(faltam===0&&!webAvisoDescanso&&!webExec.ocupado){
-   webAvisoDescanso=true;webSomFim();
-   const msg=$('webDescansoMensagem');if(msg)msg.textContent='Descanso concluído. Avançando automaticamente…';
-   webAcao(async()=>{
-    if(!webExec||webExec.etapa!=='descanso')return;
-    await webEncerrarDescanso();
-    const indice=webProximoIndice(1);
-    if(indice>=0)webTrocarIndice(indice);
-    else{webExec.etapa='proximo';webRender();}
-   });
+function webSino(batidas){
+ webIniciarAudio();if(!webAudio||!webAudioOutput)return;
+ try{const origem=Math.max(webAudio.currentTime+.015,webSinoLivreEm);webSinoLivreEm=origem+batidas*.38+.08;
+  for(let b=0;b<batidas;b++)for(const [freq,forca] of [[585,.17],[874,.12],[1172,.10],[1648,.055]]){
+   const inicio=origem+b*.38,osc=webAudio.createOscillator(),gain=webAudio.createGain();osc.type='sine';
+   osc.frequency.setValueAtTime(freq,inicio);osc.frequency.exponentialRampToValueAtTime(freq*.995,inicio+.72);
+   gain.gain.setValueAtTime(.0001,inicio);gain.gain.exponentialRampToValueAtTime(forca,inicio+.008);gain.gain.exponentialRampToValueAtTime(.0001,inicio+.94);
+   osc.connect(gain);gain.connect(webAudioOutput);osc.start(inicio);osc.stop(inicio+.96);osc.onended=()=>{osc.disconnect();gain.disconnect();};
   }
- }
+ }catch(_){}
 }
+function webBip(){
+ webIniciarAudio();if(!webAudio||!webAudioOutput)return;
+ try{const inicio=webAudio.currentTime+.01,osc=webAudio.createOscillator(),gain=webAudio.createGain();osc.type='sine';
+  osc.frequency.setValueAtTime(990,inicio);osc.frequency.setValueAtTime(1250,inicio+.07);
+  gain.gain.setValueAtTime(.0001,inicio);gain.gain.exponentialRampToValueAtTime(.19,inicio+.014);gain.gain.exponentialRampToValueAtTime(.0001,inicio+.18);
+  osc.connect(gain);gain.connect(webAudioOutput);osc.start(inicio);osc.stop(inicio+.19);osc.onended=()=>{osc.disconnect();gain.disconnect();};
+ }catch(_){}
+}
+function webTerminado(i,w=webExec){return w.pulados.has(i)||(w.concluidas[i]||0)>=webSerieTotal(w.itens[i]);}
 function webProximoIndice(direcao=1){
- const n=webExec.itens.length;for(let j=1;j<=n;j++){const k=(webExec.indice+direcao*j+n*2)%n;
-  if(!webExec.pulados.has(k)&&(webExec.concluidas[k]||0)<webSerieTotal(webExec.itens[k]))return k;}
+ const w=webExec;if(!w)return -1;
+ if(direcao<0)return w.indice>0?w.indice-1:-1;
+ for(let i=w.indice+1;i<w.itens.length;i++)if(!webTerminado(i,w))return i;
  return -1;
 }
-function webTrocarIndice(indice){
- if(!webExec||indice<0||indice>=webExec.itens.length)return;
- webExec.indice=indice;
- webExec.etapa=webExec.pulados.has(indice)||(webExec.concluidas[indice]||0)>=webSerieTotal(webExec.itens[indice])?'proximo':'serie';
- webSalvarPosicao();webRender();
+function webTrocarIndice(indice,{render=true,som=true}={}){
+ const w=webExec;if(!w||indice<0||indice>=w.itens.length)return;
+ if(w.etapa==='exercicio'&&!webTerminado(w.indice,w))w.temposRestantes[w.indice]=Math.max(0,w.faseAte-Date.now());
+ w.indice=indice;w.faseAte=0;w.pausadoRestante=null;w.ultimoBip=null;
+ const item=w.itens[indice];
+ if(webTerminado(indice,w))w.etapa='proximo';
+ else if(item.circuito_tempo_seg){
+  w.etapa='exercicio';w.faseAte=Date.now()+(w.temposRestantes[indice]??item.circuito_tempo_seg*1000);
+  delete w.temposRestantes[indice];if(som)webSino(3);
+ }else w.etapa='serie';
+ webSalvarPosicao(w);if(render)webRender();
+}
+function webIniciarDescanso(segundos,destino){
+ const w=webExec,item=w.itens[w.indice];w.etapa='descanso';w.descansoSeg=segundos;w.descansoInicio=Date.now();
+ w.faseAte=w.descansoInicio+segundos*1000;w.descansoDestino=destino;w.ultimoBip=null;
+ webEvento('DESCANSO_INICIADO',{exercicio_id:item.exercicio_id,posicao_exercicio:w.indice+1,descanso_seg:segundos});
+ webSalvarPosicao(w);webRender();
+}
+function webContinuar(indice){
+ const w=webExec;if(indice>=0){webTrocarIndice(indice);return;}
+ w.faseAte=0;
+ if(w.itens.every((x,i)=>webTerminado(i,w))){webFinalizar(true);return;}
+ w.etapa='proximo';webSalvarPosicao(w);webRender();
+}
+function webDepoisExercicio(som=true){
+ const w=webExec,item=w.itens[w.indice],next=webProximoIndice(1);if(som)webSino(2);
+ const descanso=webRestante(item);
+ if(descanso>0&&next>=0)webIniciarDescanso(descanso,next);else webContinuar(next);
+}
+function webConcluirTempo(){
+ const w=webExec;if(!w||w.etapa!=='exercicio'||webTerminado(w.indice,w))return;
+ const item=w.itens[w.indice];w.concluidas[w.indice]=1;delete w.temposRestantes[w.indice];
+ webEvento('SERIE_CONCLUIDA',{exercicio_id:item.exercicio_id,posicao_exercicio:w.indice+1,numero_serie:1,repeticoes:0,carga_unidade:item.carga_unidade||'kg',carga_kg:null,carga_placas:null,rir:null});
+ webDepoisExercicio();
+}
+function webAtualizarRelogios(){
+ const w=webExec;if(!w)return;
+ const rel=$('webTempoTotal');if(rel)rel.textContent=webFormato(Math.max(0,Math.floor(((w.finalizadaEm??Date.now())-w.comeco)/1000)));
+ if(!['exercicio','descanso'].includes(w.etapa)||w.pausadoRestante!==null||w.ocupado)return;
+ const faltam=Math.max(0,Math.ceil((w.faseAte-Date.now())/1000)),r=$('webTempoFase');if(r)r.textContent=webFormato(faltam);
+ if(faltam>=1&&faltam<=3&&w.ultimoBip!==faltam){w.ultimoBip=faltam;webBip();}
+ if(faltam===0){if(w.etapa==='exercicio')webConcluirTempo();else webEncerrarDescanso();}
+}
+function webEncerrarDescanso({avancar=true}={}){
+ const w=webExec;if(!w||w.etapa!=='descanso')return;
+ const item=w.itens[w.indice],destino=w.descansoDestino;
+ const decorrido=Math.min(w.descansoSeg,Math.max(0,Math.round((Date.now()-w.descansoInicio)/1000)));
+ w.etapa=webTerminado(w.indice,w)?'proximo':'serie';w.faseAte=0;w.descansoDestino=-1;
+ webEvento('DESCANSO_FINALIZADO',{exercicio_id:item.exercicio_id,posicao_exercicio:w.indice+1,descanso_seg:decorrido});
+ if(avancar)webContinuar(destino);else webSalvarPosicao(w);
 }
 function webRender(){
  const w=webExec,m=webModal();if(!w)return;
- const item=w.itens[w.indice],feitas=w.concluidas[w.indice]||0,total=webSerieTotal(item),terminado=w.pulados.has(w.indice)||feitas>=total;
- const todas=w.itens.reduce((a,x,i)=>a+Math.min(webSerieTotal(x),w.concluidas[i]||0),0);
- const alvo=w.itens.reduce((a,x)=>a+webSerieTotal(x),0);
- const ex=state.exercicios.find(x=>Number(x.id)===Number(item.exercicio_id))||item;
- const nome=item.exercicio_nome||buscarNome(item.exercicio_id);
- const unidade=item.carga_unidade==='placas'?'placas':'kg';
- const valor=unidade==='placas'?(item.carga_placas??''):(item.carga_kg??'');
- const reps=/\d+/.exec(String(item.repeticoes||''))?.[0]||'10';
- const options=w.itens.map((x,i)=>'<option value="'+i+'" '+(i===w.indice?'selected':'')+'>'+esc((i+1)+'. '+(x.exercicio_nome||buscarNome(x.exercicio_id))+' · '+(w.concluidas[i]||0)+'/'+webSerieTotal(x))+'</option>').join('');
- const temPendentes=w.itens.some((x,i)=>!w.pulados.has(i)&&(w.concluidas[i]||0)<webSerieTotal(x));
- const duracao=w.etapa==='descanso'?'<div class="web-rest"><span>DESCANSO</span><strong id="webTempoDescanso">00:00</strong><p id="webDescansoMensagem">Recupere a respiração antes da próxima série.</p><button type="button" class="btn primary" id="webEncerrarDescanso">Encerrar descanso</button></div>':'';
+ const item=w.itens[w.indice],feitas=w.concluidas[w.indice]||0,total=webSerieTotal(item),terminado=webTerminado(w.indice,w);
+ const todas=w.itens.reduce((a,x,i)=>a+Math.min(webSerieTotal(x),w.concluidas[i]||0),0),alvo=w.itens.reduce((a,x)=>a+webSerieTotal(x),0);
+ const ex={...(state.exercicios.find(x=>Number(x.id)===Number(item.exercicio_id))||{}),...item,nome:item.exercicio_nome};
+ const nome=item.exercicio_nome||buscarNome(item.exercicio_id),unidade=item.carga_unidade==='placas'?'placas':'kg';
+ const valor=unidade==='placas'?(item.carga_placas??''):(item.carga_kg??''),reps=/\d+/.exec(String(item.repeticoes||''))?.[0]||'10';
+ const options=w.itens.map((x,i)=>'<option value="'+i+'" '+(i===w.indice?'selected':'')+'>'+esc((i+1)+'. '+x.exercicio_nome+(x.circuito_tempo_seg?' · '+x.circuito_nome+' · volta '+x.circuito_volta+'/'+x.circuito_voltas:'')+' · '+(w.concluidas[i]||0)+'/'+webSerieTotal(x))+'</option>').join('');
+ const temPendentes=w.itens.some((x,i)=>!webTerminado(i,w)),finalizado=w.etapa==='finalizado';
+ const descansoNome={exercicios:'Intervalo entre exercícios',voltas:'Intervalo entre voltas',circuitos:'Intervalo entre circuitos'};
+ const faseNome=w.etapa==='exercicio'?'EXERCÍCIO':item.circuito_tempo_seg?(descansoNome[item.circuito_descanso_tipo]||'DESCANSO'):'DESCANSO ENTRE SÉRIES';
+ const destino=w.itens[w.descansoDestino];
+ const duracao=['exercicio','descanso'].includes(w.etapa)?'<div class="web-rest '+(w.etapa==='exercicio'?'web-timed-exercise':'')+'"><span>'+esc(faseNome)+'</span><strong id="webTempoFase" role="timer" aria-label="Tempo restante">'+webFormato(Math.max(0,Math.ceil((w.faseAte-Date.now())/1000)))+'</strong><p>'+(w.etapa==='exercicio'?'O próximo exercício começa automaticamente ao terminar o tempo e o intervalo.':destino?'A seguir: '+esc(destino.exercicio_nome)+(destino.circuito_tempo_seg?' · volta '+destino.circuito_volta+'/'+destino.circuito_voltas:''):'Finalizando etapa.')+'</p>'+(w.etapa==='descanso'?'<button type="button" class="btn primary" id="webEncerrarDescanso">Encerrar descanso</button>':'')+'</div>':'';
  const form=w.etapa==='serie'&&!terminado?'<div class="web-fields"><label>Repetições feitas<input id="webRepeticoes" type="number" min="0" max="1000" value="'+esc(reps)+'"></label><label>Unidade<select id="webUnidade"><option value="kg" '+(unidade==='kg'?'selected':'')+'>kg</option><option value="placas" '+(unidade==='placas'?'selected':'')+'>Placas</option></select></label><label>Carga<input id="webCarga" type="number" step="'+(unidade==='kg'?'0.5':'1')+'" min="0" max="'+(unidade==='kg'?'2000':'200')+'" value="'+esc(valor)+'"></label><label>RIR<input id="webRir" type="number" min="0" max="10" placeholder="Opcional"></label></div><button type="button" class="btn primary web-main-action" id="webConcluirSerie">Concluir série '+(feitas+1)+' de '+total+'</button>':'';
- const proximo=w.etapa==='proximo'||terminado?'<div class="web-next"><strong>'+(temPendentes?'Exercício concluído ou pulado.':'Todas as séries foram concluídas ou puladas.')+'</strong><p>'+(temPendentes?'Escolha o próximo exercício ou finalize o treino.':'Use Finalizar treino no rodapé para salvar a sessão.')+'</p>'+(temPendentes?'<button type="button" class="btn primary" id="webProximo">Próximo exercício →</button>':'')+'</div>':'';
- m.innerHTML='<div class="web-modal-header"><div><small>EXECUÇÃO DE TREINO · '+esc(NOMES[state.treinoDia])+'</small><h2>'+esc(state.treino.nome)+'</h2><span>Tempo: <b id="webTempoTotal">00:00</b> · Séries concluídas: '+todas+'/'+alvo+'</span></div><button class="btn" type="button" id="webFechar" aria-label="Fechar e continuar depois">Fechar ×</button></div><div class="web-progress"><div style="width:'+Math.min(100,Math.round(100*todas/Math.max(1,alvo)))+'%"></div></div><label class="web-choose">Trocar exercício<select id="webEscolher">'+options+'</select></label><section class="web-focus"><div class="web-media">'+media(ex,true)+'</div><div><small>Exercício '+(w.indice+1)+' de '+w.itens.length+'</small><h3>'+esc(nome)+'</h3><p>Série '+Math.min(feitas+1,total)+' de '+total+' · Previsto: '+esc(item.repeticoes)+' repetições · '+webRestante(item)+' s de descanso</p></div></section>'+duracao+form+proximo+'<div class="web-footer"><button type="button" class="btn" id="webAnterior">← Anterior</button>'+(temPendentes?'<button type="button" class="btn" id="webAvancar">Próximo →</button>':'')+'<button type="button" class="btn" id="webPular">Pular exercício</button><button type="button" class="btn" id="webFinalizar">Finalizar treino</button><button type="button" class="btn danger" id="webCancelar">Cancelar treino</button></div><p class="web-save-hint">Séries e descansos são salvos automaticamente. Fechar mantém o treino em andamento para retomar depois.</p>';
- m.querySelector('#webFechar').onclick=webFecharModal;
- m.querySelector('#webEscolher').onchange=e=>webAcao(async()=>{if(w.etapa==='descanso')await webEncerrarDescanso();webTrocarIndice(Number(e.target.value));});
+ const proximo=w.etapa==='proximo'?'<div class="web-next"><strong>'+(temPendentes?'Exercício concluído ou pulado.':'Todas as etapas foram concluídas ou puladas.')+'</strong><p>'+(temPendentes?'Use a lista para acessar qualquer exercício pendente.':'Finalize o treino para salvar a sessão.')+'</p>'+(webProximoIndice(1)>=0?'<button type="button" class="btn primary" id="webProximo">Próximo exercício →</button>':'')+'</div>':'';
+ const previsto=item.circuito_tempo_seg?esc(item.circuito_nome)+' · Volta '+item.circuito_volta+' de '+item.circuito_voltas+' · Exercício '+(item.circuito_posicao+1)+' de '+item.circuito_exercicios+'<br>'+item.circuito_tempo_seg+' s de exercício · '+webRestante(item)+' s de '+esc((descansoNome[item.circuito_descanso_tipo]||'intervalo').toLowerCase()):'Série '+Math.min(feitas+1,total)+' de '+total+' · Previsto: '+esc(item.repeticoes)+' repetições · '+webRestante(item)+' s de descanso';
+ m.innerHTML='<div class="web-modal-header"><div><small>EXECUÇÃO DE TREINO · '+esc(NOMES[state.treinoDia])+'</small><h2>'+esc(state.treino.nome)+'</h2><span>Tempo total: <b id="webTempoTotal">00:00</b> · Séries/etapas concluídas: '+todas+'/'+alvo+'</span></div><button class="btn" type="button" id="webFechar" aria-label="Fechar e continuar depois">Fechar ×</button></div><div class="web-progress"><div style="width:'+Math.min(100,Math.round(100*todas/Math.max(1,alvo)))+'%"></div></div>'+(finalizado?'<div class="web-next web-finished"><h3>Treino concluído</h3><p>Você completou esta execução.</p><button class="btn" id="webVerHistorico" type="button">Ver histórico</button></div>':'<label class="web-choose">Trocar exercício<select id="webEscolher">'+options+'</select></label><section class="web-focus"><div class="web-media">'+media(ex,true)+'</div><div><small>Exercício '+(w.indice+1)+' de '+w.itens.length+'</small><h3>'+esc(nome)+'</h3><p>'+previsto+'</p></div></section>'+duracao+form+proximo+'<div class="web-footer"><button type="button" class="btn" id="webAnterior" '+(w.indice===0?'disabled':'')+'>← Anterior</button><button type="button" class="btn" id="webAvancar" '+(webProximoIndice(1)<0?'disabled':'')+'>Próximo →</button><button type="button" class="btn" id="webPular" '+(terminado?'disabled':'')+'>Pular exercício</button><button type="button" class="btn" id="webFinalizar">Finalizar treino</button><button type="button" class="btn danger" id="webCancelar">Cancelar treino</button></div>')+'<p class="web-sync" id="webSyncStatus" role="status"></p><button type="button" class="btn" id="webTentarSalvar" hidden>Tentar salvar novamente</button><p class="web-save-hint">Fechar pausa o tempo da etapa atual para retomar depois. O tempo total mantém a duração da sessão.</p>';
+ m.querySelector('#webFechar').onclick=()=>webFecharModal();
+ m.querySelector('#webTentarSalvar').onclick=()=>webSincronizar(w);
+ if(finalizado){m.querySelector('#webVerHistorico').onclick=()=>{webFecharModal();abrirHistoricoTreinos();};webMostrarSync(w);webAtualizarRelogios();return;}
+ m.querySelector('#webEscolher').onchange=e=>webAcao(()=>{if(w.etapa==='descanso')webEncerrarDescanso({avancar:false});webTrocarIndice(Number(e.target.value));});
  m.querySelector('#webAnterior').onclick=()=>webMover(-1);
- if(m.querySelector('#webAvancar'))m.querySelector('#webAvancar').onclick=()=>webMover(1);
+ m.querySelector('#webAvancar').onclick=()=>webMover(1);
  m.querySelector('#webPular').onclick=()=>webAcao(webPular);
- m.querySelector('#webFinalizar').onclick=()=>webAcao(webFinalizar);
+ m.querySelector('#webFinalizar').onclick=()=>webAcao(()=>webFinalizar(false));
  m.querySelector('#webCancelar').onclick=()=>webAcao(webCancelar);
- if(m.querySelector('#webEncerrarDescanso'))m.querySelector('#webEncerrarDescanso').onclick=()=>webAcao(webEncerrarDescanso);
+ if(m.querySelector('#webEncerrarDescanso'))m.querySelector('#webEncerrarDescanso').onclick=()=>webAcao(()=>webEncerrarDescanso());
  if(m.querySelector('#webConcluirSerie'))m.querySelector('#webConcluirSerie').onclick=()=>webAcao(webConcluirSerie);
  if(m.querySelector('#webProximo'))m.querySelector('#webProximo').onclick=()=>webMover(1);
  const unidadeEl=m.querySelector('#webUnidade');
  if(unidadeEl)unidadeEl.onchange=()=>{const c=$('webCarga');c.value='';c.max=unidadeEl.value==='kg'?'2000':'200';c.step=unidadeEl.value==='kg'?'0.5':'1';};
- webAtualizarRelogios();
+ webMostrarSync(w);webAtualizarRelogios();
 }
 async function webAcao(fn){
- if(!webExec||webExec.ocupado)return;
- webExec.ocupado=true;for(const el of webModal().querySelectorAll('button,select'))el.disabled=true;
- try{await fn();}catch(e){toast(e.message,true);if(webExec)webRender();}
- finally{if(webExec){webExec.ocupado=false;for(const el of webModal().querySelectorAll('button,select'))el.disabled=false;}}
+ const w=webExec;if(!w||w.ocupado)return;w.ocupado=true;
+ for(const el of webModal().querySelectorAll('button,select'))el.disabled=true;
+ try{await fn();}catch(e){toast(e.message,true);}
+ finally{if(webExec===w){w.ocupado=false;webRender();}}
 }
-function webMover(direcao){webAcao(async()=>{if(webExec.etapa==='descanso')await webEncerrarDescanso();const indice=webProximoIndice(direcao);if(indice<0){webExec.etapa='proximo';webRender();toast('Todas as séries previstas foram concluídas ou puladas.');}else webTrocarIndice(indice);});}
-async function webConcluirSerie(){
- const w=webExec,i=w.indice,item=w.itens[i],num=(w.concluidas[i]||0)+1;
- const reps=Number($('webRepeticoes').value),u=$('webUnidade').value,cRaw=$('webCarga').value,c=cRaw===''?null:Number(cRaw),rirRaw=$('webRir').value;
+function webMover(direcao){return webAcao(()=>{
+ const w=webExec,indice=webProximoIndice(direcao);if(indice<0)return;
+ if(w.etapa==='descanso')webEncerrarDescanso({avancar:false});webTrocarIndice(indice);
+});}
+function webConcluirSerie(){
+ const w=webExec,i=w.indice,item=w.itens[i];if(w.etapa!=='serie'||webTerminado(i,w))return;
+ const num=(w.concluidas[i]||0)+1,reps=Number($('webRepeticoes').value),u=$('webUnidade').value,cRaw=$('webCarga').value,c=cRaw===''?null:Number(cRaw),rirRaw=$('webRir').value;
  if(!Number.isInteger(reps)||reps<0||reps>1000)throw Error('Informe repetições entre 0 e 1000.');
  if(c!==null&&(!Number.isFinite(c)||c<0||c>(u==='kg'?2000:200)||(u==='placas'&&!Number.isInteger(c))))throw Error('Carga inválida.');
- const rir=rirRaw===''?null:Number(rirRaw);
- if(rir!==null&&(!Number.isInteger(rir)||rir<0||rir>10))throw Error('RIR deve estar entre 0 e 10.');
- await webEvento('SERIE_CONCLUIDA',{exercicio_id:Number(item.exercicio_id),posicao_exercicio:i+1,numero_serie:num,repeticoes:reps,carga_unidade:u,carga_kg:u==='kg'?c:null,carga_placas:u==='placas'?c:null,rir});
+ const rir=rirRaw===''?null:Number(rirRaw);if(rir!==null&&(!Number.isInteger(rir)||rir<0||rir>10))throw Error('RIR deve estar entre 0 e 10.');
  w.concluidas[i]=num;item.carga_unidade=u;item.carga_kg=u==='kg'?c:null;item.carga_placas=u==='placas'?c:null;item.repeticoes=String(reps);
- const descanso=webRestante(item);
- if(num<webSerieTotal(item)&&descanso>0){
-  await webEvento('DESCANSO_INICIADO',{exercicio_id:Number(item.exercicio_id),posicao_exercicio:i+1,descanso_seg:descanso});
-  w.descansoAte=Date.now()+descanso*1000;w.etapa='descanso';webAvisoDescanso=false;
- }else w.etapa=num>=webSerieTotal(item)?'proximo':'serie';
- webRender();
+ webEvento('SERIE_CONCLUIDA',{exercicio_id:item.exercicio_id,posicao_exercicio:i+1,numero_serie:num,repeticoes:reps,carga_unidade:u,carga_kg:u==='kg'?c:null,carga_placas:u==='placas'?c:null,rir});
+ if(num<webSerieTotal(item)&&webRestante(item)>0)webIniciarDescanso(webRestante(item),i);
+ else{w.etapa=num>=webSerieTotal(item)?'proximo':'serie';webSalvarPosicao(w);webRender();}
 }
-async function webEncerrarDescanso(){
- const w=webExec,item=w.itens[w.indice];
- if(w.etapa!=='descanso')return;
- await webEvento('DESCANSO_FINALIZADO',{exercicio_id:Number(item.exercicio_id),posicao_exercicio:w.indice+1,descanso_seg:Math.min(3600,Math.max(0,Math.round((Date.now()-(w.descansoAte-webRestante(item)*1000))/1000)))});
- w.etapa=(w.concluidas[w.indice]||0)>=webSerieTotal(item)?'proximo':'serie';
- w.descansoAte=0;webRender();
+function webPular(){
+ const w=webExec,item=w.itens[w.indice];if(webTerminado(w.indice,w))return;
+ if(!confirm('Pular este exercício? Ele será marcado como pulado nesta execução.'))return;
+ if(w.etapa==='descanso')webEncerrarDescanso({avancar:false});
+ w.pulados.add(w.indice);delete w.temposRestantes[w.indice];
+ webEvento('EXERCICIO_PULADO',{exercicio_id:item.exercicio_id,posicao_exercicio:w.indice+1});
+ const next=webProximoIndice(1);if(next>=0)webTrocarIndice(next);else{w.etapa='proximo';w.faseAte=0;webSalvarPosicao(w);webRender();}
 }
-async function webPular(){
- const w=webExec,item=w.itens[w.indice];
- if(!confirm('Pular este exercício? Você poderá voltar a ele depois.'))return;
- if(w.etapa==='descanso')await webEncerrarDescanso();
- await webEvento('EXERCICIO_PULADO',{exercicio_id:Number(item.exercicio_id),posicao_exercicio:w.indice+1});
- w.pulados.add(w.indice);
- const next=webProximoIndice();if(next>=0)webTrocarIndice(next);else{w.etapa='proximo';webRender();}
-}
-async function webFinalizar(){
- const w=webExec;
- const faltam=w.itens.some((x,i)=>!w.pulados.has(i)&&(w.concluidas[i]||0)<webSerieTotal(x));
- if(!confirm(faltam?'Há séries pendentes. Finalizar o treino mesmo assim?':'Finalizar e salvar este treino?'))return;
- if(w.etapa==='descanso')await webEncerrarDescanso();
- await webEvento('TREINO_FINALIZADO');
- localStorage.removeItem(webChave());
- webFecharModal({force:true});
- await carregarTreino(state.treino.id);
- renderTreinoItens();
- abrirHistoricoTreinos();
- toast('Treino finalizado e salvo no histórico Web/Android.');
+function webFinalizar(automatico=false){
+ const w=webExec;if(!w||w.finalizadaLocal)return;
+ const faltam=w.itens.some((x,i)=>!webTerminado(i,w));
+ if(!automatico&&!confirm(faltam?'Há etapas pendentes. Finalizar o treino mesmo assim?':'Finalizar e salvar este treino?'))return;
+ if(w.etapa==='descanso')webEncerrarDescanso({avancar:false});
+ w.finalizadaLocal=true;w.finalizadaEm=Date.now();w.etapa='finalizado';w.faseAte=0;
+ webEvento('TREINO_FINALIZADO');webSalvarPosicao(w);webRender();
 }
 async function webCancelar(){
- if(!confirm('Cancelar e APAGAR toda a execução deste treino?'))return;
- await webAPI('/execucoes/'+webExec.id+'/cancelar',{});
- localStorage.removeItem(webChave());webFecharModal({force:true});toast('Treino cancelado e descartado.');
+ const w=webExec;if(!confirm('Cancelar e APAGAR toda a execução deste treino?'))return;
+ // Esperar o envio atual evita recriar registros depois do cancelamento.
+ if(w.sincronizacao)await w.sincronizacao;
+ await webAPI('/execucoes/'+w.id+'/cancelar',{usuario_id:w.usuarioId});
+ w.salvoFinal=true;webRemoverLocal(w);w.ocupado=false;webFecharModal();toast('Treino cancelado e descartado.');
 }
+window.addEventListener('online',()=>{if(webExec)webSincronizar(webExec);});
+window.addEventListener('pagehide',()=>{
+ if(webExec&&['exercicio','descanso'].includes(webExec.etapa)){webExec.pausadoRestante=Math.max(0,webExec.faseAte-Date.now());webSalvarPosicao(webExec);}
+});
+window.addEventListener('pageshow',ev=>{
+ const w=webExec;if(!ev.persisted||!w||w.pausadoRestante===null)return;
+ w.faseAte=Date.now()+w.pausadoRestante;w.pausadoRestante=null;
+ if(w.etapa==='descanso')w.descansoInicio=w.faseAte-w.descansoSeg*1000;
+ webSalvarPosicao(w);webRender();webSincronizar(w);
+});
 
 function abrirHistoricoTreinos(){
  let modal=$('avn-modal-historico');if(!modal){modal=document.createElement('dialog');modal.id='avn-modal-historico';modal.className='avn-dialog';document.body.appendChild(modal);}
@@ -541,15 +685,35 @@ async function configurarAndroidNoRegistro(){
 }
 
 async function carregarTreino(id){state.treino=await fetchJSON('/planos/'+id);if(String(state.treino.usuario_id)!==state.usuarioId)throw Error('Plano não pertence ao usuário.');if(!state.treino.dias.some(d=>Number(d.dia_semana)===state.treinoDia&&(d.exercicios.length||state.treino.blocos_montador?.find(b=>Number(b.dia_semana)===Number(d.dia_semana))?.blocos?.length))){state.treinoDia=Number(state.treino.dias.find(d=>d.exercicios.length||state.treino.blocos_montador?.find(b=>Number(b.dia_semana)===Number(d.dia_semana))?.blocos?.length)?.dia_semana??0);}}
+function webCircuitoPreview(bloco,ordem){
+ const ids=webIdsCircuito(bloco),voltas=webNumero(bloco.voltas,1,1,999),tempo=webNumero(bloco.tempo,45,1,999);
+ const imagens=ids.map((id,pos)=>{const ex=state.exercicios.find(x=>Number(x.id)===id)||{nome:buscarNome(id)};
+  return '<figure class="web-plan-circuit-exercise" title="'+esc(ex.nome)+'"><div class="web-plan-circuit-image">'+media(ex,true)+'</div><figcaption><span>'+(pos+1)+'.</span> '+esc(ex.nome)+'</figcaption></figure>';}).join('');
+ return '<section class="web-plan-circuit" data-circuito-preview="'+ordem+'"><header><small>CIRCUITO · BLOCO '+(ordem+1)+'</small><h3>'+esc(bloco.nome||'Circuito')+'</h3></header><p class="web-plan-circuit-summary">'+voltas+' volta'+(voltas===1?'':'s')+' · '+ids.length+' exercício'+(ids.length===1?'':'s')+' · '+tempo+' s por exercício</p><dl class="web-plan-circuit-times"><div><dt>Entre exercícios</dt><dd>'+webNumero(bloco.descanso,0,0,3600)+' s</dd></div><div><dt>Entre voltas</dt><dd>'+webNumero(bloco.entreVoltas,0,0,3600)+' s</dd></div><div><dt>Entre circuitos</dt><dd>'+webNumero(bloco.apos,0,0,3600)+' s</dd></div></dl><div class="web-plan-circuit-exercises">'+imagens+'</div></section>';
+}
 function renderTreinoItens(){
  const dia=state.treino.dias.find(d=>Number(d.dia_semana)===state.treinoDia),itens=dia?.exercicios||[],root=$('treinoItens');if(!root)return;
- root.innerHTML=itens.length?`<div class="stack">${itens.map((original,n)=>{const i=cargaParaSessao(original);const ex=state.exercicios.find(e=>Number(e.id)===Number(i.exercicio_id))||i;return `<div class="item avn-workout-card avn-workout-session-card" data-realizado="${n}"><div class="avn-workout-visual">${media(ex,true)}</div><div class="avn-workout-details"><div class="avn-sessao-exercicio-head"><div class="avn-sessao-exercicio-titulo"><span class="avn-sessao-exercicio-numero">${n+1}</span><strong>${esc(i.exercicio_nome||buscarNome(i.exercicio_id))}</strong></div><div class="avn-sessao-mover"><button type="button" class="btn small ghost" data-mover-sessao="${n}" data-direcao="-1" aria-label="Mover exercício ${n+1} para cima" title="Mover para cima" ${n===0?'disabled':''}>↑</button><button type="button" class="btn small ghost" data-mover-sessao="${n}" data-direcao="1" aria-label="Mover exercício ${n+1} para baixo" title="Mover para baixo" ${n===itens.length-1?'disabled':''}>↓</button></div></div><small>Previsto: ${i.series} × ${esc(i.repeticoes)}</small><div class="fields"><label>Séries feitas<input type="number" class="ses-series" min="0" max="30" value="${i.series}"></label><label>Repetições feitas<input class="ses-reps" maxlength="30" value="${esc(i.repeticoes)}"></label><label>Unidade<select class="ses-unidade"><option value="kg" ${i.carga_unidade!=='placas'?'selected':''}>kg</option><option value="placas" ${i.carga_unidade==='placas'?'selected':''}>Placas</option></select></label><label>Carga<input type="number" class="ses-carga" min="0" max="${i.carga_unidade==='placas'?200:2000}" step="${i.carga_unidade==='placas'?1:0.5}" value="${esc(i.carga_unidade==='placas'?(i.carga_placas??''):(i.carga_kg??''))}"></label></div><label class="label">Observação<input class="ses-obs" maxlength="500"></label></div></div><button type="button" class="avn-inserir-entre" data-inserir="${n+1}">+ Adicionar exercício aqui</button>`}).join('')}</div>`:'<div class="empty">Este dia não possui exercícios. <button type="button" class="avn-inserir-entre" data-inserir="0">+ Adicionar exercício aqui</button></div>';
+ const tradicional=(original,n)=>{const i=cargaParaSessao(original);const ex=state.exercicios.find(e=>Number(e.id)===Number(i.exercicio_id))||i;return `<div class="item avn-workout-card avn-workout-session-card" data-realizado="${n}"><div class="avn-workout-visual">${media(ex,true)}</div><div class="avn-workout-details"><div class="avn-sessao-exercicio-head"><div class="avn-sessao-exercicio-titulo"><span class="avn-sessao-exercicio-numero">${n+1}</span><strong>${esc(i.exercicio_nome||buscarNome(i.exercicio_id))}</strong></div><div class="avn-sessao-mover"><button type="button" class="btn small ghost" data-mover-sessao="${n}" data-direcao="-1" aria-label="Mover exercício ${n+1} para cima" title="Mover para cima" ${n===0?'disabled':''}>↑</button><button type="button" class="btn small ghost" data-mover-sessao="${n}" data-direcao="1" aria-label="Mover exercício ${n+1} para baixo" title="Mover para baixo" ${n===itens.length-1?'disabled':''}>↓</button></div></div><small>Previsto: ${i.series} × ${esc(i.repeticoes)}</small><div class="fields"><label>Séries feitas<input type="number" class="ses-series" min="0" max="30" value="${i.series}"></label><label>Repetições feitas<input class="ses-reps" maxlength="30" value="${esc(i.repeticoes)}"></label><label>Unidade<select class="ses-unidade"><option value="kg" ${i.carga_unidade!=='placas'?'selected':''}>kg</option><option value="placas" ${i.carga_unidade==='placas'?'selected':''}>Placas</option></select></label><label>Carga<input type="number" class="ses-carga" min="0" max="${i.carga_unidade==='placas'?200:2000}" step="${i.carga_unidade==='placas'?1:0.5}" value="${esc(i.carga_unidade==='placas'?(i.carga_placas??''):(i.carga_kg??''))}"></label></div><label class="label">Observação<input class="ses-obs" maxlength="500"></label></div></div><button type="button" class="avn-inserir-entre" data-inserir="${n+1}">+ Adicionar exercício aqui</button>`};
+ const blocos=blocosDiaTreino(),partes=[],usados=new Set();
+ if(blocos?.length){
+  for(const [ordem,bloco] of blocos.entries()){
+   if(bloco.tipo==='circuito'){partes.push(webCircuitoPreview(bloco,ordem));continue;}
+   if(bloco.tipo==='exercicio'){
+    const n=itens.findIndex((x,i)=>!usados.has(i)&&Number(x.exercicio_id)===Number(bloco.exercicio_id));
+    if(n>=0){usados.add(n);partes.push(tradicional({...itens[n],...bloco},n));}
+    else{const ex=state.exercicios.find(x=>Number(x.id)===Number(bloco.exercicio_id))||{};
+     partes.push('<div class="item avn-workout-card"><div class="avn-workout-visual">'+media(ex,true)+'</div><div class="avn-workout-details"><strong>'+esc(ex.nome||buscarNome(bloco.exercicio_id))+'</strong><p>'+esc(bloco.series)+' × '+esc(bloco.repeticoes)+' · '+webRestante(bloco)+' s de descanso</p></div></div>');}
+   }
+  }
+ }else itens.forEach((x,n)=>partes.push(tradicional(x,n)));
+ root.innerHTML=partes.length?'<div class="stack">'+partes.join('')+'</div>':'<div class="empty">Este dia não possui exercícios. <button type="button" class="avn-inserir-entre" data-inserir="0">+ Adicionar exercício aqui</button></div>';
  root.querySelectorAll('[data-inserir]').forEach(b=>b.addEventListener('click',()=>abrirAdicionarRegistro(Number(b.dataset.inserir))));
-  root.querySelectorAll('[data-mover-sessao]').forEach(b=>b.addEventListener('click',()=>moverExercicioSessao(Number(b.dataset.moverSessao),Number(b.dataset.direcao))));
+ root.querySelectorAll('[data-mover-sessao]').forEach(b=>b.addEventListener('click',()=>moverExercicioSessao(Number(b.dataset.moverSessao),Number(b.dataset.direcao))));
  root.querySelectorAll('.ses-unidade').forEach(sel=>sel.addEventListener('change',()=>{const input=sel.closest('[data-realizado]').querySelector('.ses-carga');input.value='';input.max=sel.value==='placas'?'200':'2000';input.step=sel.value==='placas'?'1':'0.5';}));
  $('salvarSessao').disabled=!itens.length;
- if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').disabled=!itens.length;
+ if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').disabled=!partes.length;
 }
+
 function obterCamposSessao(){
  return [...document.querySelectorAll('#treinoItens [data-realizado]')].map(c=>({
   series:c.querySelector('.ses-series').value,reps:c.querySelector('.ses-reps').value,
@@ -676,7 +840,7 @@ async function renderHistorico(){
 }
 async function salvarSessao(){const d=state.treino.dias.find(x=>Number(x.dia_semana)===state.treinoDia),itens=d?.exercicios||[];
  const cards=[...document.querySelectorAll('[data-realizado]')];if(cards.length!==itens.length||!cards.length)return toast('Dia sem exercícios.',true);
- const realizados=cards.map((c,index)=>{const unidade=c.querySelector('.ses-unidade').value,raw=c.querySelector('.ses-carga').value,valor=raw===''?null:Number(raw);return {exercicio_id:itens[index].exercicio_id,series_realizadas:Number(c.querySelector('.ses-series').value),repeticoes_realizadas:c.querySelector('.ses-reps').value,carga_unidade:unidade,carga_kg:unidade==='kg'?valor:null,carga_placas:unidade==='placas'?valor:null,observacoes:c.querySelector('.ses-obs').value};});
+ const realizados=cards.map((c,index)=>{const unidade=c.querySelector('.ses-unidade').value,raw=c.querySelector('.ses-carga').value,valor=raw===''?null:Number(raw);return {exercicio_id:itens[Number(c.dataset.realizado)].exercicio_id,series_realizadas:Number(c.querySelector('.ses-series').value),repeticoes_realizadas:c.querySelector('.ses-reps').value,carga_unidade:unidade,carga_kg:unidade==='kg'?valor:null,carga_placas:unidade==='placas'?valor:null,observacoes:c.querySelector('.ses-obs').value};});
  if(!confirm('Confirmar o registro desta sessão como realizada?'))return;
  try{await fetchJSON('/sessoes',{method:'POST',body:JSON.stringify({usuario_id:state.usuarioId,plano_id:state.treino.id,dia_semana:state.treinoDia,realizados,observacoes:$('sessaoObs').value})});$('sessaoObs').value='';toast('Sessão registrada.');await carregarTreino(state.treino.id);renderTreinoItens();await renderHistorico();}catch(e){toast(e.message,true);}}
 function debounce(fn,ms){let handle;return(...args)=>{clearTimeout(handle);handle=setTimeout(()=>Promise.resolve(fn(...args)).catch(e=>toast(e.message,true)),ms);};}

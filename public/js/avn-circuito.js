@@ -118,7 +118,7 @@
       let escolhido = null;
       if (circuitos.length === 1) escolhido = circuitos[0];
       else if (circuitos.length > 1) {
-        const escolha = window.prompt('Qual circuito deseja executar?\\n' + circuitos.map((c,i) => (i+1)+'. '+c.nome).join('\\n'), '1');
+        const escolha = window.prompt('Qual circuito deseja executar?\n' + circuitos.map((c,i) => (i+1)+'. '+c.nome).join('\n'), '1');
         if (escolha === null) return;
         const indice = Number(escolha)-1;
         if (!Number.isInteger(indice) || indice < 0 || indice >= circuitos.length) throw Error('Selecione um número de circuito válido.');
@@ -299,7 +299,12 @@
   }
 
 
-  function descansoDepois(s) {\n    const valor = Number(s.exercises[s.index]?.restAfterSec);\n    return Number.isInteger(valor) && valor >= 0 && valor <= 3600 ? valor : s.rest;\n  }\n\n  function segundosExercicio(s) {
+  function descansoDepois(s) {
+    const valor = Number(s.exercises[s.index]?.restAfterSec);
+    return Number.isInteger(valor) && valor >= 0 && valor <= 3600 ? valor : s.rest;
+  }
+
+  function segundosExercicio(s) {
     const value = Number(s.exercises[s.index]?.workSec);
     return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : s.work;
   }

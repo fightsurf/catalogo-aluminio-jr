@@ -28,6 +28,7 @@ module.exports = async function migrarAvn() {
     '20261115_avn_ordem_painel.sql',
     '20261115_avn_receitas_versionamento.sql',
     '20261115_avn_corrigir_coleta_tgo_tgp.sql',
+    '20261129_avn_execucao_circuitos.sql',
   ]) {
     const sql=fs.readFileSync(path.join(__dirname,'../../../db/sql',nome),'utf8');
     await pool.query(sql);

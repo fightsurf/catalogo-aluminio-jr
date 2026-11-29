@@ -83,12 +83,53 @@ function guardarDia(){semana[diaAtivo]={itens:itens.map(x=>({...x})),circuitos:c
 function mostrarDia(d){guardarDia();diaAtivo=d;itens.splice(0,itens.length,...semana[d].itens);circuitos.splice(0,circuitos.length,...semana[d].circuitos);ordem=semana[d].ordem.map(o=>({...o}));render();}
 $('diaMontador').onchange=()=>mostrarDia(Number($('diaMontador').value));
 let grupoCircuito=null, escolhidos=[],editandoCircuito=null;
-const buscaCircuito=document.createElement('input');buscaCircuito.type='search';buscaCircuito.placeholder='Buscar exercício';buscaCircuito.setAttribute('aria-label','Buscar exercício em todos os grupos');const resultadosCircuito=document.createElement('div');resultadosCircuito.className='avn-list';resultadosCircuito.hidden=true;$('listaCircuito').before(buscaCircuito,resultadosCircuito);
+const buscaCircuito=$('buscarExercicioCircuito'),resultadosCircuito=$('resultadosBuscaCircuito');
 const normalizarBusca=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-let encontradosCircuito=[];function selecionarBuscaCircuito(ex){if(!ex)return;grupoCircuito=Number(ex.grupo_id);escolhidos.push(Number(ex.id));buscaCircuito.value='';resultadosCircuito.hidden=true;renderSelecaoCircuito();}
-buscaCircuito.oninput=()=>{const q=normalizarBusca(buscaCircuito.value.trim());encontradosCircuito=q?exercicios.filter(e=>normalizarBusca(e.nome).includes(q)):[];resultadosCircuito.hidden=!q;resultadosCircuito.replaceChildren();encontradosCircuito.forEach(ex=>{const b=document.createElement('button');b.type='button';b.textContent=ex.nome;b.onclick=()=>selecionarBuscaCircuito(ex);resultadosCircuito.append(b);});};buscaCircuito.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();selecionarBuscaCircuito(encontradosCircuito[0]);}};
-function abrirCircuito(i){buscaCircuito.value='';buscaCircuito.oninput();editandoCircuito=i;const c=circuitos[i];escolhidos=[...c.exercicios];$('nomeCircuito').value=c.nome;$('voltasCircuito').value=c.voltas;$('tempoCircuito').value=c.tempo;$('descansoCircuito').value=c.descanso;$('descansoVoltas').value=c.entreVoltas;$('descansoApos').value=c.apos;renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();}
+let encontradosCircuito=[],resultadoCircuitoAtivo=-1;
+function limparBuscaCircuito(){
+ buscaCircuito.value='';encontradosCircuito=[];resultadoCircuitoAtivo=-1;
+ resultadosCircuito.replaceChildren();resultadosCircuito.hidden=true;
+ buscaCircuito.setAttribute('aria-expanded','false');buscaCircuito.removeAttribute('aria-activedescendant');
+}
+function destacarResultadoCircuito(indice){
+ resultadoCircuitoAtivo=indice;
+ resultadosCircuito.querySelectorAll('[role="option"]').forEach((b,i)=>b.setAttribute('aria-selected',String(i===indice)));
+ const botao=resultadosCircuito.children[indice];
+ if(botao){buscaCircuito.setAttribute('aria-activedescendant',botao.id);botao.scrollIntoView({block:'nearest'});}
+ else buscaCircuito.removeAttribute('aria-activedescendant');
+}
+function selecionarBuscaCircuito(ex){
+ if(!ex||!buscaCircuito.value.trim())return;
+ grupoCircuito=Number(ex.grupo_id);escolhidos.push(Number(ex.id));
+ limparBuscaCircuito();renderSelecaoCircuito();
+ $('gruposCircuito').querySelector('[data-g="'+grupoCircuito+'"]')?.scrollIntoView({block:'nearest'});
+ $('listaCircuito').querySelector('[data-e="'+Number(ex.id)+'"]')?.scrollIntoView({block:'nearest'});
+ buscaCircuito.focus();
+}
+function pesquisarCircuito(){
+ const q=normalizarBusca(buscaCircuito.value.trim());
+ encontradosCircuito=q?exercicios.filter(e=>normalizarBusca(e.nome).includes(q)):[];
+ resultadosCircuito.replaceChildren();resultadosCircuito.hidden=!q;
+ buscaCircuito.setAttribute('aria-expanded',String(!!q));
+ encontradosCircuito.forEach((ex,i)=>{
+  const b=document.createElement('button');b.type='button';b.id='busca-circuito-opcao-'+i;b.tabIndex=-1;
+  b.setAttribute('role','option');b.textContent=ex.nome+' — '+(ex.grupo||grupos.find(g=>Number(g.id)===Number(ex.grupo_id))?.nome||'');
+  b.onclick=()=>selecionarBuscaCircuito(ex);resultadosCircuito.append(b);
+ });
+ if(q&&!encontradosCircuito.length){const aviso=document.createElement('p');aviso.className='hint';aviso.textContent='Nenhum exercício encontrado.';resultadosCircuito.append(aviso);}
+ destacarResultadoCircuito(encontradosCircuito.length?0:-1);
+}
+buscaCircuito.oninput=pesquisarCircuito;
+buscaCircuito.onkeydown=e=>{
+ if(e.isComposing)return;
+ if(e.key==='Enter'){e.preventDefault();if(!resultadosCircuito.hidden)selecionarBuscaCircuito(encontradosCircuito[resultadoCircuitoAtivo]);}
+ else if((e.key==='ArrowDown'||e.key==='ArrowUp')&&encontradosCircuito.length&&!resultadosCircuito.hidden){
+  e.preventDefault();destacarResultadoCircuito(Math.max(0,Math.min(encontradosCircuito.length-1,resultadoCircuitoAtivo+(e.key==='ArrowDown'?1:-1))));
+ }else if(e.key==='Escape'&&!resultadosCircuito.hidden){e.preventDefault();e.stopPropagation();limparBuscaCircuito();}
+};
+function abrirCircuito(i){limparBuscaCircuito();editandoCircuito=i;const c=circuitos[i];escolhidos=[...c.exercicios];$('nomeCircuito').value=c.nome;$('voltasCircuito').value=c.voltas;$('tempoCircuito').value=c.tempo;$('descansoCircuito').value=c.descanso;$('descansoVoltas').value=c.entreVoltas;$('descansoApos').value=c.apos;renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();}
 function renderSelecaoCircuito(){
+ $('tituloCircuito').textContent=editandoCircuito===null?'Criar circuito':'Alterar circuito';
  $('formCircuito').querySelector('button[type="submit"]').textContent=editandoCircuito===null?'Adicionar circuito ao plano':'Salvar circuito';
  if(!grupos.some(g=>Number(g.id)===grupoCircuito))grupoCircuito=Number(grupos[0]?.id);
  $('gruposCircuito').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+(Number(g.id)===grupoCircuito)+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
@@ -106,7 +147,7 @@ function renderSelecaoCircuito(){
  renderSelecaoCircuito();
  });
 }
-$('adicionarCircuito').onclick=()=>{editandoCircuito=null;$('formCircuito').reset();buscaCircuito.value='';buscaCircuito.oninput();escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
+$('adicionarCircuito').onclick=()=>{editandoCircuito=null;$('formCircuito').reset();limparBuscaCircuito();escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
 $('cancelarCircuito').onclick=()=>$('modalAdicionarCircuito').close();
 $('formCircuito').onsubmit=e=>{
  e.preventDefault();
@@ -114,7 +155,7 @@ $('formCircuito').onsubmit=e=>{
  const circuito={nome:$('nomeCircuito').value.trim(),voltas:Number($('voltasCircuito').value),tempo:Number($('tempoCircuito').value),descanso:Number($('descansoCircuito').value),entreVoltas:Number($('descansoVoltas').value),apos:Number($('descansoApos').value),exercicios:[...escolhidos]};
  if(editandoCircuito===null){circuitos.push(circuito);ordem.push({tipo:'circuito',index:circuitos.length-1});}else circuitos[editandoCircuito]=circuito;
  $('modalAdicionarCircuito').close();render();
- status('Circuito adicionado à prévia. A gravação de circuitos ainda não está disponível.');
+ status('Circuito '+(editandoCircuito===null?'adicionado':'alterado')+'. Clique em Salvar plano para gravar as alterações.');
 };
 $('formAdicionarExercicio').onsubmit=e=>{
  e.preventDefault();
