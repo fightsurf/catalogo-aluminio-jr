@@ -75,3 +75,5 @@ INSERT INTO public.avn_equipamentos(slug,nome,categoria) VALUES
 ON CONFLICT(slug) DO NOTHING;
 
 ALTER TABLE public.avn_equipamentos ADD COLUMN IF NOT EXISTS foto_url TEXT;
+
+ALTER TABLE public.avn_equipamentos ADD COLUMN IF NOT EXISTS observacao TEXT NOT NULL DEFAULT '';
