@@ -77,7 +77,10 @@ function renderSelecaoCircuito(){
  $('gruposCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{grupoCircuito=Number(b.dataset.g);renderSelecaoCircuito();});
  $('listaCircuito').innerHTML=exercicios.filter(e=>Number(e.grupo_id)===grupoCircuito).map(e=>'<button type="button" data-e="'+e.id+'">+ '+esc(e.nome)+'</button>').join('');
  $('listaCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{escolhidos.push(Number(b.dataset.e));renderSelecaoCircuito();});
- $('selecionadosCircuito').innerHTML=escolhidos.map((id,i)=>'<div class="row" style="gap:3px;flex-wrap:nowrap"><span style="flex:1;font-size:12px">'+(i+1)+'. '+esc(exercicios.find(e=>Number(e.id)===id)?.nome||'Exercício')+'</span><button type="button" data-up="'+i+'" aria-label="Subir">↑</button><button type="button" data-down="'+i+'" aria-label="Descer">↓</button><button type="button" data-remove="'+i+'" aria-label="Remover">×</button></div>').join('')||'<p class="hint">Clique nos exercícios da coluna central.</p>';
+ $('selecionadosCircuito').innerHTML=escolhidos.map((id,i)=>{
+ const nome=exercicios.find(e=>Number(e.id)===id)?.nome||'Exercício';
+ return '<div class="avn-selected-row"><span class="avn-selected-name" title="'+esc(nome)+'">'+(i+1)+'. '+esc(nome)+'</span><span class="avn-selected-actions"><button type="button" data-up="'+i+'" aria-label="Subir '+esc(nome)+'">↑</button><button type="button" data-down="'+i+'" aria-label="Descer '+esc(nome)+'">↓</button><button type="button" data-remove="'+i+'" aria-label="Remover '+esc(nome)+'">×</button></span></div>';
+ }).join('')||'<p class="hint">Clique nos exercícios da coluna central.</p>';
  $('selecionadosCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{
  const i=Number(b.dataset.remove??b.dataset.up??b.dataset.down);
  if(b.hasAttribute('data-remove'))escolhidos.splice(i,1);
