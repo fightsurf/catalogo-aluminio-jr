@@ -74,6 +74,15 @@ async function inserirTreinosNoResumo(summary) {
   for(const cat of summary.categoriasDetalhes){
     cat.quantidade = summary.apps.filter(app=>app.categoria===cat.nome).length;
   }
+  // Na categoria Atividades Físicas, Minha Academia deve ser o primeiro cartão.
+  // Preserva as demais categorias e a ordem relativa dos outros aplicativos.
+  const academiaRota='/avn/sistema/minha-academia';
+  const academiaIndex=summary.apps.findIndex(a=>a.rota===academiaRota && a.categoria==='Atividades Físicas');
+  if(academiaIndex>=0){
+    const [academia]=summary.apps.splice(academiaIndex,1);
+    const primeiro=summary.apps.findIndex(a=>a.categoria==='Atividades Físicas');
+    summary.apps.splice(primeiro>=0?primeiro:0,0,academia);
+  }
   summary.categorias = summary.categoriasDetalhes.map(c=>c.nome);
   summary.total = summary.apps.length;
   summary.visiveis = summary.apps.filter(app=>app.visibilidade!=='oculto').length;
