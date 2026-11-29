@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark"><title>AVN — Montador de Treinos</title>
-<link rel="stylesheet" href="/css/avn-treinos.css"><link rel="stylesheet" href="/css/avn-treino-visual.css"><script src="/js/avn-montador-novo.js?v=20261129-8" defer></script></head>
+<link rel="stylesheet" href="/css/avn-treinos.css"><link rel="stylesheet" href="/css/avn-treino-visual.css"><script src="/js/avn-montador-novo.js?v=20261129-9" defer></script></head>
 <body data-page="montador-reconstrucao"><div class="layout"><header class="topbar"><a class="brand" href="/avn"><span class="logo">AVN</span><span>Treinamento</span></a><a class="back" href="/avn">← Central AVN</a></header><main class="main"><div class="heading"><div><h1>Montador de Treinos</h1></div></div>
 <div class="stack avn-montador-centered" style="max-width:1160px;margin:20px auto 0">
 <label class="label" for="nomePlano">Nome do plano<input type="text" id="nomePlano" maxlength="160" placeholder="Digite o nome do plano"></label>
@@ -86,5 +86,29 @@ body[data-page="montador-reconstrucao"] .avn-workout-details .fields input{width
 body[data-page="montador-reconstrucao"] .avn-workout-details .fields input:disabled{opacity:1;color:#fff;-webkit-text-fill-color:#fff}
 body[data-page="montador-reconstrucao"] .avn-circuit-card{background:#1d1d1d;border-color:#353535;border-radius:26px;padding:19px}
 body[data-page="montador-reconstrucao"] .avn-circuit-card strong{font-size:20px}
- .avn-save-actions{margin-top:20px}.avn-montador-centered>.label+ .label{margin-top:12px}.avn-ia-dialog{width:min(1000px,94vw);max-height:90dvh;overflow:auto}.avn-ia-dialog textarea{width:100%;resize:vertical}.avn-builder-actions{flex-wrap:wrap}body[data-page="montador-reconstrucao"] .empty{background:#1d1d1d!important;color:#ccc!important;border:1px solid #353535!important;border-radius:18px;padding:22px}body[data-page="montador-reconstrucao"] .avn-list button[aria-selected=true],body[data-page="montador-reconstrucao"] .avn-list button[aria-pressed=true]{background:#5b4b18!important;color:#ffe28a!important} </style>
+ .avn-save-actions{margin-top:20px}.avn-montador-centered>.label+ .label{margin-top:12px}.avn-ia-dialog{width:min(1000px,94vw);max-height:90dvh;overflow:auto}.avn-ia-dialog textarea{width:100%;resize:vertical}.avn-builder-actions{flex-wrap:wrap}body[data-page="montador-reconstrucao"] .empty{background:#1d1d1d!important;color:#ccc!important;border:1px solid #353535!important;border-radius:18px;padding:22px}body[data-page="montador-reconstrucao"] .avn-list button[aria-selected=true],body[data-page="montador-reconstrucao"] .avn-list button[aria-pressed=true]{background:#5b4b18!important;color:#ffe28a!important} 
+/* Identidade uniforme do Montador: ações amarelas e seletor escuro */
+body[data-page="montador-reconstrucao"] .btn,
+body[data-page="montador-reconstrucao"] .btn:not(.primary):not(.danger),
+body[data-page="montador-reconstrucao"] button.btn,
+body[data-page="montador-reconstrucao"] button.btn.primary,
+body[data-page="montador-reconstrucao"] button.btn.danger {
+ background:#ffc400!important;
+ border:1px solid #ffc400!important;
+ color:#111!important;
+ font-weight:750;
+}
+body[data-page="montador-reconstrucao"] .btn:hover:not(:disabled){filter:brightness(1.1)}
+body[data-page="montador-reconstrucao"] #diaMontador{
+ background:#111!important;
+ color:#fff!important;
+ border:1px solid #555!important;
+ border-radius:12px;
+ min-height:44px;
+ padding:8px 12px;
+ color-scheme:dark;
+}
+body[data-page="montador-reconstrucao"] #diaMontador option{background:#111;color:#fff}
+body[data-page="montador-reconstrucao"] #diaMontador:focus{outline:2px solid #ffc400;outline-offset:2px}
+</style>
 </main></div></body></html>
