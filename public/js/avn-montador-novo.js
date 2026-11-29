@@ -22,14 +22,20 @@ function render(){
  const ex=exercicios.find(e=>Number(e.id)===Number(x.exercicio_id));
  return '<div class="item avn-workout-session-card"><div class="avn-workout-visual">'+foto(ex)+'</div><div class="avn-workout-details"><strong>'+esc(ex?.nome||'Exercício')+'</strong><small>'+esc(ex?.grupo||'')+'</small><div class="fields"><label>Séries<input type="text" disabled value="'+esc(x.series)+'"></label><label>Repetições<input type="text" disabled value="'+esc(x.repeticoes)+'"></label><label>Peso (kg)<input type="text" disabled value="'+(x.carga_kg===null?'—':esc(x.carga_kg))+'"></label><label>Descanso (s)<input type="text" disabled value="'+esc(x.descanso_seg)+'"></label></div><div class="avn-card-actions"><button type="button" class="btn small" data-editar="'+i+'">Editar</button><button type="button" class="btn small" data-subir="'+i+'">↑</button><button type="button" class="btn small" data-descer="'+i+'">↓</button><button type="button" class="btn small danger" data-excluir="'+i+'">Excluir</button></div></div></div>';
  });
- const blocos=circuitos.map((c,i)=>'<div class="avn-circuit-card"><strong>'+esc(c.nome)+'</strong><div class="avn-circuit-thumbs">'+c.exercicios.map(id=>foto(exercicios.find(e=>Number(e.id)===id),'avn-card-image')).join('')+'</div><div class="avn-circuit-meta">'+c.voltas+' voltas · '+c.exercicios.length+' exercícios · '+c.tempo+' s por exercício · '+c.descanso+' s entre exercícios · '+c.entreVoltas+' s entre voltas · '+c.apos+' s após circuito</div><button type="button" class="btn small danger" data-circuito="'+i+'">Excluir circuito</button></div>');
- $('painelExercicios').innerHTML=[...cards,...blocos].join('')||'<p class="empty">Nenhum exercício adicionado.</p>';
- $('painelExercicios').querySelectorAll('[data-circuito]').forEach(b=>b.onclick=()=>{circuitos.splice(Number(b.dataset.circuito),1);render();});
- $('painelExercicios').querySelectorAll('button:not([data-circuito])').forEach(b=>b.onclick=()=>{
+ const blocos=circuitos.map((c,i)=>'<div class="avn-circuit-card"><strong>'+esc(c.nome)+'</strong><div class="avn-circuit-thumbs">'+c.exercicios.map(id=>foto(exercicios.find(e=>Number(e.id)===id),'avn-card-image')).join('')+'</div><div class="avn-circuit-meta">'+c.voltas+' voltas · '+c.exercicios.length+' exercícios · '+c.tempo+' s por exercício · '+c.descanso+' s entre exercícios · '+c.entreVoltas+' s entre voltas · '+c.apos+' s após circuito</div><button type="button" class="btn small" data-editar-circuito="'+i+'">Editar circuito</button><button type="button" class="btn small danger" data-circuito="'+i+'">Excluir circuito</button></div>');
+ const sequencia=ordem.filter(o=>o.tipo==='exercicio'?cards[o.index]!=null:blocos[o.index]!=null);
+ const usados=new Set(sequencia.map(o=>o.tipo+':'+o.index));
+ cards.forEach((_,i)=>{if(!usados.has('exercicio:'+i))sequencia.push({tipo:'exercicio',index:i});});
+ blocos.forEach((_,i)=>{if(!usados.has('circuito:'+i))sequencia.push({tipo:'circuito',index:i});});
+ ordem=sequencia;
+ $('painelExercicios').innerHTML=sequencia.map(o=>o.tipo==='exercicio'?cards[o.index]:blocos[o.index]).join('')||'<p class="empty">Nenhum exercício adicionado.</p>';
+ $('painelExercicios').querySelectorAll('[data-circuito]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.circuito);circuitos.splice(i,1);ordem=ordem.filter(o=>!(o.tipo==='circuito'&&o.index===i)).map(o=>o.tipo==='circuito'&&o.index>i?{...o,index:o.index-1}:o);render();});
+ $('painelExercicios').querySelectorAll('[data-editar-circuito]').forEach(b=>b.onclick=()=>abrirCircuito(Number(b.dataset.editarCircuito)));
+ $('painelExercicios').querySelectorAll('button:not([data-circuito]):not([data-editar-circuito])').forEach(b=>b.onclick=()=>{
  const i=Number(b.dataset.editar??b.dataset.subir??b.dataset.descer??b.dataset.excluir);
- if(b.hasAttribute('data-excluir'))itens.splice(i,1);
+ if(b.hasAttribute('data-excluir')){itens.splice(i,1);ordem=ordem.filter(o=>!(o.tipo==='exercicio'&&o.index===i)).map(o=>o.tipo==='exercicio'&&o.index>i?{...o,index:o.index-1}:o);}
  else if(b.hasAttribute('data-editar')){abrir(i);return;}
- else {const n=b.hasAttribute('data-subir')?i-1:i+1;if(n>=0&&n<itens.length)[itens[i],itens[n]]=[itens[n],itens[i]];}
+ else {const n=b.hasAttribute('data-subir')?i-1:i+1;if(n>=0&&n<itens.length){[itens[i],itens[n]]=[itens[n],itens[i]];ordem=ordem.map(o=>o.tipo==='exercicio'&&o.index===i?{...o,index:n}:o.tipo==='exercicio'&&o.index===n?{...o,index:i}:o);}}
  render();
  });
 }
@@ -70,12 +76,14 @@ $('grupoExercicio').onchange=preencherExercicios;
 $('adicionarExercicio').onclick=()=>{if(!exercicios.length){status('Catálogo de exercícios indisponível.',true);return;}abrir();};
 $('fecharModalExercicio').onclick=$('cancelarExercicio').onclick=()=>$('modalAdicionarExercicio').close();
 const circuitos=[];
-const semana=Array.from({length:7},()=>({itens:[],circuitos:[]}));
+const semana=Array.from({length:7},()=>({itens:[],circuitos:[],ordem:[]}));
+let ordem=[];let planoSalvoId=null;
 let diaAtivo=0;
-function guardarDia(){semana[diaAtivo]={itens:itens.map(x=>({...x})),circuitos:circuitos.map(c=>({...c,exercicios:[...c.exercicios]}))};}
-function mostrarDia(d){guardarDia();diaAtivo=d;itens.splice(0,itens.length,...semana[d].itens);circuitos.splice(0,circuitos.length,...semana[d].circuitos);render();}
+function guardarDia(){semana[diaAtivo]={itens:itens.map(x=>({...x})),circuitos:circuitos.map(c=>({...c,exercicios:[...c.exercicios]})),ordem:ordem.map(o=>({...o}))};}
+function mostrarDia(d){guardarDia();diaAtivo=d;itens.splice(0,itens.length,...semana[d].itens);circuitos.splice(0,circuitos.length,...semana[d].circuitos);ordem=semana[d].ordem.map(o=>({...o}));render();}
 $('diaMontador').onchange=()=>mostrarDia(Number($('diaMontador').value));
-let grupoCircuito=null, escolhidos=[];
+let grupoCircuito=null, escolhidos=[],editandoCircuito=null;
+function abrirCircuito(i){editandoCircuito=i;const c=circuitos[i];escolhidos=[...c.exercicios];$('nomeCircuito').value=c.nome;$('voltasCircuito').value=c.voltas;$('tempoCircuito').value=c.tempo;$('descansoCircuito').value=c.descanso;$('descansoVoltas').value=c.entreVoltas;$('descansoApos').value=c.apos;renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();}
 function renderSelecaoCircuito(){
  if(!grupos.some(g=>Number(g.id)===grupoCircuito))grupoCircuito=Number(grupos[0]?.id);
  $('gruposCircuito').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+(Number(g.id)===grupoCircuito)+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
@@ -93,12 +101,13 @@ function renderSelecaoCircuito(){
  renderSelecaoCircuito();
  });
 }
-$('adicionarCircuito').onclick=()=>{escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
+$('adicionarCircuito').onclick=()=>{editandoCircuito=null;$('formCircuito').reset();escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
 $('cancelarCircuito').onclick=()=>$('modalAdicionarCircuito').close();
 $('formCircuito').onsubmit=e=>{
  e.preventDefault();
  if(!escolhidos.length)return status('Selecione ao menos um exercício para o circuito.',true);
- circuitos.push({nome:$('nomeCircuito').value.trim(),voltas:Number($('voltasCircuito').value),tempo:Number($('tempoCircuito').value),descanso:Number($('descansoCircuito').value),entreVoltas:Number($('descansoVoltas').value),apos:Number($('descansoApos').value),exercicios:[...escolhidos]});
+ const circuito={nome:$('nomeCircuito').value.trim(),voltas:Number($('voltasCircuito').value),tempo:Number($('tempoCircuito').value),descanso:Number($('descansoCircuito').value),entreVoltas:Number($('descansoVoltas').value),apos:Number($('descansoApos').value),exercicios:[...escolhidos]};
+ if(editandoCircuito===null){circuitos.push(circuito);ordem.push({tipo:'circuito',index:circuitos.length-1});}else circuitos[editandoCircuito]=circuito;
  $('modalAdicionarCircuito').close();render();
  status('Circuito adicionado à prévia. A gravação de circuitos ainda não está disponível.');
 };
@@ -108,20 +117,22 @@ $('formAdicionarExercicio').onsubmit=e=>{
  if(!exercicios.some(x=>Number(x.id)===id))return;
  const peso=$('pesoExercicio').value;
  const item={exercicio_id:id,series:Number($('seriesExercicio').value),repeticoes:String(Number($('repeticoesExercicio').value)),carga_kg:peso===''?null:Number(peso),carga_unidade:'kg',carga_placas:null,descanso_seg:Number($('descansoExercicio').value),observacoes:''};
- if(editando===null)itens.push(item);else itens[editando]=item;
+ if(editando===null){itens.push(item);ordem.push({tipo:'exercicio',index:itens.length-1});}else itens[editando]=item;
  $('modalAdicionarExercicio').close();render();
 };
 $('salvarPlano').onclick=async()=>{
  guardarDia();
- if(semana.some(d=>d.circuitos.length))return status('Salvamento bloqueado: a persistência dos circuitos no banco ainda não foi implementada. O plano permanece na prévia.',true);
+
  const nome=$('nomePlano').value.trim();
  if(!nome)return status('Informe o nome do plano.',true);
  if(!usuarioId)return status('Usuário do AVN não identificado. Não foi possível salvar.',true);
  const btn=$('salvarPlano');btn.disabled=true;
  try{
  const dias=semana.map((d,dia_semana)=>({dia_semana,exercicios:d.itens}));
- const body={usuario_id:Number(usuarioId),nome,descricao:$('descricaoPlano').value,dias};
- const result=await json(API+'/planos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const blocos_montador=semana.map((d,dia_semana)=>({dia_semana,blocos:d.ordem.map(o=>o.tipo==='circuito'?{tipo:'circuito',...d.circuitos[o.index]}:{tipo:'exercicio',...d.itens[o.index]}).filter(Boolean)}));
+ const body={usuario_id:Number(usuarioId),nome,descricao:$('descricaoPlano').value,dias,blocos_montador};
+ const result=await json(API+'/planos'+(planoSalvoId?'/'+planoSalvoId:''),{method:planoSalvoId?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ planoSalvoId=result.id;
  status('Plano salvo no PostgreSQL (ID '+result.id+').');
  }catch(e){status('Não foi possível salvar: '+e.message,true);}
  finally{btn.disabled=false;}
@@ -193,17 +204,19 @@ $('executarImportacaoIA').onclick=async()=>{
    exercicios.push({id:result.id,nome:novo.nome,grupo_id:grupo.id,grupo:grupo.nome,equipamento:novo.equipamento||''});
    cache.set(key,result.id);return result.id;
   }
-  const semanaNova=Array.from({length:7},()=>({itens:[],circuitos:[]}));
+  const semanaNova=Array.from({length:7},()=>({itens:[],circuitos:[],ordem:[]}));
   for(const d of data.dias)for(const b of d.blocos){
    if(b.tipo==='exercicio'){
+    semanaNova[d.dia_semana].ordem.push({tipo:'exercicio',index:semanaNova[d.dia_semana].itens.length});
     semanaNova[d.dia_semana].itens.push({exercicio_id:await resolve(b),series:num(b.series,3,1,30),repeticoes:String(num(b.repeticoes,10,1,1000)),carga_kg:b.carga_kg==null?null:num(b.carga_kg,0,0,10000),carga_unidade:'kg',carga_placas:null,descanso_seg:num(b.descanso_seg,60,0,3600),observacoes:''});
    }else{
     const ids=[];for(const ref of b.exercicios)ids.push(await resolve(ref));
+    semanaNova[d.dia_semana].ordem.push({tipo:'circuito',index:semanaNova[d.dia_semana].circuitos.length});
     semanaNova[d.dia_semana].circuitos.push({nome:String(b.nome||'Circuito').slice(0,160),voltas:num(b.voltas,3,1),tempo:num(b.tempo,45,1),descanso:num(b.descanso,15),entreVoltas:num(b.entreVoltas,90),apos:num(b.apos,90),exercicios:ids});
    }
   }
   for(let i=0;i<7;i++)semana[i]=semanaNova[i];
-  diaAtivo=0;itens.splice(0,itens.length,...semana[0].itens);circuitos.splice(0,circuitos.length,...semana[0].circuitos);
+  diaAtivo=0;planoSalvoId=null;itens.splice(0,itens.length,...semana[0].itens);circuitos.splice(0,circuitos.length,...semana[0].circuitos);ordem=semana[0].ordem.map(o=>({...o}));
   $('diaMontador').value='0';$('nomePlano').value=String(data.nome||'Plano importado');$('descricaoPlano').value=String(data.descricao||'');
   render();$('modalImportarIA').close();
   status('JSON importado para a prévia semanal. Revise os dias. Circuitos ainda não podem ser salvos no banco.');
