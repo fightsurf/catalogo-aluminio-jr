@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark"><title>AVN — Montador de Treinos</title>
-<link rel="stylesheet" href="/css/avn-treinos.css"><script src="/js/avn-montador-novo.js?v=20261129-1" defer></script></head>
+<link rel="stylesheet" href="/css/avn-treinos.css"><script src="/js/avn-montador-novo.js?v=20261129-4" defer></script></head>
 <body data-page="montador-reconstrucao"><div class="layout"><main class="main">
 <div class="heading"><div><h1>Montador de Treinos</h1></div></div>
 <div class="stack" style="max-width:900px;margin-top:20px">
@@ -17,12 +17,21 @@
 <dialog id="modalAdicionarExercicio" class="avn-dialog" aria-labelledby="tituloModalAdicionar">
 <div class="avn-dialog-header"><h2 id="tituloModalAdicionar">Adicionar exercício</h2><button type="button" class="btn ghost" id="fecharModalExercicio">Fechar ×</button></div>
 <form id="formAdicionarExercicio" class="stack">
-<div class="filters"><label class="label">Grupo muscular<select id="grupoExercicio" required></select></label><label class="label">Exercício<select id="exercicioSelecionado" required></select></label></div>
-<div class="filters">
+<div class="avn-three"><section><label class="label">Grupo muscular</label><div id="listaGrupos" class="avn-list"></div><select id="grupoExercicio" hidden></select></section><section><label class="label">Exercícios</label><div id="listaExercicios" class="avn-list"></div><select id="exercicioSelecionado" hidden></select></section><section><label class="label">Foto do exercício</label><div id="fotoExercicio" class="avn-photo">Selecione um exercício</div><div class="avn-fields">
 <label class="label">Séries<input id="seriesExercicio" type="number" min="1" max="30" value="3" required></label>
 <label class="label">Repetições<input id="repeticoesExercicio" type="number" min="1" max="1000" value="10" required></label>
 <label class="label">Peso (kg)<input id="pesoExercicio" type="number" min="0" step="0.5" placeholder="Opcional"></label>
 <label class="label">Descanso (segundos)<input id="descansoExercicio" type="number" min="0" max="3600" value="60" required></label>
-</div><div class="row"><button type="submit" class="btn primary">Adicionar exercício ao plano</button><button type="button" class="btn" id="cancelarExercicio">Cancelar</button></div>
+</div></section></div><div class="row"><button type="submit" class="btn primary">Adicionar exercício ao plano</button><button type="button" class="btn" id="cancelarExercicio">Cancelar</button></div>
 </form></dialog>
+<dialog id="modalAdicionarCircuito" class="avn-dialog"><h2>Criar circuito</h2><form id="formCircuito" class="stack">
+<label class="label">Nome do circuito<input id="nomeCircuito" required></label>
+<label class="label">Voltas<input id="voltasCircuito" type="number" min="1" value="3" required></label>
+<label class="label">Tempo por exercício (segundos)<input id="tempoCircuito" type="number" min="1" value="45" required></label>
+<label class="label">Descanso entre exercícios (segundos)<input id="descansoCircuito" type="number" min="0" value="15" required></label>
+<label class="label">Descanso entre voltas (segundos)<input id="descansoVoltas" type="number" min="0" value="90" required></label>
+<label class="label">Descanso após circuito (segundos)<input id="descansoApos" type="number" min="0" value="90" required></label>
+<label class="label">Exercícios (segure Ctrl para selecionar vários)<select id="exerciciosCircuito" multiple size="8" required></select></label>
+<div class="row"><button class="btn primary" type="submit">Adicionar circuito ao plano</button><button type="button" class="btn" id="cancelarCircuito">Cancelar</button></div></form></dialog>
+<style>.avn-three{display:grid;grid-template-columns:1fr 1.3fr 1.2fr;gap:12px}.avn-list{max-height:320px;overflow:auto;border:1px solid #8885;border-radius:8px}.avn-list button{display:block;width:100%;padding:10px;background:transparent;color:inherit;text-align:left;border:0}.avn-list button[aria-selected=true]{background:#6389aa66}.avn-photo{height:145px;display:flex;align-items:center;justify-content:center;border:1px solid #8885;margin-bottom:12px}.avn-photo img{max-width:100%;max-height:100%;object-fit:contain}.avn-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}#modalAdicionarExercicio,#modalAdicionarCircuito{width:min(950px,96vw);max-width:96vw}@media(max-width:680px){.avn-three{grid-template-columns:1fr 1fr}.avn-three section:last-child{grid-column:1/-1}}</style>
 </main></div></body></html>
