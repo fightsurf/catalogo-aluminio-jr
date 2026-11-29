@@ -321,19 +321,109 @@ function bindEquipPhotos(root){
   if(img.complete&&!img.naturalWidth)fallback();
  });
 }
-async function academy(){const res=await api('/equipamentos?usuario_id='+usuario);equipamentos=res.equipamentos;selecionados=new Set(res.selecionados.map(Number));
+// Exportação local: seleção atual, inclusive os grupos ocultos pelo filtro.
+const EQUIP_EXPORT_FORMATS={
+ txt:{ext:'txt',mime:'text/plain;charset=utf-8'},
+ json:{ext:'json',mime:'application/json;charset=utf-8'},
+ csv:{ext:'csv',mime:'text/csv;charset=utf-8'},
+ css:{ext:'css',mime:'text/css;charset=utf-8'},
+ md:{ext:'md',mime:'text/markdown;charset=utf-8'}
+};
+function selectedEquipExport(){
+ return equipamentos.filter(e=>selecionados.has(Number(e.id)))
+  .map(e=>({id:Number(e.id),slug:String(e.slug||''),nome:String(e.nome||''),grupo_muscular:equipGroup(e)}))
+  .sort((a,b)=>a.grupo_muscular.localeCompare(b.grupo_muscular,'pt-BR')||a.nome.localeCompare(b.nome,'pt-BR')||a.id-b.id);
+}
+function csvEquipCell(value){
+ let s=String(value??'');
+ // Não permitir fórmulas em campos cadastrados pelo usuário.
+ if(/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/u.test(s))s="'"+s;
+ return '"'+s.replace(/"/g,'""')+'"';
+}
+function cssEquipString(value){
+ return '"'+String(value??'').replace(/[\x00-\x1f\x7f"\\]/g,c=>'\\'+(c.codePointAt(0)||0xfffd).toString(16)+' ')+'"';
+}
+function plainEquipLine(value){return String(value??'').replace(/[\r\n\t]+/g,' ');}
+function mdEquipLine(value){return plainEquipLine(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/[\\\x60*_{}\[\]()#+.!|~-]/g,'\\$&');}
+function formatEquipExport(rows,format){
+ if(format==='json')return JSON.stringify({total:rows.length,equipamentos:rows},null,2)+'\n';
+ if(format==='csv')return ['id;slug;nome;grupo_muscular',...rows.map(e=>[e.id,e.slug,e.nome,e.grupo_muscular].map(csvEquipCell).join(';'))].join('\r\n')+'\r\n';
+ if(format==='css')return [':root {','  --avn-equipamentos-total: '+rows.length+';',...rows.flatMap((e,i)=>[
+  '  --avn-equipamento-'+(i+1)+'-id: '+e.id+';',
+  '  --avn-equipamento-'+(i+1)+'-slug: '+cssEquipString(e.slug)+';',
+  '  --avn-equipamento-'+(i+1)+'-nome: '+cssEquipString(e.nome)+';',
+  '  --avn-equipamento-'+(i+1)+'-grupo: '+cssEquipString(e.grupo_muscular)+';'
+ ]),'}'].join('\n')+'\n';
+ const md=format==='md',line=md?mdEquipLine:plainEquipLine;
+ const lines=[(md?'# ':'')+'Minha Academia — Equipamentos selecionados','Total: '+rows.length];
+ let last=null;
+ for(const e of rows){
+  if(e.grupo_muscular!==last){last=e.grupo_muscular;lines.push('',(md?'## ':'')+line(last));}
+  lines.push('- '+line(e.nome));
+ }
+ return lines.join('\n')+'\n';
+}
+function bindEquipExport(owner){
+ const toggle=$('abrirExportEquip'),panel=$('exportEquipPanel'),format=$('exportEquipFormato'),preview=$('exportEquipPreview'),copy=$('copiarExportEquip'),download=$('baixarExportEquip'),status=$('exportEquipStatus'),summary=$('exportEquipResumo');
+ function render(){
+  const rows=owner===usuario?selectedEquipExport():[];
+  preview.value=rows.length?formatEquipExport(rows,format.value):'';
+  copy.disabled=download.disabled=!rows.length;
+  summary.textContent=rows.length?rows.length+' equipamento(s) selecionado(s) em todos os grupos.'+(formDirty?' Inclui alterações ainda não salvas.':''):'Nenhum equipamento selecionado.';
+  status.textContent='';
+ }
+ function valid(){if(owner!==usuario||!preview.value){render();return false;}return true;}
+ function close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');}
+ toggle.onclick=()=>{if(owner!==usuario)return;if(!panel.hidden){close();return;}panel.hidden=false;toggle.setAttribute('aria-expanded','true');render();format.focus();};
+ $('fecharExportEquip').onclick=()=>{close();toggle.focus();};
+ format.onchange=render;
+ copy.onclick=async()=>{
+  render();if(!valid())return;
+  const value=preview.value;
+  try{
+   if(!navigator.clipboard?.writeText)throw Error('Clipboard indisponível');
+   await navigator.clipboard.writeText(value);
+   status.textContent='Copiado.';
+  }catch(_){
+   preview.focus();preview.select();
+   let ok=false;try{ok=document.execCommand('copy');}catch(_){}
+   status.textContent=ok?'Copiado.':'Texto selecionado. Use a opção Copiar do dispositivo.';
+  }
+ };
+ download.onclick=()=>{
+  render();if(!valid())return;
+  const f=EQUIP_EXPORT_FORMATS[format.value];if(!f)return;
+  try{
+   const blob=new Blob([format.value==='csv'?'\uFEFF':'',preview.value],{type:f.mime});
+   const url=URL.createObjectURL(blob),a=document.createElement('a');
+   a.href=url;a.download='minha-academia-equipamentos.'+f.ext;
+   document.body.appendChild(a);a.click();a.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+   status.textContent='Arquivo preparado para download.';
+  }catch(_){status.textContent='Não foi possível iniciar o download. Use Copiar.';}
+ };
+ return ()=>{if(!panel.hidden)render();};
+}
+
+async function academy(){const owner=usuario;const res=await api('/equipamentos?usuario_id='+owner);if(owner!==usuario)return;equipamentos=res.equipamentos;selecionados=new Set(res.selecionados.map(Number));
  $('config-content').innerHTML=`<section class="card stack"><div class="config-actions between"><div><h2>Equipamentos disponíveis na sua academia</h2><p class="hint">Marque apenas o que existe e está disponível. Equipamentos não selecionados nunca serão oferecidos à IA como disponíveis.</p></div><a class="btn" href="/avn/sistema/perfil-treinamento">Perfil de treinamento</a></div>
 <div class="config-grid"><label>Grupo muscular principal<select id="grupoEquip">${equipGroupsHTML()}</select></label><label>Pesquisar neste grupo<input id="filtroEquip" type="search" placeholder="Ex.: leg press" disabled></label></div><div id="equipList" class="equipment-list" aria-live="polite">${equipHTML()}</div><p class="hint equip-credits">Fotos de referência de equipamentos em uso: <a href="https://github.com/yuhonas/free-exercise-db/tree/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5" target="_blank" rel="noopener noreferrer">Free Exercise DB</a>. O modelo real pode variar. Itens sem foto identificada estão sinalizados.</p>
-<div class="config-actions"><button id="salvarEquip" class="btn primary">Salvar equipamentos</button><span class="hint" id="resumoEquip">${selecionados.size} selecionados</span></div>
+<div class="config-actions"><button id="salvarEquip" class="btn primary">Salvar equipamentos</button><button type="button" id="abrirExportEquip" class="btn" aria-expanded="false" aria-controls="exportEquipPanel">Exportar equipamentos</button><span class="hint" id="resumoEquip">${selecionados.size} selecionados</span></div>
+<div id="exportEquipPanel" class="config-editor" hidden>
+<h3>Exportar minha lista</h3><p id="exportEquipResumo" class="hint"></p>
+<label>Formato<select id="exportEquipFormato"><option value="txt">Texto (.txt)</option><option value="json">JSON (.json)</option><option value="csv">CSV / Excel (.csv)</option><option value="css">CSS (.css)</option><option value="md">Markdown (.md)</option></select></label>
+<label>Prévia<textarea id="exportEquipPreview" rows="9" readonly spellcheck="false"></textarea></label>
+<div class="config-actions"><button type="button" id="copiarExportEquip" class="btn primary">Copiar</button><button type="button" id="baixarExportEquip" class="btn">Baixar arquivo</button><button type="button" id="fecharExportEquip" class="btn">Fechar</button></div><p id="exportEquipStatus" class="hint" role="status"></p></div>
 <div class="config-add"><h3>Adicionar equipamento não listado</h3><div class="config-grid"><label>Nome<input id="nomeEquip" maxlength="150" placeholder="Nome do equipamento"></label><label>Categoria<input id="catEquip" maxlength="50" placeholder="Ex.: Pernas"></label></div><button class="btn" id="criarEquip">Cadastrar equipamento</button></div></section>
 <section class="card stack"><h2>Quais aparelhos cada exercício exige?</h2><p class="hint">Associações automáticas são conservadoras. Corrija as pendentes ou imprecisas. Quando um exercício exige vários itens, todos devem estar disponíveis.</p>
 <div class="config-grid"><label>Buscar exercício<input id="filtroEx" type="search" placeholder="Ex.: supino, leg press, abdominal"></label><label>Mostrar<select id="tipoEx"><option value="todos">Todos</option><option value="pendente">A classificar</option><option value="incompativel">Indisponíveis</option><option value="compativel">Compatíveis</option></select></label></div><div id="listaEx" class="config-ex-list"></div>
 <div id="editorReq" class="config-editor" hidden></div></section>`;
+ const updateExport=bindEquipExport(owner);
  const equipList=$('equipList');function filterEquip(){const group=$('grupoEquip').value;$('filtroEquip').disabled=!group;equipList.innerHTML=equipHTML(group,$('filtroEquip').value);bindEquipPhotos(equipList);}
  $('grupoEquip').onchange=()=>{$('filtroEquip').value='';filterEquip();};
  $('filtroEquip').oninput=filterEquip;
- equipList.onchange=e=>{if(!e.target.matches('[data-equip]'))return;const id=Number(e.target.dataset.equip);e.target.checked?selecionados.add(id):selecionados.delete(id);formDirty=true;$('resumoEquip').textContent=selecionados.size+' selecionados (não salvos)';};
- $('salvarEquip').onclick=async()=>{try{await api('/equipamentos/selecionados',{method:'PUT',body:JSON.stringify({usuario_id:usuario,ids:[...selecionados]})});formDirty=false;msg('Equipamentos salvos. Recalculando exercícios compatíveis…');await refreshReq();}catch(e){msg(e.message,true);}};
+ equipList.onchange=e=>{if(!e.target.matches('[data-equip]'))return;const id=Number(e.target.dataset.equip);e.target.checked?selecionados.add(id):selecionados.delete(id);formDirty=true;$('resumoEquip').textContent=selecionados.size+' selecionados (não salvos)';updateExport();};
+ $('salvarEquip').onclick=async()=>{try{await api('/equipamentos/selecionados',{method:'PUT',body:JSON.stringify({usuario_id:usuario,ids:[...selecionados]})});formDirty=false;updateExport();msg('Equipamentos salvos. Recalculando exercícios compatíveis…');await refreshReq();}catch(e){msg(e.message,true);}};
  $('criarEquip').onclick=async()=>{const nome=$('nomeEquip').value.trim();if(nome.length<3)return msg('Informe um nome válido.',true);if(formDirty)return msg('Salve primeiro a seleção de equipamentos.',true);try{await api('/equipamentos',{method:'POST',body:JSON.stringify({nome,categoria:$('catEquip').value.trim()||'Outros'})});msg('Equipamento cadastrado. Marque-o na lista para ativar.');await academy();}catch(e){msg(e.message,true);}};
  $('filtroEx').oninput=renderEx; $('tipoEx').onchange=renderEx;await refreshReq();
 }
