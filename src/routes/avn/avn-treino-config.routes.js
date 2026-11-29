@@ -34,10 +34,20 @@ router.get('/equipamentos',run(async(req,res)=>{
  const dados=await C.dadosCompatibilidade(uid);
  res.set('Cache-Control','no-store').json({equipamentos:dados.equipamentos,selecionados:dados.selecionados,quantidade_compativeis:dados.exercicios.filter(x=>x.compativel).length,quantidade_pendentes:dados.exercicios.filter(x=>x.modo==='pendente').length});
 }));
+function fotoVal(v){if(!v)return null;const s=String(v).trim();if(s.length>1500000||!(/^(https:\/\/[^\s]+|data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$/.test(s)))throw fail('Foto inválida.');return s;}
+router.put('/equipamentos/:id/catalogo',run(async(req,res)=>{
+ const id=req.params.id,b=req.body||{};await validUser(user(b.usuario_id));const nome=limited(b.nome,150),categoria=limited(b.categoria,50),foto=fotoVal(b.foto_url);
+ if(!validId(id)||nome.length<3||!categoria)throw fail('Dados inválidos.');
+ const r=await pool.query('UPDATE public.avn_equipamentos SET nome=$1,categoria=$2,foto_url=$3 WHERE id=$4 AND ativo=TRUE RETURNING *',[nome,categoria,foto,id]);if(!r.rowCount)throw fail('Equipamento não encontrado.',404);res.json(r.rows[0]);
+}));
+router.delete('/equipamentos/:id/catalogo',run(async(req,res)=>{
+ const id=req.params.id;await validUser(user(req.body?.usuario_id));if(!validId(id))throw fail('Equipamento inválido.');
+ const c=await pool.connect();try{await c.query('BEGIN');const r=await c.query('UPDATE public.avn_equipamentos SET ativo=FALSE WHERE id=$1 AND ativo=TRUE RETURNING id',[id]);if(!r.rowCount)throw fail('Equipamento não encontrado.',404);await c.query('DELETE FROM public.avn_usuario_equipamentos WHERE equipamento_id=$1',[id]);await c.query('COMMIT');res.json({ok:true});}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}));
 router.post('/equipamentos',run(async(req,res)=>{
- const nome=limited(req.body?.nome,150),categoria=limited(req.body?.categoria,50)||'Outros';
+ const nome=limited(req.body?.nome,150),categoria=limited(req.body?.categoria,50)||'Outros',foto=fotoVal(req.body?.foto_url);
  if(nome.length<3)throw fail('Informe o nome do equipamento com pelo menos 3 caracteres.');
- const r=await pool.query('INSERT INTO public.avn_equipamentos(slug,nome,categoria,padrao) VALUES($1,$2,$3,FALSE) RETURNING *',['personalizado-'+crypto.randomUUID(),nome,categoria]);
+ const r=await pool.query('INSERT INTO public.avn_equipamentos(slug,nome,categoria,padrao,foto_url) VALUES($1,$2,$3,FALSE,$4) RETURNING *',['personalizado-'+crypto.randomUUID(),nome,categoria,foto]);
  res.status(201).json(r.rows[0]);
 }));
 router.put('/equipamentos/:id/nome',run(async(req,res)=>{

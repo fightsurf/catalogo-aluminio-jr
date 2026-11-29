@@ -73,3 +73,5 @@ INSERT INTO public.avn_equipamentos(slug,nome,categoria) VALUES
 ('porta','Batente/porta','Acessórios'),('faixa-suspensao','Fita de suspensão/TRX','Acessórios'),
 ('tornozeleira','Tornozeleira','Acessórios'),('caneleira','Caneleira','Acessórios')
 ON CONFLICT(slug) DO NOTHING;
+
+ALTER TABLE public.avn_equipamentos ADD COLUMN IF NOT EXISTS foto_url TEXT;

@@ -291,7 +291,7 @@ const EQUIP_GROUPS=["Peito","Costas","Ombros","Bíceps","Tríceps","Quadríceps"
 const EQUIP_PHOTO_BASE='https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/';
 function equipGroup(e){
  const info=Object.prototype.hasOwnProperty.call(EQUIP_INFO,e.slug)?EQUIP_INFO[e.slug]:null;
- if(info)return info[0];
+ if(info&&!EQUIP_GROUPS.includes(e.categoria))return info[0];
  const cat=norm(e.categoria);
  const exact=EQUIP_GROUPS.find(g=>norm(g)===cat);
  if(exact)return exact;
@@ -303,8 +303,8 @@ function equipGroupsHTML(){
 }
 function equipPhoto(e){
  const info=Object.prototype.hasOwnProperty.call(EQUIP_INFO,e.slug)?EQUIP_INFO[e.slug]:null;
- const path=info?.[1];
- const image=path?'<img class="equip-photo" src="'+esc(EQUIP_PHOTO_BASE+path)+'" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">':'';
+ const path=e.foto_url|| (info?.[1]?EQUIP_PHOTO_BASE+info[1]:null);
+ const image=path?'<img class="equip-photo" src="'+esc(path)+'" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">':'';
  return '<span class="equip-thumb">'+image+'<span class="equip-photo-fallback" '+(path?'hidden':'')+'>Sem foto</span></span>';
 }
 function equipHTML(group='',query=''){
@@ -411,7 +411,7 @@ async function academy(){const owner=usuario;const res=await api('/equipamentos?
 <label>Formato<select id="exportEquipFormato"><option value="txt">Texto (.txt)</option><option value="json">JSON (.json)</option><option value="csv">CSV / Excel (.csv)</option><option value="css">CSS (.css)</option><option value="md">Markdown (.md)</option></select></label>
 <label>Prévia<textarea id="exportEquipPreview" rows="9" readonly spellcheck="false"></textarea></label>
 <div class="config-actions"><button type="button" id="copiarExportEquip" class="btn primary">Copiar</button><button type="button" id="baixarExportEquip" class="btn">Baixar arquivo</button><button type="button" id="fecharExportEquip" class="btn">Fechar</button></div><p id="exportEquipStatus" class="hint" role="status"></p></div>
-<dialog id="detalheEquip" style="width:min(460px,94vw);max-height:85dvh;overflow:auto;background:#171b22;color:#fff"><div id="detalheConteudo"></div><button class="btn" id="fecharDetalhe">Fechar</button></dialog><dialog id="catalogoEquip" style="width:min(1100px,98vw);max-height:85dvh;overflow:auto;background:#171b22;color:#fff"><h2>Incluir Máquina</h2><button class="btn" id="fecharCatalogo">Fechar</button><div id="catalogoItens" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px"></div><p id="catalogoStatus" role="status"></p></dialog></section>`;
+<dialog id="detalheEquip" style="width:min(460px,94vw);max-height:85dvh;overflow:auto;background:#171b22;color:#fff"><div id="detalheConteudo"></div><button class="btn" id="fecharDetalhe">Fechar</button></dialog><dialog id="catalogoEquip" style="width:min(1100px,98vw);max-height:85dvh;overflow:auto;background:#171b22;color:#fff"><h2>Incluir Máquina</h2><button class="btn" id="fecharCatalogo">Fechar</button><button class="btn" id="cadastrarCatalogo">Cadastrar Máquina</button><div id="catalogoItens" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px"><label>Categorias<select id="catCol" size="12" style="width:100%"></select></label><label>Máquinas<select id="maqCol" size="12" style="width:100%"></select></label><div id="editCol"></div></div><p id="catalogoStatus" role="status"></p></dialog></section>`;
  const updateExport=bindEquipExport(owner);
  const sorted=()=>[...equipamentos].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
  const card=e=>`<button type="button" class="equip-option" data-id="${esc(e.id)}" style="display:flex;flex-direction:column;align-items:center;gap:5px;padding:6px;min-width:0;overflow-wrap:anywhere">${equipPhoto(e)}<strong>${esc(e.nome)}</strong></button>`;
@@ -435,7 +435,24 @@ async function academy(){const owner=usuario;const res=await api('/equipamentos?
  function openDetail(id){const e=equipamentos.find(x=>Number(x.id)===id),d=$('detalheEquip'),root=$('detalheConteudo');root.innerHTML=equipPhoto(e)+'<h2>'+esc(e.nome)+'</h2><button class="btn" id="editarNome">Editar</button><button type="button" class="btn" id="excluirEquip">Excluir</button><form id="nomeForm" hidden><label>Nome<input id="novoNome" required minlength="3" maxlength="150" value="'+esc(e.nome)+'"></label><button class="btn primary">Salvar</button></form><p id="nomeStatus" role="status"></p>';const thumb=root.querySelector('.equip-thumb');thumb.style.width='100%';thumb.style.height='240px';const img=thumb.querySelector('img');if(img){img.style.width='100%';img.style.height='100%';img.style.objectFit='contain';}bindEquipPhotos(root);$('excluirEquip').onclick=async()=>{if(saving||owner!==usuario||!confirm('Retirar '+e.nome+' da sua academia?'))return;saving=true;const b=$('excluirEquip');b.disabled=true;$('editarNome').disabled=true;try{const fresh=await api('/equipamentos?usuario_id='+owner);await api('/equipamentos/selecionados',{method:'PUT',body:JSON.stringify({usuario_id:owner,ids:fresh.selecionados.map(Number).filter(x=>x!==id)})});if(owner!==usuario)return;selecionados=new Set(fresh.selecionados.map(Number).filter(x=>x!==id));conferidos.delete(id);renderFull();updateExport();d.close();}catch(err){$('nomeStatus').textContent=err.message;}finally{saving=false;b.disabled=false;if($('editarNome'))$('editarNome').disabled=false;}};$('editarNome').onclick=()=>{$('nomeForm').hidden=false;$('novoNome').focus();};$('nomeForm').onsubmit=async ev=>{ev.preventDefault();const btn=ev.target.querySelector('button');btn.disabled=true;try{const result=await api('/equipamentos/'+id+'/nome',{method:'PUT',body:JSON.stringify({usuario_id:owner,nome:$('novoNome').value})});e.nome=result.nome;renderFull();updateExport();d.close();}catch(err){$('nomeStatus').textContent=err.message;}finally{btn.disabled=false;}};d.showModal();}
  $('fecharDetalhe').onclick=()=>$('detalheEquip').close();
  let saving=false;
- function renderCatalog(){renderCards($('catalogoItens'),sorted(),async(id,btn)=>{if(saving||selecionados.has(id))return;saving=true;btn.disabled=true;try{const ids=[...selecionados,id];await api('/equipamentos/selecionados',{method:'PUT',body:JSON.stringify({usuario_id:owner,ids})});selecionados.add(id);renderFull();updateExport();renderCatalog();$('catalogoStatus').textContent='Máquina incluída.';}catch(err){$('catalogoStatus').textContent=err.message;btn.disabled=false;}finally{saving=false;}});$('catalogoItens').querySelectorAll('[data-id]').forEach(btn=>{if(selecionados.has(Number(btn.dataset.id))){btn.disabled=true;btn.insertAdjacentHTML('beforeend','<small>Já incluída</small>');}});}
+ let catalogGroup='',catalogId=null;
+ const groups=()=>[...EQUIP_GROUPS].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ function renderCatalog(){
+ const cats=$('catCol'),machines=$('maqCol');cats.innerHTML=groups().map(g=>'<option>'+esc(g)+'</option>').join('');if(!catalogGroup)catalogGroup=groups()[0];cats.value=catalogGroup;
+ const rows=sorted().filter(e=>equipGroup(e)===catalogGroup);machines.innerHTML=rows.map(e=>'<option value="'+Number(e.id)+'">'+esc(e.nome)+'</option>').join('');
+ if(!rows.some(e=>Number(e.id)===catalogId))catalogId=rows.length?Number(rows[0].id):null;machines.value=catalogId??'';editCatalog(equipamentos.find(e=>Number(e.id)===catalogId));
+ cats.onchange=()=>{catalogGroup=cats.value;catalogId=null;renderCatalog();};machines.onchange=()=>{catalogId=Number(machines.value);editCatalog(equipamentos.find(e=>Number(e.id)===catalogId));};
+ }
+ function editCatalog(e,creating=false){
+ const root=$('editCol');if(!e&&!creating){root.textContent='Selecione uma máquina.';return;}
+ root.innerHTML=(e?equipPhoto(e):'')+'<form id="catForm"><label>Nome<input id="catNome" required minlength="3" maxlength="150" value="'+esc(e?.nome||'')+'"></label><label>Categoria<select id="catEditGroup">'+groups().map(g=>'<option>'+esc(g)+'</option>').join('')+'</select></label><label>Foto (URL HTTPS)<input id="catFoto" type="url" value="'+esc(e?.foto_url?.startsWith('https://')?e.foto_url:'')+'"></label><button class="btn" type="submit">Salvar</button></form>'+(e?'<label><input type="checkbox" id="catOwned"> Incluída em sua academia</label><button class="btn" id="catDelete">Excluir do cadastro geral</button>':'');
+ $('catEditGroup').value=e?equipGroup(e):catalogGroup;bindEquipPhotos(root);
+ const thumb=root.querySelector('.equip-thumb');if(thumb){thumb.style.width='80px';thumb.style.height='80px';}
+ async function act(fn){if(saving)return;saving=true;try{await fn();$('catalogoStatus').textContent='Alteração salva.';}catch(err){$('catalogoStatus').textContent=err.message;renderCatalog();}finally{saving=false;}}
+ $('catForm').onsubmit=ev=>{ev.preventDefault();act(async()=>{const data={usuario_id:owner,nome:$('catNome').value,categoria:$('catEditGroup').value,foto_url:$('catFoto').value||null};const r=await api(e?'/equipamentos/'+e.id+'/catalogo':'/equipamentos',{method:e?'PUT':'POST',body:JSON.stringify(data)});if(e)Object.assign(e,r);else equipamentos.push(r);catalogGroup=equipGroup(r);catalogId=Number(r.id);renderFull();updateExport();renderCatalog();});};
+ if(e){const id=Number(e.id);$('catOwned').checked=selecionados.has(id);$('catOwned').onchange=()=>{const checked=$('catOwned').checked;act(async()=>{const fresh=await api('/equipamentos?usuario_id='+owner);const ids=new Set(fresh.selecionados.map(Number));if(checked)ids.add(id);else ids.delete(id);await api('/equipamentos/selecionados',{method:'PUT',body:JSON.stringify({usuario_id:owner,ids:[...ids]})});selecionados=ids;if(!checked)conferidos.delete(id);renderFull();updateExport();renderCatalog();});};$('catDelete').onclick=()=>{if(!confirm('Excluir '+e.nome+' do catálogo geral e de todas as academias?'))return;act(async()=>{await api('/equipamentos/'+id+'/catalogo',{method:'DELETE',body:JSON.stringify({usuario_id:owner})});equipamentos=equipamentos.filter(x=>Number(x.id)!==id);selecionados.delete(id);conferidos.delete(id);catalogId=null;renderFull();updateExport();renderCatalog();});};}
+ }
+ $('cadastrarCatalogo').onclick=()=>{if(!saving)editCatalog(null,true);};
  $('incluirMaquinaLista').onclick=()=>{renderCatalog();$('catalogoEquip').showModal();};
  $('fecharCatalogo').onclick=()=>{if(!saving)$('catalogoEquip').close();};
  renderFull();
