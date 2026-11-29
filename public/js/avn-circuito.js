@@ -74,7 +74,18 @@
     button.id = 'iniciarCircuitoWeb';
     button.className = 'btn primary';
     button.textContent = '🥊 Iniciar treino em circuito';
-    button.onclick = () => abrirConfiguracao(button);
+    button.onclick = () => {
+      // Circuitos salvos no Montador usam a mesma sequência, relógios e histórico
+      // da execução Web, inclusive quando o dia combina musculação e circuitos.
+      const temCircuitoMontador = byId('treinoItens')?.querySelector('[data-circuito-preview]');
+      if (temCircuitoMontador) {
+        const retomar = byId('retomarExecucaoWeb');
+        const destino = retomar && !retomar.hidden ? retomar : normal;
+        if (!destino.disabled) destino.click();
+        return;
+      }
+      if (!button.disabled && !byId('selectDia')?.disabled) abrirConfiguracao(button);
+    };
     normal.insertAdjacentElement('afterend', button);
   }
 
@@ -300,6 +311,7 @@
 
 
   function descansoDepois(s) {
+    if (s.index >= s.exercises.length - 1) return 0;
     const valor = Number(s.exercises[s.index]?.restAfterSec);
     return Number.isInteger(valor) && valor >= 0 && valor <= 3600 ? valor : s.rest;
   }
@@ -467,6 +479,7 @@
   }
 
   function foto(ex) {
+    if (!ex) return '<div class="avn-circuito-sem-foto">Treino concluído</div>';
     const src = enderecoImagem(ex.mediaUrl);
     if (!src) return '<div class="avn-circuito-sem-foto">Imagem não cadastrada</div>';
     if (ex.mediaType === 'video') {

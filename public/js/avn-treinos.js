@@ -231,23 +231,29 @@ async function meusTreinos(){if(usuarioGuard())return;state.planos=await fetchJS
 }
 async function treinoPlanos(){
  if(usuarioGuard())return;
- state.planos=await fetchJSON('/planos?usuario_id='+state.usuarioId);
+ const usuarioAtual=state.usuarioId,versao=++selecaoTreinoVersao;
+ webExecPendente=null;bloquearSelecaoTreino();
+ const planos=await fetchJSON('/planos?usuario_id='+usuarioAtual);
+ if(usuarioAtual!==state.usuarioId||versao!==selecaoTreinoVersao)return;
+ state.planos=planos;
  const wanted=new URLSearchParams(location.search).get('plano'),planId=state.treino?.id||(state.planos.some(x=>String(x.id)===wanted)?wanted:state.planos[0]?.id);
  const r=$('conteudo');
  if(!planId){r.innerHTML='<div class="avn-registrar-centered card"><h2>Nenhum programa ativo</h2><button class="btn" id="verHistoricoSemPlano">Ver histórico recente</button></div>';$('verHistoricoSemPlano').onclick=abrirHistoricoTreinos;return;}
- await carregarTreino(planId);
+ if(await carregarTreino(planId)===false)return;
  r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary">▶ Iniciar treino pela Web</button><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Execute musculação e circuitos na ordem do plano. Os circuitos avançam automaticamente, com os tempos e intervalos programados.</small></div><div id="treinoItens"></div><label class="label">Observações da sessão<textarea id="sessaoObs" maxlength="1000"></textarea></label><button id="salvarSessao" class="btn primary">Registrar sessão realizada</button></section></div>`;
  $('verHistoricoTreinos').onclick=abrirHistoricoTreinos;
  $('iniciarExecucaoWeb').onclick=()=>iniciarExecucaoWeb().catch(e=>toast(e.message,true));
  $('retomarExecucaoWeb').onclick=()=>retomarExecucaoWeb().catch(e=>toast(e.message,true));
- $('selectPlano').onchange=async()=>{try{await carregarTreino($('selectPlano').value);$('selectDia').value=String(state.treinoDia);renderTreinoItens();await buscarExecucaoWeb();}catch(e){toast(e.message,true);}};
- $('selectDia').onchange=()=>{state.treinoDia=Number($('selectDia').value);renderTreinoItens();buscarExecucaoWeb().catch(e=>toast(e.message,true));};
+ $('selectPlano').onchange=()=>alterarSelecaoTreino(true);
+ $('selectDia').onchange=()=>alterarSelecaoTreino(false);
  $('salvarSessao').onclick=salvarSessao;
- $('selectDia').value=String(state.treinoDia);renderTreinoItens();await buscarExecucaoWeb();
+ $('selectDia').value=String(state.treinoDia);renderTreinoItens();bloquearSelecaoTreino();
+ const statusPronto=await buscarExecucaoWeb();
+ if(usuarioAtual===state.usuarioId&&versao===selecaoTreinoVersao)liberarSelecaoTreino(statusPronto===true);
 }
 
 /* Execução Web: relógio local e fila idempotente de eventos compartilhada com o Android. */
-let webExec=null,webExecPendente=null,webTimer=null,webIniciando=false,webAudio=null,webAudioOutput=null,webSinoLivreEm=0;
+let webExec=null,webExecPendente=null,webTimer=null,webIniciando=false,webAudio=null,webAudioOutput=null,webSinoLivreEm=0,webConsultaVersao=0;
 const webCriacoesPendentes=new Map();
 const webUuid=()=>crypto.randomUUID();
 const webAPI=(uri,data,method='POST')=>fetchJSON('/mobile/web'+uri,method==='GET'?{}:{method,body:JSON.stringify({usuario_id:Number(state.usuarioId),...data})});
@@ -356,13 +362,14 @@ function webSincronizar(w=webExec){
 async function buscarExecucaoWeb(){
  const start=$('iniciarExecucaoWeb'),resume=$('retomarExecucaoWeb');
  if(!start||!resume)return;
- const currentPlano=String(state.treino?.id||''),currentDia=Number(state.treinoDia);
+ const consulta=++webConsultaVersao,currentPlano=String(state.treino?.id||''),currentDia=Number(state.treinoDia),currentUsuario=state.usuarioId;
  const sessoes=await fetchJSON('/mobile/execucoes?usuario_id='+encodeURIComponent(state.usuarioId));
- if(!start.isConnected||String(state.treino?.id||'')!==currentPlano||Number(state.treinoDia)!==currentDia)return;
+ if(consulta!==webConsultaVersao||!start.isConnected||state.usuarioId!==currentUsuario||String(state.treino?.id||'')!==currentPlano||Number(state.treinoDia)!==currentDia||($('selectPlano')&&$('selectPlano').value!==currentPlano))return false;
  webExecPendente=sessoes.find(x=>x.status!=='finalizada'&&String(x.plano_id)===currentPlano&&Number(x.dia_semana)===currentDia)||null;
  start.hidden=!!webExecPendente;resume.hidden=!webExecPendente;
  try{start.disabled=!webItensPlano().length;}catch(e){start.disabled=false;start.title=e.message;}
  resume.textContent=webExecPendente?'↻ Retomar treino em andamento · '+webExecPendente.series_concluidas+' séries':'↻ Retomar treino';
+ return true;
 }
 function webMontarExecucao(id,itens){
  webExec={id,itens,usuarioId:Number(state.usuarioId),chave:webChave(id),indice:0,etapa:'serie',concluidas:{},pulados:new Set(),
@@ -684,7 +691,55 @@ async function configurarAndroidNoRegistro(){
  }catch(e){toast('Histórico Android indisponível: '+e.message,true);}
 }
 
-async function carregarTreino(id){state.treino=await fetchJSON('/planos/'+id);if(String(state.treino.usuario_id)!==state.usuarioId)throw Error('Plano não pertence ao usuário.');if(!state.treino.dias.some(d=>Number(d.dia_semana)===state.treinoDia&&(d.exercicios.length||state.treino.blocos_montador?.find(b=>Number(b.dia_semana)===Number(d.dia_semana))?.blocos?.length))){state.treinoDia=Number(state.treino.dias.find(d=>d.exercicios.length||state.treino.blocos_montador?.find(b=>Number(b.dia_semana)===Number(d.dia_semana))?.blocos?.length)?.dia_semana??0);}}
+let carregamentoTreino=0,selecaoTreinoVersao=0;
+function bloquearSelecaoTreino(){
+ webConsultaVersao++;
+ for(const id of ['selectDia','iniciarExecucaoWeb','retomarExecucaoWeb','iniciarCircuitoWeb','salvarSessao'])if($(id))$(id).disabled=true;
+ if($('retomarExecucaoWeb'))$('retomarExecucaoWeb').hidden=true;
+}
+function liberarSelecaoTreino(statusPronto){
+ const itens=state.treino?.dias?.find(d=>Number(d.dia_semana)===Number(state.treinoDia))?.exercicios||[];
+ let possuiExercicios=false;
+ try{possuiExercicios=!!webItensPlano().length;}catch(_){}
+ if($('selectDia'))$('selectDia').disabled=false;
+ if($('salvarSessao'))$('salvarSessao').disabled=!itens.length;
+ if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').disabled=!statusPronto||!possuiExercicios;
+ if($('iniciarCircuitoWeb'))$('iniciarCircuitoWeb').disabled=!statusPronto||!possuiExercicios;
+ if($('retomarExecucaoWeb')){
+  $('retomarExecucaoWeb').disabled=!statusPronto;
+  $('retomarExecucaoWeb').hidden=!statusPronto||!webExecPendente;
+ }
+}
+async function alterarSelecaoTreino(carregarPlano){
+ const seletor=$('selectPlano'),id=seletor?.value,usuarioAtual=state.usuarioId,versao=++selecaoTreinoVersao;
+ const vigente=()=>versao===selecaoTreinoVersao&&usuarioAtual===state.usuarioId&&seletor?.isConnected&&seletor===$('selectPlano');
+ webExecPendente=null;bloquearSelecaoTreino();
+ let statusPronto=false;
+ try{
+  if(carregarPlano){if(await carregarTreino(id)===false||!vigente())return;}
+  else state.treinoDia=Number($('selectDia').value);
+  $('selectDia').value=String(state.treinoDia);renderTreinoItens();bloquearSelecaoTreino();
+  statusPronto=await buscarExecucaoWeb()===true;
+ }catch(e){
+  if(!vigente())return;
+  seletor.value=String(state.treino?.id||'');$('selectDia').value=String(state.treinoDia);
+  if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').hidden=false;
+  renderTreinoItens();bloquearSelecaoTreino();toast(e.message,true);
+ }finally{if(vigente())liberarSelecaoTreino(statusPronto);}
+}
+async function carregarTreino(id){
+ const pedido=++carregamentoTreino,usuarioAtual=state.usuarioId;
+ let plano;
+ try{plano=await fetchJSON('/planos/'+id);}
+ catch(e){if(pedido!==carregamentoTreino||usuarioAtual!==state.usuarioId)return false;throw e;}
+ if(pedido!==carregamentoTreino||usuarioAtual!==state.usuarioId)return false;
+ if(String(plano.usuario_id)!==usuarioAtual)throw Error('Plano não pertence ao usuário.');
+ state.treino=plano;
+ if(!plano.dias.some(d=>Number(d.dia_semana)===state.treinoDia&&(d.exercicios.length||plano.blocos_montador?.find(b=>Number(b.dia_semana)===Number(d.dia_semana))?.blocos?.length))){
+  state.treinoDia=Number(plano.dias.find(d=>d.exercicios.length||plano.blocos_montador?.find(b=>Number(b.dia_semana)===Number(d.dia_semana))?.blocos?.length)?.dia_semana??0);
+ }
+ return true;
+}
 function webCircuitoPreview(bloco,ordem){
  const ids=webIdsCircuito(bloco),voltas=webNumero(bloco.voltas,1,1,999),tempo=webNumero(bloco.tempo,45,1,999);
  const imagens=ids.map((id,pos)=>{const ex=state.exercicios.find(x=>Number(x.id)===id)||{nome:buscarNome(id)};
