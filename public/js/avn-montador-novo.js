@@ -14,15 +14,15 @@ async function json(url,options){
 }
 function foto(ex,classe='avn-card-image'){
  const url=ex?.midia_url;
- if(!url||!(/^https:\/\//i.test(url)||url.startsWith('/avn/sistema/midias/'))||ex.midia_tipo==='video')return '<span class="avn-no-photo" title="Sem imagem">Sem foto</span>';
- return '<img class="'+classe+'" src="'+esc(url)+'" alt="'+esc(ex.nome)+'" loading="lazy">';
+ if(!url||!(/^https:\/\//i.test(url)||url.startsWith('/avn/sistema/midias/'))||ex.midia_tipo==='video')return '<span class="avn-no-photo" title="'+esc(ex?.nome||'Sem imagem')+'">Sem foto</span>';
+ return '<img class="'+classe+'" src="'+esc(url)+'" alt="'+esc(ex.nome)+'" title="'+esc(ex.nome)+'" loading="lazy">';
 }
 function render(){
  const cards=itens.map((x,i)=>{
  const ex=exercicios.find(e=>Number(e.id)===Number(x.exercicio_id));
  return '<div class="item avn-workout-session-card"><div class="avn-workout-visual">'+foto(ex)+'</div><div class="avn-workout-details"><strong>'+esc(ex?.nome||'Exercício')+'</strong><small>'+esc(ex?.grupo||'')+'</small><div class="fields"><label>Séries<input type="text" disabled value="'+esc(x.series)+'"></label><label>Repetições<input type="text" disabled value="'+esc(x.repeticoes)+'"></label><label>Peso (kg)<input type="text" disabled value="'+(x.carga_kg===null?'—':esc(x.carga_kg))+'"></label><label>Descanso (s)<input type="text" disabled value="'+esc(x.descanso_seg)+'"></label></div><div class="avn-card-actions"><button type="button" class="btn small" data-editar="'+i+'">Editar</button><button type="button" class="btn small" data-subir="'+i+'">↑</button><button type="button" class="btn small" data-descer="'+i+'">↓</button><button type="button" class="btn small danger" data-excluir="'+i+'">Excluir</button></div></div></div>';
  });
- const blocos=circuitos.map((c,i)=>'<div class="avn-circuit-card"><strong>'+esc(c.nome)+'</strong><div class="avn-circuit-thumbs">'+c.exercicios.map(id=>foto(exercicios.find(e=>Number(e.id)===id),'avn-card-image')).join('')+'</div><div class="avn-circuit-meta">'+c.voltas+' voltas · '+c.exercicios.length+' exercícios · '+c.tempo+' s por exercício · '+c.descanso+' s entre exercícios · '+c.entreVoltas+' s entre voltas · '+c.apos+' s após circuito</div><button type="button" class="btn small" data-editar-circuito="'+i+'">Editar circuito</button><button type="button" class="btn small danger" data-circuito="'+i+'">Excluir circuito</button></div>');
+ const blocos=circuitos.map((c,i)=>'<div class="avn-circuit-card"><strong>'+esc(c.nome)+'</strong><div class="avn-circuit-thumbs">'+c.exercicios.map(id=>foto(exercicios.find(e=>Number(e.id)===id),'avn-card-image')).join('')+'</div><div class="avn-circuit-meta">'+c.voltas+' voltas · '+c.exercicios.length+' exercícios · '+c.tempo+' s por exercício · '+c.descanso+' s entre exercícios · '+c.entreVoltas+' s entre voltas · '+c.apos+' s após circuito</div><button type="button" class="btn small" data-editar-circuito="'+i+'">Alterar circuito</button><button type="button" class="btn small danger" data-circuito="'+i+'">Excluir circuito</button></div>');
  const sequencia=ordem.filter(o=>o.tipo==='exercicio'?cards[o.index]!=null:blocos[o.index]!=null);
  const usados=new Set(sequencia.map(o=>o.tipo+':'+o.index));
  cards.forEach((_,i)=>{if(!usados.has('exercicio:'+i))sequencia.push({tipo:'exercicio',index:i});});
@@ -83,8 +83,13 @@ function guardarDia(){semana[diaAtivo]={itens:itens.map(x=>({...x})),circuitos:c
 function mostrarDia(d){guardarDia();diaAtivo=d;itens.splice(0,itens.length,...semana[d].itens);circuitos.splice(0,circuitos.length,...semana[d].circuitos);ordem=semana[d].ordem.map(o=>({...o}));render();}
 $('diaMontador').onchange=()=>mostrarDia(Number($('diaMontador').value));
 let grupoCircuito=null, escolhidos=[],editandoCircuito=null;
-function abrirCircuito(i){editandoCircuito=i;const c=circuitos[i];escolhidos=[...c.exercicios];$('nomeCircuito').value=c.nome;$('voltasCircuito').value=c.voltas;$('tempoCircuito').value=c.tempo;$('descansoCircuito').value=c.descanso;$('descansoVoltas').value=c.entreVoltas;$('descansoApos').value=c.apos;renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();}
+const buscaCircuito=document.createElement('input');buscaCircuito.type='search';buscaCircuito.placeholder='Buscar exercício';buscaCircuito.setAttribute('aria-label','Buscar exercício em todos os grupos');const resultadosCircuito=document.createElement('div');resultadosCircuito.className='avn-list';resultadosCircuito.hidden=true;$('listaCircuito').before(buscaCircuito,resultadosCircuito);
+const normalizarBusca=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+let encontradosCircuito=[];function selecionarBuscaCircuito(ex){if(!ex)return;grupoCircuito=Number(ex.grupo_id);escolhidos.push(Number(ex.id));buscaCircuito.value='';resultadosCircuito.hidden=true;renderSelecaoCircuito();}
+buscaCircuito.oninput=()=>{const q=normalizarBusca(buscaCircuito.value.trim());encontradosCircuito=q?exercicios.filter(e=>normalizarBusca(e.nome).includes(q)):[];resultadosCircuito.hidden=!q;resultadosCircuito.replaceChildren();encontradosCircuito.forEach(ex=>{const b=document.createElement('button');b.type='button';b.textContent=ex.nome;b.onclick=()=>selecionarBuscaCircuito(ex);resultadosCircuito.append(b);});};buscaCircuito.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();selecionarBuscaCircuito(encontradosCircuito[0]);}};
+function abrirCircuito(i){buscaCircuito.value='';buscaCircuito.oninput();editandoCircuito=i;const c=circuitos[i];escolhidos=[...c.exercicios];$('nomeCircuito').value=c.nome;$('voltasCircuito').value=c.voltas;$('tempoCircuito').value=c.tempo;$('descansoCircuito').value=c.descanso;$('descansoVoltas').value=c.entreVoltas;$('descansoApos').value=c.apos;renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();}
 function renderSelecaoCircuito(){
+ $('formCircuito').querySelector('button[type="submit"]').textContent=editandoCircuito===null?'Adicionar circuito ao plano':'Salvar circuito';
  if(!grupos.some(g=>Number(g.id)===grupoCircuito))grupoCircuito=Number(grupos[0]?.id);
  $('gruposCircuito').innerHTML=grupos.map(g=>'<button type="button" aria-selected="'+(Number(g.id)===grupoCircuito)+'" data-g="'+g.id+'">'+esc(g.nome)+'</button>').join('');
  $('gruposCircuito').querySelectorAll('button').forEach(b=>b.onclick=()=>{grupoCircuito=Number(b.dataset.g);renderSelecaoCircuito();});
@@ -101,7 +106,7 @@ function renderSelecaoCircuito(){
  renderSelecaoCircuito();
  });
 }
-$('adicionarCircuito').onclick=()=>{editandoCircuito=null;$('formCircuito').reset();escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
+$('adicionarCircuito').onclick=()=>{editandoCircuito=null;$('formCircuito').reset();buscaCircuito.value='';buscaCircuito.oninput();escolhidos=[];renderSelecaoCircuito();$('modalAdicionarCircuito').showModal();};
 $('cancelarCircuito').onclick=()=>$('modalAdicionarCircuito').close();
 $('formCircuito').onsubmit=e=>{
  e.preventDefault();
