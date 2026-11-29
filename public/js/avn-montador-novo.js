@@ -208,6 +208,39 @@ $('planosSalvos').onchange=async()=>{
  diaAtivo=0;$('diaMontador').value='0';itens.splice(0,itens.length,...semana[0].itens);circuitos.splice(0,circuitos.length,...semana[0].circuitos);ordem=semana[0].ordem.map(o=>({...o}));render();estadoLimpo=snapshot();status('Plano carregado para edição.');
  }catch(e){$('planosSalvos').value=planoSalvoId||'';status('Falha ao abrir plano: '+e.message,true);}
 };
+let revisaoNovosResolve=null;
+$('fecharRevisaoNovos').onclick=()=>{$('modalRevisarNovos').close();if(revisaoNovosResolve){revisaoNovosResolve(null);revisaoNovosResolve=null;}};
+$('modalRevisarNovos').addEventListener('cancel',e=>{e.preventDefault();$('fecharRevisaoNovos').click();});
+$('confirmarRevisaoNovos').onclick=()=>{
+ const mapa=new Map();
+ for(const select of $('listaRevisaoNovos').querySelectorAll('select[data-chave]')){
+ const val=select.value;
+ if(val!=='novo'&&!exercicios.some(e=>Number(e.id)===Number(val))){$('statusImportacaoIA').textContent='Exercício existente inválido.';return;}
+ mapa.set(select.dataset.chave,val==='novo'?null:Number(val));
+ }
+ $('modalRevisarNovos').close();
+ if(revisaoNovosResolve){revisaoNovosResolve(mapa);revisaoNovosResolve=null;}
+};
+function revisarNovos(novos){
+ const unicos=[...new Map(novos.map(n=>[nomeNormalizado(n.nome),n])).entries()];
+ const lista=$('listaRevisaoNovos');lista.replaceChildren();
+ for(const [key,n] of unicos){
+ const box=document.createElement('div');box.className='avn-revisao-item';
+ const titulo=document.createElement('strong');titulo.textContent=n.nome+' — '+n.grupo;box.appendChild(titulo);
+ const detalhe=document.createElement('small');detalhe.textContent=(n.equipamento||'Sem equipamento')+' · '+n.instrucoes;box.appendChild(detalhe);
+ const label=document.createElement('label');label.textContent='Ação: ';
+ const sel=document.createElement('select');sel.dataset.chave=key;
+ const novo=document.createElement('option');novo.value='novo';novo.textContent='Cadastrar como novo exercício';sel.appendChild(novo);
+ const similares=exercicios.map(e=>({e,score:nomeNormalizado(e.nome)===key?100:nomeNormalizado(e.nome).includes(key)||key.includes(nomeNormalizado(e.nome))?70:0})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,8);
+ for(const {e} of similares){const op=document.createElement('option');op.value=e.id;op.textContent='Usar existente: '+e.nome+' (ID '+e.id+')';sel.appendChild(op);}
+ if(similares[0]?.score===100)sel.value=String(similares[0].e.id);
+ const optgroup=document.createElement('optgroup');optgroup.label='Outros exercícios existentes';
+ for(const e of exercicios.filter(e=>!similares.some(x=>x.e.id===e.id))){const op=document.createElement('option');op.value=e.id;op.textContent=e.nome+' (ID '+e.id+')';optgroup.appendChild(op);}
+ sel.appendChild(optgroup);label.appendChild(sel);box.appendChild(label);lista.appendChild(box);
+ }
+ $('modalRevisarNovos').showModal();
+ return new Promise(resolve=>{revisaoNovosResolve=resolve;});
+}
 $('executarImportacaoIA').onclick=async()=>{
  const out=$('statusImportacaoIA'),btn=$('executarImportacaoIA');out.textContent='';
  let data,novos=[];
@@ -235,12 +268,14 @@ $('executarImportacaoIA').onclick=async()=>{
     }
    }
   }
-  if(novos.length&&!confirm('A importação cadastrará '+novos.length+' exercício(s) novo(s) no PostgreSQL. Confirma?'))return;
+  const decisoes=novos.length?await revisarNovos(novos):new Map();
+  if(decisoes===null)return;
   btn.disabled=true;
   const cache=new Map();
   async function resolve(ref){
    if(!ref?.novo_exercicio)return typeof ref==='number'?ref:Number(ref.exercicio_id);
    const novo=ref.novo_exercicio,key=nomeNormalizado(novo.nome);
+   if(decisoes.has(key)&&decisoes.get(key)!==null)return decisoes.get(key);
    const existente=exercicios.find(e=>nomeNormalizado(e.nome)===key);
    if(existente)return Number(existente.id);
    if(cache.has(key))return cache.get(key);
@@ -264,7 +299,7 @@ $('executarImportacaoIA').onclick=async()=>{
   diaAtivo=0;planoSalvoId=null;itens.splice(0,itens.length,...semana[0].itens);circuitos.splice(0,circuitos.length,...semana[0].circuitos);ordem=semana[0].ordem.map(o=>({...o}));
   $('diaMontador').value='0';$('nomePlano').value=String(data.nome||'Plano importado');$('descricaoPlano').value=String(data.descricao||'');
   render();$('modalImportarIA').close();
-  status('JSON importado para a prévia semanal. Revise os dias. Circuitos ainda não podem ser salvos no banco.');
+  status('JSON importado para a prévia semanal. Revise os dias e clique em Salvar plano para gravar o planejamento.');
  }catch(err){out.textContent='Importação não concluída: '+err.message;}
  finally{btn.disabled=false;}
 };
