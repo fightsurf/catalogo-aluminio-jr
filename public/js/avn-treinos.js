@@ -517,6 +517,7 @@ function webBip(){
  }catch(_){}
 }
 function webSilenciarAudio(){
+ try{window.speechSynthesis?.cancel();}catch(_){}
  for(const osc of webSonsAtivos){try{osc.stop();}catch(_){} }
  webSonsAtivos.clear();webSinoLivreEm=0;
 }
@@ -572,6 +573,18 @@ function webIniciarDescanso(segundos,destino){
  w.faseAte=w.descansoInicio+segundos*1000;w.descansoDestino=destino;w.ultimoBip=null;
  webEvento('DESCANSO_INICIADO',{exercicio_id:item.exercicio_id,posicao_exercicio:w.indice+1,descanso_seg:segundos});
  webSalvarPosicao(w);webRender();
+ webAnunciarDescanso(destino);
+}
+function webAnunciarDescanso(destino){
+ const item=webExec?.itens[destino];if(!item)return;
+ try{
+  const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
+  if(!synth||!Utterance)return;
+  const nome=item.exercicio_nome||buscarNome(item.exercicio_id);if(!nome)return;
+  const fala=new Utterance('Próximo exercício: '+nome);fala.lang='pt-BR';fala.volume=1;
+  const voz=synth.getVoices().find(v=>v.lang.toLowerCase()==='pt-br');if(voz)fala.voice=voz;
+  synth.cancel();synth.speak(fala);
+ }catch(_){}
 }
 function webContinuar(indice){
  const w=webExec;if(indice>=0){webTrocarIndice(indice);return;}
@@ -601,6 +614,7 @@ function webAtualizarRelogios(){
 }
 function webEncerrarDescanso({avancar=true}={}){
  const w=webExec;if(!w||w.etapa!=='descanso'||(w.pausaManual&&avancar))return;
+ try{window.speechSynthesis?.cancel();}catch(_){}
  const item=w.itens[w.indice],destino=w.descansoDestino;
  const decorrido=Math.min(w.descansoSeg,Math.max(0,Math.round(w.descansoSeg-webTempoRestante(w)/1000)));
  w.etapa=webTerminado(w.indice,w)?'proximo':'serie';w.faseAte=0;w.descansoDestino=-1;w.pausadoRestante=null;w.pausaManual=false;
