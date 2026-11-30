@@ -627,6 +627,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
     await avnMigration();
     // Tabelas de compras verificadas antes de publicar a API no Render.
     await require('./src/services/compras/comprasSchema.service').criarEstrutura();
+    // Permite importar fornecedores somente com nome e referência Firebird.
+    await require('./src/services/fornecedor/migracaoSchema.service').criarEstrutura();
     // Limpeza única e transacional após instalar o recebimento sem persistência.
     await require('./src/services/whatsapp/whatsapp-limpeza-historico.service').executarUmaVez();
     const filaSaudacao = require('./src/services/bot/primeiro-contato-fila.service');
@@ -652,4 +654,3 @@ require('./src/services/integracoes/youtube-fila.service').iniciar();
 require('./src/services/marketing/agendadorModulos.service').iniciar();
 // Consulta periodica ao Google Contatos apenas quando o bot esta ligado.
 require('./src/services/bot/google-contatos.service').iniciarSincronizador();
-

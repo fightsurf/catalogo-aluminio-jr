@@ -92,10 +92,6 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
 
   const pool = {
     async query(sql, params) {
-      if (/^ALTER TABLE public\.fornecedores/i.test(sql.trim())) {
-        chamadas.push({ origem: 'schema', sql });
-        return resultado([]);
-      }
       return client.query(sql, params);
     },
     async connect() {
@@ -110,12 +106,16 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
       assert.match(sql, /f\.desativado\s*=\s*'N'\s+OR EXISTS/i);
       assert.match(sql, /george_cheques_encaminha.*gce\.favorecido\s*=\s*f\.favorecido/i);
       if (respostaLegada) return respostaLegada;
-      const limite = Number(sql.match(/FIRST\s+(\d+)/i)?.[1]);
-      const apos = Number(sql.match(/f\.favorecido\s*>\s*(\d+)/i)?.[1]);
-      assert.equal(limite, 101, 'consulta precisa da linha extra para detectar próxima página');
-      assert.ok(Number.isInteger(apos));
+      const consultaIndividual = sql.match(/AND f\.favorecido\s*=\s*(\d+)\s*$/i);
+      const limite = consultaIndividual ? 1 : Number(sql.match(/FIRST\s+(\d+)/i)?.[1]);
+      const apos = consultaIndividual ? 0 : Number(sql.match(/f\.favorecido\s*>\s*(\d+)/i)?.[1]);
+      if (!consultaIndividual) {
+        assert.equal(limite, 101, 'consulta precisa da linha extra para detectar próxima página');
+        assert.ok(Number.isInteger(apos));
+      }
       const linhas = legado
-        .filter(row => row.tipo === 2 && (row.desativado === 'N' || row.historico) && row.codigo > apos)
+        .filter(row => row.tipo === 2 && (row.desativado === 'N' || row.historico) &&
+          (consultaIndividual ? row.codigo === Number(consultaIndividual[1]) : row.codigo > apos))
         .sort((a, b) => a.codigo - b.codigo)
         .slice(0, limite)
         .map(row => ({ CODIGO: row.codigo, NOME: row.nome, DESATIVADO: row.desativado }));
@@ -130,7 +130,10 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
   const deps = {
     express: { Router: () => router },
     '../../../db/connection': pool,
-    '../../services/admin/sql-terminal.service': terminal
+    '../../services/admin/sql-terminal.service': terminal,
+    '../../services/fornecedor/migracaoSchema.service': {
+      async criarEstrutura() { chamadas.push({ origem: 'schema' }); }
+    }
   };
   const module = { exports: {} };
   new Function('require', 'module', 'exports', 'console', fs.readFileSync(routeFile, 'utf8'))(
@@ -143,9 +146,9 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
     { error: (...args) => erros.push(args) }
   );
 
-  async function lote(body = {}) {
-    const handler = routes.get('POST /lote');
-    assert.equal(typeof handler, 'function', 'rota de importação em lote deve existir');
+  async function post(route, body = {}) {
+    const handler = routes.get('POST ' + route);
+    assert.equal(typeof handler, 'function', 'rota de importação deve existir');
     const resposta = { status: 200, body: null };
     const res = {
       status(code) { resposta.status = code; return this; },
@@ -156,7 +159,9 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
   }
 
   return {
-    lote, chamadas, erros, falhas,
+    lote: body => post('/lote', body),
+    individual: body => post('/', body),
+    chamadas, erros, falhas,
     get salvos() { return clone(salvos); },
     get liberacoes() { return liberacoes; }
   };
@@ -284,7 +289,7 @@ test('não troca referência já vinculada quando a seleção aponta para outro 
 
 test('isola restrição individual com savepoint e conclui os registros válidos', async () => {
   const casos = [
-    { code: '23514', mensagem: /restrições/ },
+    { code: '23514', mensagem: /regra de validação do PostgreSQL/ },
     { code: '22001', mensagem: /tamanho permitido/ },
     { code: '22021', mensagem: /caractere inválido/ }
   ];
@@ -316,4 +321,62 @@ test('falha de infraestrutura desfaz o lote e permite repetir sem duplicação',
   assert.equal(a.salvos.length, 3);
   assert.equal(new Set(a.salvos.map(row => row.referencia_firebird)).size, 3);
   assert.equal(a.liberacoes, 2);
+});
+
+test('repetir importação individual retorna o mesmo cadastro sem duplicar', async () => {
+  const a = ambiente({ legado: [fornecedor(1)] });
+  const primeira = await a.individual({ codigo: 1 });
+  assert.equal(primeira.status, 200);
+  assert.ok(Number.isInteger(primeira.body.id));
+  const repeticao = await a.individual({ codigo: 1 });
+  assert.equal(repeticao.status, 200);
+  assert.equal(repeticao.body.id, primeira.body.id);
+  assert.equal(a.salvos.length, 1);
+  assert.equal(a.salvos[0].referencia_firebird, 1);
+});
+
+test('vínculo individual preserva dados e não permite transferir a referência', async () => {
+  const cadastro = { id: 10, nome: 'Nome cadastrado', referencia_firebird: null,
+    contato_principal: 'Contato cadastrado', telefone: 'Telefone cadastrado', cidade_id: 4 };
+  const a = ambiente({ legado: [fornecedor(1)], existentes: [cadastro,
+    { id: 11, nome: 'Outro cadastro', referencia_firebird: null }
+  ] });
+  const primeira = await a.individual({ codigo: 1, id: 10 });
+  assert.equal(primeira.status, 200);
+  const repeticao = await a.individual({ codigo: 1, id: 10 });
+  assert.equal(repeticao.status, 200);
+  assert.equal(repeticao.body.id, 10);
+  assert.deepEqual(a.salvos[0], { ...cadastro, referencia_firebird: 1 });
+  const conflito = await a.individual({ codigo: 1, id: 11 });
+  assert.equal(conflito.status, 409);
+  assert.equal(a.salvos[0].referencia_firebird, 1);
+  assert.equal(a.salvos[1].referencia_firebird, null);
+});
+
+test('importação individual também recusa cliente e fornecedor inativo sem histórico', async () => {
+  const a = ambiente({ legado: [fornecedor(1, { tipo: 1 }), fornecedor(2, { desativado: 'S' })] });
+  for (const codigo of [1, 2]) {
+    const resposta = await a.individual({ codigo });
+    assert.equal(resposta.status, 409);
+  }
+  assert.equal(a.salvos.length, 0);
+});
+
+test('erro NOT NULL identifica o campo sem expor dados do registro', async () => {
+  for (const metodo of ['individual', 'lote']) {
+    const a = ambiente({ legado: [fornecedor(1)] });
+    a.falhas.set(1, Object.assign(new Error('violação NOT NULL com DADO_PRIVADO'), {
+      code: '23502', schema: 'public', table: 'fornecedores', column: 'telefone',
+      detail: 'Failing row contains DADO_PRIVADO'
+    }));
+    const resposta = await a[metodo]({ codigo: 1 });
+    const mensagem = metodo === 'individual' ? resposta.body.erro : resposta.body.falhas[0].erro;
+    assert.match(mensagem, /telefone/i);
+    assert.doesNotMatch(mensagem, /DADO_PRIVADO|Failing row/i);
+    assert.equal(a.salvos.length, 0);
+    const log = JSON.stringify(a.erros);
+    assert.match(log, /23502/);
+    assert.match(log, /telefone/);
+    assert.doesNotMatch(log, /DADO_PRIVADO|Failing row/i);
+  }
 });

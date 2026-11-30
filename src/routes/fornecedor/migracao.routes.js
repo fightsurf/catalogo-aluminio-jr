@@ -1,12 +1,35 @@
 const express = require('express');
 const pool = require('../../../db/connection');
 const terminal = require('../../services/admin/sql-terminal.service');
+const { criarEstrutura: schema } = require('../../services/fornecedor/migracaoSchema.service');
 const router = express.Router();
 const valid = n => Number.isInteger(n) && n > 0 && n <= 2147483647;
 const tamanhoLote = 100;
 const filtro = "f.tipofavorecido = 2 AND (f.desativado = 'N' OR EXISTS (SELECT 1 FROM george_cheques_encaminha gce WHERE gce.favorecido = f.favorecido))";
-async function schema() {
-  await pool.query('ALTER TABLE public.fornecedores ADD COLUMN IF NOT EXISTS referencia_firebird INTEGER; ALTER TABLE public.fornecedores ALTER COLUMN cidade_id DROP NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS fornecedores_referencia_firebird_uidx ON public.fornecedores(referencia_firebird)');
+function registrarErro(operacao, erro) {
+  console.error('[fornecedores-migracao]', {
+    operacao,
+    codigo: erro.code || null,
+    coluna: erro.column || null,
+    restricao: erro.constraint || null
+  });
+}
+function mensagemErro(erro) {
+  const campos = { contato_principal: 'contato principal', telefone: 'telefone', cidade_id: 'cidade', nome: 'nome', id: 'código' };
+  if (erro.code === '23502' && Object.hasOwn(campos, erro.column)) {
+    return 'O PostgreSQL ainda exige ' + campos[erro.column] + '. Atualize a estrutura da migração de fornecedores.';
+  }
+  const mensagens = {
+    '23505': erro.constraint === 'fornecedores_pkey'
+      ? 'O código automático do PostgreSQL está em conflito. Verifique a sequência de fornecedores.'
+      : 'Referência Firebird já vinculada a outro fornecedor.',
+    '23503': 'Um vínculo do fornecedor não foi encontrado no PostgreSQL.',
+    '23502': 'O cadastro exige um campo que não é preenchido pela importação.',
+    '23514': 'O cadastro não atende a uma regra de validação do PostgreSQL.',
+    '22001': 'Nome do fornecedor excede o tamanho permitido no PostgreSQL.',
+    '22021': 'Nome do fornecedor contém caractere inválido para o PostgreSQL.'
+  };
+  return mensagens[erro.code] || 'Não foi possível gravar o fornecedor. Consulte o registro de erro da migração.';
 }
 async function legacy(sql) {
   const r = await terminal.executarConsulta(sql);
@@ -31,7 +54,7 @@ router.get('/', async (req,res)=>{
     const pagina = await paginaLegada(cursor);
     const {rows}=await pool.query('SELECT id,nome,referencia_firebird FROM public.fornecedores ORDER BY nome,id');
     res.json({...pagina,fornecedores:rows});
-  } catch(e){console.error(e);res.status(502).json({erro:'Não foi possível consultar os bancos.'});}
+  } catch(e){registrarErro('consultar',e);res.status(502).json({erro:'Não foi possível consultar os bancos.'});}
 });
 router.post('/',async(req,res)=>{
   const codigo=Number(req.body?.codigo), id=req.body?.id==null?null:Number(req.body.id);
@@ -42,9 +65,13 @@ router.post('/',async(req,res)=>{
     if(dados.length!==1||dados[0].codigo!==codigo||!dados[0].nome) return res.status(409).json({erro:'Fornecedor legado inválido'});
     const nome=dados[0].nome;
     const r=id===null?await pool.query('INSERT INTO public.fornecedores(nome,referencia_firebird) VALUES ($1,$2) ON CONFLICT (referencia_firebird) DO NOTHING RETURNING id',[nome,codigo]):await pool.query('UPDATE public.fornecedores SET referencia_firebird=$1 WHERE id=$2 AND (referencia_firebird IS NULL OR referencia_firebird=$1) RETURNING id',[codigo,id]);
+    if (!r.rowCount && id === null) {
+      const existente = await pool.query('SELECT id FROM public.fornecedores WHERE referencia_firebird=$1', [codigo]);
+      if (existente.rowCount) return res.json({id:existente.rows[0].id});
+    }
     if(!r.rowCount) return res.status(409).json({erro:'Já importado ou vínculo indisponível'});
     res.json({id:r.rows[0].id});
-  } catch(e){console.error(e);res.status(e.code==='23505'?409:502).json({erro:'Não foi possível gravar. Confira vínculos e restrições.'});}
+  } catch(e){registrarErro('gravar',e);res.status(e.code==='23505'?409:502).json({erro:mensagemErro(e)});}
 });
 router.post('/lote', async (req, res) => {
   const body = req.body ?? {};
@@ -109,15 +136,11 @@ router.post('/lote', async (req, res) => {
         // Restrições de um cadastro não impedem a importação dos demais.
         // Falhas de conexão/infraestrutura abortam o lote para uma repetição segura.
         const codigoErro = String(e.code ?? '');
-        const mensagens = {
-          '23505': 'Vínculo em conflito com outro fornecedor.',
-          '22001': 'Nome do fornecedor excede o tamanho permitido no PostgreSQL.',
-          '22021': 'Nome do fornecedor contém caractere inválido para o PostgreSQL.'
-        };
-        if (!/^23/.test(codigoErro) && !Object.hasOwn(mensagens, codigoErro)) throw e;
+        if (!/^23/.test(codigoErro) && !['22001', '22021'].includes(codigoErro)) throw e;
         await client.query('ROLLBACK TO SAVEPOINT fornecedor_lote');
         await client.query('RELEASE SAVEPOINT fornecedor_lote');
-        falha(mensagens[codigoErro] || 'Cadastro não atende às restrições do PostgreSQL.');
+        registrarErro('gravar_lote', e);
+        falha(mensagemErro(e));
       }
     }
     await client.query('COMMIT');
@@ -125,9 +148,9 @@ router.post('/lote', async (req, res) => {
     res.json(resultado);
   } catch (e) {
     if (client && transacao) {
-      try { await client.query('ROLLBACK'); } catch (rollbackError) { console.error(rollbackError); }
+      try { await client.query('ROLLBACK'); } catch (rollbackError) { registrarErro('rollback_lote', rollbackError); }
     }
-    console.error(e);
+    registrarErro('lote', e);
     res.status(502).json({erro: 'Não foi possível concluir este lote. Tente novamente; os códigos já importados serão ignorados.'});
   } finally {
     if (client) client.release();
