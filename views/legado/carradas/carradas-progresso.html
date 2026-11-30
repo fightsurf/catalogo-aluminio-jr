@@ -919,6 +919,11 @@
       min-height: 140px;
       resize: vertical;
     }
+    #modalEtiquetaBackdrop #textareaEtiquetaTexto {
+      min-height: 64px;
+      height: 64px;
+    }
+    #feedbackEtiqueta:empty { display: none; }
     .summary-box {
       border: 1px solid var(--line);
       border-radius: 14px;
@@ -1463,7 +1468,6 @@
           <div class="field">
             <label for="selectEtiquetas">Perfil salvo do cliente</label>
             <select id="selectEtiquetas"></select>
-            <small class="muted">Ao selecionar, o perfil e seu local de entrega são aplicados ao pedido.</small>
           </div>
           <div class="field">
             <label for="inputEtiquetaApelido">Apelido do perfil</label>
@@ -1496,14 +1500,13 @@
         </div>
         <div class="field">
           <label for="textareaEtiquetaTexto">Dizeres adicionais da etiqueta de volumes</label>
-          <textarea id="textareaEtiquetaTexto" placeholder="Opcional. Mantém os dizeres específicos usados nas caixas."></textarea>
+          <textarea id="textareaEtiquetaTexto" rows="2" placeholder="Opcional. Mantém os dizeres específicos usados nas caixas."></textarea>
         </div>
         <div class="summary-box" style="margin-top:12px;font-size:13px;line-height:1.5">
           <strong>Local de entrega do pedido</strong>
           <div id="etiquetaLocalEntregaResumo" style="white-space:pre-line" role="status" aria-live="polite"></div>
-          <p class="muted" id="etiquetaLocalEntregaAjuda" style="margin-top:6px;font-size:12px"></p>
         </div>
-        <div class="feedback" id="feedbackEtiqueta">Selecione um perfil salvo ou crie um novo. O perfil escolhido será usado pela impressora deste pedido.</div>
+        <div class="feedback" id="feedbackEtiqueta" role="status" aria-live="polite"></div>
           </div>
           <div class="etiqueta-gerenciador-preview">
             <h4>Prévia da etiqueta</h4>
@@ -1902,7 +1905,6 @@
       inputEtiquetaUf: document.getElementById('inputEtiquetaUf'),
       textareaEtiquetaTexto: document.getElementById('textareaEtiquetaTexto'),
       etiquetaLocalEntregaResumo: document.getElementById('etiquetaLocalEntregaResumo'),
-      etiquetaLocalEntregaAjuda: document.getElementById('etiquetaLocalEntregaAjuda'),
       feedbackEtiqueta: document.getElementById('feedbackEtiqueta'),
       imgEtiquetaGerenciadorPreview: document.getElementById('imgEtiquetaGerenciadorPreview'),
       statusEtiquetaGerenciadorPreview: document.getElementById('statusEtiquetaGerenciadorPreview'),
@@ -4126,9 +4128,6 @@
         `Excursão / Transportadora: ${local?.transportadoraNome || 'Não definida'}`,
         `Agência: ${local?.agenciaRecebimentoNome || local?.agenciaCidade || 'Não definida'}`
       ].join('\n');
-      el.etiquetaLocalEntregaAjuda.textContent = local?.transportadoraId
-        ? 'Ao salvar o perfil, esta excursão e esta agência também serão guardadas.'
-        : 'Defina o Local de entrega do pedido para guardar a excursão e a agência neste perfil.';
     }
 
     function validarPerfilEtiqueta({ exibirAlert = true } = {}) {
@@ -4170,7 +4169,7 @@
         modal.perfilSelecionado = selecionado;
         preencherCamposEtiquetaPorSelect();
         atualizarResumoEntregaEtiqueta();
-        setFeedback(el.feedbackEtiqueta, 'Preencha os dados e salve o novo perfil com o Local de entrega deste pedido.', '');
+        setFeedback(el.feedbackEtiqueta, '');
         return;
       }
       if (!modal.pedidoNumero || !selecionado) return;
@@ -4185,9 +4184,7 @@
         });
         modal.payload = data;
         popularSelectEtiquetas(data);
-        setFeedback(el.feedbackEtiqueta, data.localEntregaAplicado
-          ? 'Perfil aplicado. A excursão e a agência salvas foram selecionadas no Local de entrega do pedido.'
-          : 'Perfil aplicado. O Local de entrega foi mantido porque este perfil ainda não tem excursão e agência salvas.', 'success');
+        setFeedback(el.feedbackEtiqueta, '');
         await carregarMatriz();
       } catch (error) {
         el.selectEtiquetas.value = anterior;
@@ -4259,7 +4256,7 @@
         } else if (payload?.atual?.enviadoEm) {
           setFeedback(el.feedbackEtiqueta, `Texto enviado em ${formatarDataHora(payload.atual.enviadoEm)}. Ainda aguardando confirmação.`, '');
         } else {
-          setFeedback(el.feedbackEtiqueta, 'Selecione um perfil salvo ou crie um novo. O perfil escolhido será usado pela impressora deste pedido.', '');
+          setFeedback(el.feedbackEtiqueta, '');
         }
 
         atualizarEstadoBotoesEtiqueta();
@@ -4296,9 +4293,7 @@
 
       estado.etiquetaModal.payload = data;
       popularSelectEtiquetas(data);
-      if (!silencioso) setFeedback(el.feedbackEtiqueta, data.localEntrega?.transportadoraId
-        ? 'Perfil salvo com os dados da etiqueta, a excursão e a agência deste pedido.'
-        : 'Perfil salvo. Defina o Local de entrega e salve novamente para incluir a excursão e a agência.', 'success');
+      if (!silencioso) setFeedback(el.feedbackEtiqueta, 'Perfil salvo.', 'success');
       await carregarMatriz();
       return data;
     }
