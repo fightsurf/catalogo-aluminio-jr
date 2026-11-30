@@ -1,7 +1,270 @@
-<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Migração de fornecedores</title><style>body{font:16px system-ui;margin:24px;color:#20252b}button,select,input{font:inherit;padding:8px;margin:4px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}#msg{white-space:pre-wrap}.wrap{overflow:auto}</style><h1>Migração de fornecedores</h1><p>Confira os nomes antes de vincular ou importar. Somente nome e referência Firebird serão importados. A lista inclui fornecedores ativos e desativados com histórico de encaminhamento de cheques (tipo 2).</p><a href="/admin-fornecedores">Cadastro de fornecedores</a><p><button id="reload">Atualizar</button><button id="next">Próxima página</button></p><p id="msg" role="status"></p><div class="wrap"><table><thead><tr><th>Código Firebird</th><th>Nome</th><th>Situação no Firebird</th><th>Vínculo PostgreSQL</th><th>Ação</th></tr></thead><tbody id="rows"></tbody></table></div><script>
-const api='/api/admin/migracao-fornecedores', msg=document.querySelector('#msg'), rows=document.querySelector('#rows'), next=document.querySelector('#next');let cursor=0,proximo=null,busy=false;
-async function request(url,opts){const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw Error(d.erro||'Falha na consulta');return d;}
-function el(tag,text,parent){const x=document.createElement(tag);x.textContent=text;parent.append(x);return x;}
-async function load(){if(busy)return;busy=true;next.disabled=true;msg.textContent='Consultando...';rows.replaceChildren();try{const d=await request(api+'?apos='+cursor);proximo=d.proximo;for(const f of d.legado){const tr=el('tr','',rows);el('td',f.codigo,tr);el('td',f.nome,tr);el('td',f.ativo?'Ativo':'Inativo / histórico',tr);const td=el('td','',tr),action=el('td','',tr);const linked=d.fornecedores.find(p=>Number(p.referencia_firebird)===f.codigo);if(linked){td.textContent='Vinculado: '+linked.id+' — '+linked.nome;continue;}const sel=el('select','',td);el('option','Novo cadastro',sel).value='';for(const p of d.fornecedores.filter(p=>p.referencia_firebird==null)){el('option',p.id+' — '+p.nome,sel).value=p.id;}const b=el('button','Importar / vincular',action);b.onclick=async()=>{if(busy)return;if(!confirm((sel.value?'Vincular':'Importar')+' '+f.nome+'?'))return;busy=true;b.disabled=true;try{await request(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({codigo:f.codigo,id:sel.value?Number(sel.value):null})});busy=false;await load();}catch(e){msg.textContent=e.message;busy=false;b.disabled=false;}};}msg.textContent=d.legado.length+' registros nesta página';}catch(e){msg.textContent=e.message;}finally{busy=false;next.disabled=proximo==null;}}
-document.querySelector('#reload').onclick=()=>{cursor=0;load();};next.onclick=()=>{if(!busy&&proximo!=null){cursor=proximo;load();}};load();
-</script></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Migração de fornecedores</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font: 16px system-ui, sans-serif; margin: 24px; color: #20252b; }
+    main { max-width: 1400px; margin: auto; }
+    h1 { margin-bottom: 12px; }
+    p { line-height: 1.5; }
+    button, select { font: inherit; padding: 10px 12px; border: 1px solid #b8c2cc; border-radius: 6px; background: #fff; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled, select:disabled { opacity: .55; cursor: default; }
+    button:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid #3b82f6; outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 12px; }
+    .primary { background: #176947; border-color: #176947; color: #fff; font-weight: 600; }
+    .muted { color: #536273; }
+    .batch { padding: 16px; border: 1px solid #bedacb; border-radius: 8px; background: #f3faf6; margin: 16px 0; }
+    .batch h2 { margin: 0 0 10px; font-size: 1.1rem; }
+    .batch p { margin: 8px 0; }
+    .batch[data-state="error"], .batch[data-state="pending"] { background: #fff8ed; border-color: #e9cb93; }
+    progress { width: 100%; height: 12px; accent-color: #176947; }
+    #batch-errors { padding-left: 24px; max-height: 240px; overflow: auto; }
+    #batch-errors li { margin: 8px 0; }
+    #msg { white-space: pre-wrap; }
+    .wrap { overflow: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: 12px 8px; border-bottom: 1px solid #ddd; text-align: left; vertical-align: top; }
+    th { font-size: .9rem; background: #f5f7f8; }
+    td select { max-width: 360px; width: 100%; }
+    td button { white-space: nowrap; }
+    [hidden] { display: none !important; }
+    @media (max-width: 640px) {
+      body { margin: 16px; }
+      h1 { font-size: 1.65rem; }
+      .actions .primary { width: 100%; }
+      .actions > button:not(.primary) { flex: 1; }
+      table { min-width: 760px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Migração de fornecedores</h1>
+  <p>Importe os fornecedores de todas as páginas de uma vez. Quem já tem uma referência Firebird cadastrada será ignorado automaticamente.</p>
+  <p class="muted">Serão importados somente o nome e a referência Firebird, com código próprio no PostgreSQL. A lista inclui fornecedores ativos e desativados com histórico de encaminhamento de cheques (tipo 2).</p>
+  <a href="/admin-fornecedores">Cadastro de fornecedores</a>
+  <div class="actions">
+    <button id="import-all" class="primary" type="button">Importar todos os fornecedores</button>
+    <button id="reload" type="button">Atualizar</button>
+    <button id="next" type="button" disabled>Próxima página</button>
+  </div>
+  <p class="muted">Para aproveitar um cadastro já existente no PostgreSQL, selecione-o na coluna de vínculo. As escolhas também serão aplicadas na importação de todos.</p>
+  <p id="selection-note" class="muted" hidden></p>
+  <section id="batch" class="batch" aria-labelledby="batch-title" hidden>
+    <h2 id="batch-title">Importação em andamento</h2>
+    <progress id="batch-progress" aria-label="Andamento da importação"></progress>
+    <p id="batch-summary" role="status" aria-live="polite"></p>
+    <p id="batch-note"></p>
+    <details id="batch-details" hidden>
+      <summary>Fornecedores com pendência</summary>
+      <ul id="batch-errors"></ul>
+    </details>
+  </section>
+  <p id="msg" role="status"></p>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>Código Firebird</th><th>Nome</th><th>Situação no Firebird</th><th>Vínculo PostgreSQL</th><th>Ação individual</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+'use strict';
+const api = '/api/admin/migracao-fornecedores';
+const msg = document.querySelector('#msg');
+const rows = document.querySelector('#rows');
+const next = document.querySelector('#next');
+const importAll = document.querySelector('#import-all');
+const batch = document.querySelector('#batch');
+const batchTitle = document.querySelector('#batch-title');
+const batchProgress = document.querySelector('#batch-progress');
+const batchSummary = document.querySelector('#batch-summary');
+const batchNote = document.querySelector('#batch-note');
+const batchDetails = document.querySelector('#batch-details');
+const batchErrors = document.querySelector('#batch-errors');
+const selectionNote = document.querySelector('#selection-note');
+const selectedLinks = new Map();
+let cursor = 0, proximo = null, busy = false, importing = false;
+
+async function request(url, opts) {
+  const response = await fetch(url, opts);
+  if (response.status === 401 || response.status === 403 || response.redirected) {
+    throw new Error('Sua sessão expirou ou o acesso não está autorizado. Entre novamente para continuar.');
+  }
+  let data;
+  try { data = await response.json(); }
+  catch (_) { throw new Error('O servidor não retornou uma resposta válida. Tente novamente.'); }
+  if (!response.ok) throw new Error(data.erro || 'Não foi possível concluir a operação.');
+  return data;
+}
+function el(tag, text, parent) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  parent.append(element);
+  return element;
+}
+function setBusy(value) {
+  busy = value;
+  document.querySelectorAll('button, select').forEach(element => { element.disabled = value; });
+  next.disabled = value || proximo == null;
+}
+function showSelections() {
+  selectionNote.hidden = selectedLinks.size === 0;
+  selectionNote.textContent = selectedLinks.size + ' vínculo(s) selecionado(s) para a importação de todos.';
+}
+function render(data) {
+  rows.replaceChildren();
+  const linkedByCode = new Map(data.fornecedores
+    .filter(f => f.referencia_firebird != null)
+    .map(f => [Number(f.referencia_firebird), f]));
+  const available = data.fornecedores.filter(f => f.referencia_firebird == null);
+  for (const f of data.legado) {
+    const tr = el('tr', '', rows);
+    el('td', f.codigo, tr);
+    el('td', f.nome, tr);
+    el('td', f.ativo ? 'Ativo' : 'Inativo / histórico', tr);
+    const td = el('td', '', tr), action = el('td', '', tr);
+    const linked = linkedByCode.get(f.codigo);
+    if (linked) {
+      td.textContent = 'Vinculado: ' + linked.id + ' — ' + linked.nome;
+      action.textContent = 'Já importado';
+      selectedLinks.delete(f.codigo);
+      continue;
+    }
+    const select = el('select', '', td);
+    select.setAttribute('aria-label', 'Vínculo de ' + f.nome);
+    el('option', 'Novo cadastro', select).value = '';
+    for (const p of available) el('option', p.id + ' — ' + p.nome, select).value = p.id;
+    if (selectedLinks.has(f.codigo)) {
+      if (available.some(p => Number(p.id) === selectedLinks.get(f.codigo))) {
+        select.value = String(selectedLinks.get(f.codigo));
+      } else {
+        const unavailable = el('option', 'Vínculo indisponível: cadastro ' + selectedLinks.get(f.codigo), select);
+        unavailable.value = String(selectedLinks.get(f.codigo));
+        select.value = unavailable.value;
+      }
+    }
+    select.onchange = () => {
+      if (select.value) selectedLinks.set(f.codigo, Number(select.value));
+      else selectedLinks.delete(f.codigo);
+      showSelections();
+    };
+    const button = el('button', 'Importar / vincular', action);
+    button.type = 'button';
+    button.onclick = () => importOne(f, select.value);
+  }
+  if (!data.legado.length) el('td', 'Nenhum fornecedor encontrado nesta página.', el('tr', '', rows)).colSpan = 6;
+  showSelections();
+}
+async function load() {
+  if (busy) return;
+  setBusy(true);
+  proximo = null;
+  msg.textContent = 'Consultando fornecedores...';
+  try {
+    const data = await request(api + '?apos=' + cursor);
+    proximo = data.proximo;
+    render(data);
+    msg.textContent = data.legado.length + ' fornecedor(es) nesta página. A importação de todos inclui as demais páginas.';
+  } catch (error) {
+    msg.textContent = error.message;
+  } finally { setBusy(false); }
+}
+async function importOne(f, id) {
+  if (busy || !confirm((id ? 'Vincular' : 'Importar') + ' ' + f.nome + '?')) return;
+  setBusy(true);
+  try {
+    await request(api, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo: f.codigo, id: id ? Number(id) : null })
+    });
+    selectedLinks.delete(f.codigo);
+    setBusy(false);
+    await load();
+  } catch (error) {
+    msg.textContent = error.message;
+  } finally { setBusy(false); }
+}
+function showTotals(totals) {
+  batchSummary.textContent = totals.processados + ' processado(s) · ' +
+    totals.importados + ' importado(s) · ' + totals.vinculados + ' vinculado(s) · ' +
+    totals.ignorados + ' já importado(s) · ' + totals.falhas + ' pendência(s).';
+}
+async function importEveryone() {
+  if (busy) return;
+  setBusy(true);
+  importing = true;
+  batch.hidden = false;
+  batch.dataset.state = 'running';
+  batchTitle.textContent = 'Importação em andamento';
+  batchProgress.hidden = false;
+  batchProgress.removeAttribute('value');
+  batchNote.textContent = 'Mantenha esta página aberta. Todas as páginas serão processadas automaticamente.';
+  batchErrors.replaceChildren();
+  batchDetails.hidden = true;
+  batchDetails.open = false;
+  importAll.textContent = 'Importando fornecedores...';
+  const totals = { processados: 0, importados: 0, vinculados: 0, ignorados: 0, falhas: 0 };
+  const vinculos = Array.from(selectedLinks, ([codigo, id]) => ({ codigo, id }));
+  const failedCodes = new Set();
+  let apos = 0;
+  showTotals(totals);
+  try {
+    do {
+      const data = await request(api + '/lote', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apos, vinculos })
+      });
+      for (const key of ['processados', 'importados', 'vinculados', 'ignorados']) {
+        if (!Number.isInteger(data[key]) || data[key] < 0) throw new Error('O servidor retornou um resumo de importação inválido.');
+      }
+      if (!Array.isArray(data.falhas)) throw new Error('O servidor retornou um resumo de importação inválido.');
+      for (const key of ['processados', 'importados', 'vinculados', 'ignorados']) totals[key] += data[key];
+      totals.falhas += data.falhas.length;
+      for (const failure of data.falhas) {
+        failedCodes.add(failure.codigo);
+        el('li', 'Firebird ' + failure.codigo + ' — ' + (failure.nome || 'Sem nome') + ': ' + failure.erro, batchErrors);
+      }
+      batchDetails.hidden = totals.falhas === 0;
+      showTotals(totals);
+      if (data.proximo !== null && (!Number.isInteger(data.proximo) || data.proximo <= apos)) {
+        throw new Error('A paginação da importação não avançou.');
+      }
+      apos = data.proximo;
+    } while (apos !== null);
+    for (const codigo of selectedLinks.keys()) if (!failedCodes.has(codigo)) selectedLinks.delete(codigo);
+    batch.dataset.state = totals.falhas ? 'pending' : 'done';
+    batchTitle.textContent = totals.falhas ? 'Importação concluída com pendências' : 'Importação concluída';
+    batchProgress.max = 1;
+    batchProgress.value = 1;
+    batchNote.textContent = totals.falhas
+      ? 'Confira os fornecedores com pendência abaixo. Você pode corrigir e repetir a importação; os códigos já importados serão ignorados.'
+      : (totals.processados ? 'Todas as páginas foram processadas.' : 'Nenhum fornecedor disponível para importar.');
+    batchDetails.open = totals.falhas > 0;
+  } catch (error) {
+    batch.dataset.state = 'error';
+    batchTitle.textContent = 'Importação interrompida';
+    batchProgress.hidden = true;
+    batchNote.textContent = error.message + ' Clique em “Importar todos os fornecedores” para tentar novamente. Os códigos já importados serão ignorados.';
+  } finally {
+    importing = false;
+    importAll.textContent = 'Importar todos os fornecedores';
+    cursor = 0;
+    setBusy(false);
+    await load();
+  }
+}
+document.querySelector('#reload').onclick = () => { if (!busy) { cursor = 0; load(); } };
+next.onclick = () => { if (!busy && proximo != null) { cursor = proximo; load(); } };
+importAll.onclick = importEveryone;
+window.addEventListener('beforeunload', event => {
+  if (importing) { event.preventDefault(); event.returnValue = ''; }
+});
+load();
+</script>
+</body>
+</html>
