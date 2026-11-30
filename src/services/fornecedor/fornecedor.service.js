@@ -14,7 +14,7 @@ class FornecedorService {
           c.nome AS cidade,
           c.estado
         FROM fornecedores f
-        JOIN cidades c ON c.id = f.cidade_id
+        LEFT JOIN cidades c ON c.id = f.cidade_id
       `;
 
       const values = [];
@@ -47,7 +47,7 @@ class FornecedorService {
           c.nome AS cidade,
           c.estado
         FROM fornecedores f
-        JOIN cidades c ON c.id = f.cidade_id
+        LEFT JOIN cidades c ON c.id = f.cidade_id
         WHERE f.id = $1
       `;
 
