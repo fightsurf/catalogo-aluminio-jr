@@ -1463,6 +1463,7 @@
           <div class="field">
             <label for="selectEtiquetas">Perfil salvo do cliente</label>
             <select id="selectEtiquetas"></select>
+            <small class="muted">Ao selecionar, o perfil e seu local de entrega são aplicados ao pedido.</small>
           </div>
           <div class="field">
             <label for="inputEtiquetaApelido">Apelido do perfil</label>
@@ -1497,6 +1498,11 @@
           <label for="textareaEtiquetaTexto">Dizeres adicionais da etiqueta de volumes</label>
           <textarea id="textareaEtiquetaTexto" placeholder="Opcional. Mantém os dizeres específicos usados nas caixas."></textarea>
         </div>
+        <div class="summary-box" style="margin-top:12px;font-size:13px;line-height:1.5">
+          <strong>Local de entrega do pedido</strong>
+          <div id="etiquetaLocalEntregaResumo" style="white-space:pre-line" role="status" aria-live="polite"></div>
+          <p class="muted" id="etiquetaLocalEntregaAjuda" style="margin-top:6px;font-size:12px"></p>
+        </div>
         <div class="feedback" id="feedbackEtiqueta">Selecione um perfil salvo ou crie um novo. O perfil escolhido será usado pela impressora deste pedido.</div>
           </div>
           <div class="etiqueta-gerenciador-preview">
@@ -1510,7 +1516,7 @@
         <button class="btn-danger" id="btnEtiquetaExcluir">Excluir perfil</button>
         <button class="btn-secondary" id="btnEtiquetaDesconfirmar">Desmarcar confirmação</button>
         <button class="btn-success" id="btnEtiquetaConfirmar">Marcar confirmado</button>
-        <button class="btn-secondary" id="btnEtiquetaSalvar">Salvar / usar perfil</button>
+        <button class="btn-secondary" id="btnEtiquetaSalvar">Salvar perfil</button>
         <button class="btn-primary" id="btnEtiquetaEnviar">Salvar e enviar imagem ao cliente</button>
       </div>
     </div>
@@ -1767,7 +1773,9 @@
       romaneioEnviando: false,
       etiquetaModal: {
         pedidoNumero: null,
-        payload: null
+        payload: null,
+        ocupado: false,
+        perfilSelecionado: '__novo__'
       },
       etiquetaImpressaoModal: {
         pedidoNumero: null,
@@ -1893,6 +1901,8 @@
       inputEtiquetaCidade: document.getElementById('inputEtiquetaCidade'),
       inputEtiquetaUf: document.getElementById('inputEtiquetaUf'),
       textareaEtiquetaTexto: document.getElementById('textareaEtiquetaTexto'),
+      etiquetaLocalEntregaResumo: document.getElementById('etiquetaLocalEntregaResumo'),
+      etiquetaLocalEntregaAjuda: document.getElementById('etiquetaLocalEntregaAjuda'),
       feedbackEtiqueta: document.getElementById('feedbackEtiqueta'),
       imgEtiquetaGerenciadorPreview: document.getElementById('imgEtiquetaGerenciadorPreview'),
       statusEtiquetaGerenciadorPreview: document.getElementById('statusEtiquetaGerenciadorPreview'),
@@ -2095,14 +2105,20 @@
       backdrop.classList.add('open');
     }
 
-    function fecharModal(backdrop) {
+    function fecharModal(backdrop, { forcar = false } = {}) {
       // Durante a transferência, impedir fechamento que pareça um cancelamento.
       if (backdrop.id === 'modalMudarCarradaBackdrop' && estado.mudarCarrada.salvando) return;
       if (backdrop.id === 'modalMudarCarradaLoteBackdrop' && estado.mudarCarradaLote.salvando) return;
       if (backdrop.id === 'modalNotaFiscalLoteBackdrop' && estado.notaFiscalLote.enviando) return;
       if (backdrop.id === 'modalProducaoLoteBackdrop' && estado.producaoLote.enviando) return;
       if (backdrop.id === 'modalRomaneioEntregaBackdrop' && estado.romaneioEnviando) return;
-      if (backdrop.id === 'modalEtiquetaBackdrop') fecharBuscaCidadeEtiqueta();
+      if (backdrop.id === 'modalEtiquetaBackdrop') {
+        if (estado.etiquetaModal.ocupado && !forcar) return;
+        sequenciaAberturaEtiqueta++;
+        fecharBuscaCidadeEtiqueta();
+        clearTimeout(timerPreviewEtiqueta);
+        sequenciaPreviewEtiqueta++;
+      }
       backdrop.classList.remove('open');
     }
 
@@ -4015,6 +4031,7 @@
 
     let timerPreviewEtiqueta = null;
     let sequenciaPreviewEtiqueta = 0;
+    let sequenciaAberturaEtiqueta = 0;
 
     function agendarPreviewEtiqueta() {
       clearTimeout(timerPreviewEtiqueta);
@@ -4066,16 +4083,52 @@
     }
 
     function atualizarEstadoBotoesEtiqueta() {
+      const ocupado = Boolean(estado.etiquetaModal.ocupado);
       const erroValidacao = mensagemValidacaoPerfilEtiqueta();
       const perfilSelecionado = Boolean(el.selectEtiquetas.value && el.selectEtiquetas.value !== '__novo__');
       const perfilVinculado = perfilSelecionadoEVinculadoAoPedido();
       const confirmado = Boolean(estado.etiquetaModal.payload?.atual?.confirmadoBoolean);
 
-      el.btnEtiquetaSalvar.disabled = Boolean(erroValidacao);
-      el.btnEtiquetaEnviar.disabled = Boolean(erroValidacao);
-      el.btnEtiquetaExcluir.disabled = !perfilSelecionado;
-      el.btnEtiquetaConfirmar.disabled = !perfilSelecionado;
-      el.btnEtiquetaDesconfirmar.disabled = !perfilVinculado || !confirmado;
+      [el.selectEtiquetas, el.inputEtiquetaApelido, el.inputEtiquetaNome, el.inputEtiquetaTelefone,
+        el.inputEtiquetaCidade, el.inputEtiquetaUf, el.textareaEtiquetaTexto].forEach((campo) => {
+        campo.disabled = ocupado;
+      });
+      el.modalEtiquetaBackdrop.querySelectorAll('[data-close-modal]').forEach((botao) => {
+        botao.disabled = ocupado;
+      });
+      el.btnEtiquetaSalvar.disabled = ocupado || Boolean(erroValidacao);
+      el.btnEtiquetaEnviar.disabled = ocupado || Boolean(erroValidacao);
+      el.btnEtiquetaExcluir.disabled = ocupado || !perfilSelecionado;
+      el.btnEtiquetaConfirmar.disabled = ocupado || !perfilSelecionado;
+      el.btnEtiquetaDesconfirmar.disabled = ocupado || !perfilVinculado || !confirmado;
+    }
+
+    async function executarAcaoEtiqueta(acao) {
+      const modal = estado.etiquetaModal;
+      if (modal.ocupado) return;
+      sequenciaAberturaEtiqueta++;
+      modal.ocupado = true;
+      fecharBuscaCidadeEtiqueta();
+      atualizarEstadoBotoesEtiqueta();
+      try {
+        return await acao();
+      } catch (error) {
+        alertarErroEtiqueta(error);
+      } finally {
+        modal.ocupado = false;
+        atualizarEstadoBotoesEtiqueta();
+      }
+    }
+
+    function atualizarResumoEntregaEtiqueta() {
+      const local = estado.etiquetaModal.payload?.localEntrega;
+      el.etiquetaLocalEntregaResumo.textContent = [
+        `Excursão / Transportadora: ${local?.transportadoraNome || 'Não definida'}`,
+        `Agência: ${local?.agenciaRecebimentoNome || local?.agenciaCidade || 'Não definida'}`
+      ].join('\n');
+      el.etiquetaLocalEntregaAjuda.textContent = local?.transportadoraId
+        ? 'Ao salvar o perfil, esta excursão e esta agência também serão guardadas.'
+        : 'Defina o Local de entrega do pedido para guardar a excursão e a agência neste perfil.';
     }
 
     function validarPerfilEtiqueta({ exibirAlert = true } = {}) {
@@ -4103,8 +4156,44 @@
       const atualDisponivel = atual?.etiquetaClienteId
         && etiquetas.some((etiqueta) => String(etiqueta.id) === String(atual.etiquetaClienteId));
       el.selectEtiquetas.value = atualDisponivel ? String(atual.etiquetaClienteId) : '__novo__';
+      estado.etiquetaModal.perfilSelecionado = el.selectEtiquetas.value;
 
       preencherCamposEtiquetaPorSelect();
+      atualizarResumoEntregaEtiqueta();
+    }
+
+    async function selecionarPerfilEtiquetaModal() {
+      const modal = estado.etiquetaModal;
+      const selecionado = el.selectEtiquetas.value;
+      const anterior = modal.perfilSelecionado;
+      if (selecionado === '__novo__') {
+        modal.perfilSelecionado = selecionado;
+        preencherCamposEtiquetaPorSelect();
+        atualizarResumoEntregaEtiqueta();
+        setFeedback(el.feedbackEtiqueta, 'Preencha os dados e salve o novo perfil com o Local de entrega deste pedido.', '');
+        return;
+      }
+      if (!modal.pedidoNumero || !selecionado) return;
+
+      clearTimeout(timerPreviewEtiqueta);
+      sequenciaPreviewEtiqueta++;
+      setFeedback(el.feedbackEtiqueta, 'Aplicando o perfil e seu local de entrega...', '');
+      el.statusEtiquetaGerenciadorPreview.textContent = 'Aguardando a aplicação do perfil...';
+      try {
+        const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(modal.pedidoNumero)}/etiqueta-perfil/${encodeURIComponent(selecionado)}/aplicar`, {
+          method: 'POST'
+        });
+        modal.payload = data;
+        popularSelectEtiquetas(data);
+        setFeedback(el.feedbackEtiqueta, data.localEntregaAplicado
+          ? 'Perfil aplicado. A excursão e a agência salvas foram selecionadas no Local de entrega do pedido.'
+          : 'Perfil aplicado. O Local de entrega foi mantido porque este perfil ainda não tem excursão e agência salvas.', 'success');
+        await carregarMatriz();
+      } catch (error) {
+        el.selectEtiquetas.value = anterior;
+        agendarPreviewEtiqueta();
+        throw error;
+      }
     }
 
     function preencherCamposEtiquetaPorSelect() {
@@ -4154,9 +4243,12 @@
     }
 
     async function abrirModalEtiqueta(numeroPedido) {
+      if (estado.etiquetaModal.ocupado) return;
+      const abertura = ++sequenciaAberturaEtiqueta;
       try {
         const payload = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes`);
-        estado.etiquetaModal = { pedidoNumero: numeroPedido, payload };
+        if (abertura !== sequenciaAberturaEtiqueta || estado.etiquetaModal.ocupado) return;
+        estado.etiquetaModal = { pedidoNumero: numeroPedido, payload, ocupado: false, perfilSelecionado: '__novo__' };
         const pedido = obterPedido(numeroPedido);
         el.modalEtiquetaTitulo.textContent = `Gerenciador de etiquetas • Pedido ${numeroPedido}`;
         el.modalEtiquetaSubtitulo.textContent = `${formatarNomeClienteExibicao(pedido?.cliente?.nome || payload?.pedido?.cliente?.nome || '-')} • ${formatarMoeda(pedido?.total || payload?.pedido?.total || 0)}`;
@@ -4173,6 +4265,7 @@
         atualizarEstadoBotoesEtiqueta();
         abrirModal(el.modalEtiquetaBackdrop);
       } catch (error) {
+        if (abertura !== sequenciaAberturaEtiqueta || estado.etiquetaModal.ocupado) return;
         window.alert(error.message);
       }
     }
@@ -4203,7 +4296,9 @@
 
       estado.etiquetaModal.payload = data;
       popularSelectEtiquetas(data);
-      if (!silencioso) setFeedback(el.feedbackEtiqueta, 'Perfil salvo e vinculado a este pedido. A impressora já usará estes dados.', 'success');
+      if (!silencioso) setFeedback(el.feedbackEtiqueta, data.localEntrega?.transportadoraId
+        ? 'Perfil salvo com os dados da etiqueta, a excursão e a agência deste pedido.'
+        : 'Perfil salvo. Defina o Local de entrega e salve novamente para incluir a excursão e a agência.', 'success');
       await carregarMatriz();
       return data;
     }
@@ -4292,7 +4387,7 @@
           body: JSON.stringify({ confirmado })
         });
 
-        fecharModal(el.modalEtiquetaBackdrop);
+        fecharModal(el.modalEtiquetaBackdrop, { forcar: true });
         await carregarMatriz();
       } catch (error) {
         alertarErroEtiqueta(error);
@@ -5445,18 +5540,18 @@
     document.getElementById('etiquetaCidadeBusca').addEventListener('focusout', event => {
       if (!event.currentTarget.contains(event.relatedTarget)) fecharBuscaCidadeEtiqueta();
     });
-    el.selectEtiquetas.addEventListener('change', preencherCamposEtiquetaPorSelect);
+    el.selectEtiquetas.addEventListener('change', () => executarAcaoEtiqueta(selecionarPerfilEtiquetaModal));
     [el.inputEtiquetaApelido, el.inputEtiquetaNome, el.inputEtiquetaTelefone, el.inputEtiquetaCidade, el.inputEtiquetaUf, el.textareaEtiquetaTexto].forEach((campo) => {
       campo.addEventListener('input', () => {
         atualizarEstadoBotoesEtiqueta();
         if (campo !== el.inputEtiquetaApelido && campo !== el.textareaEtiquetaTexto) agendarPreviewEtiqueta();
       });
     });
-    el.btnEtiquetaSalvar.addEventListener('click', () => salvarPerfilEtiquetaModal().catch(alertarErroEtiqueta));
-    el.btnEtiquetaExcluir.addEventListener('click', excluirPerfilEtiquetaModal);
-    el.btnEtiquetaEnviar.addEventListener('click', enviarEtiquetaModal);
-    el.btnEtiquetaConfirmar.addEventListener('click', () => confirmarEtiquetaModal(true));
-    el.btnEtiquetaDesconfirmar.addEventListener('click', () => confirmarEtiquetaModal(false));
+    el.btnEtiquetaSalvar.addEventListener('click', () => executarAcaoEtiqueta(salvarPerfilEtiquetaModal));
+    el.btnEtiquetaExcluir.addEventListener('click', () => executarAcaoEtiqueta(excluirPerfilEtiquetaModal));
+    el.btnEtiquetaEnviar.addEventListener('click', () => executarAcaoEtiqueta(enviarEtiquetaModal));
+    el.btnEtiquetaConfirmar.addEventListener('click', () => executarAcaoEtiqueta(() => confirmarEtiquetaModal(true)));
+    el.btnEtiquetaDesconfirmar.addEventListener('click', () => executarAcaoEtiqueta(() => confirmarEtiquetaModal(false)));
     el.btnEtiquetaImpressaoEnviar.addEventListener('click', enviarEtiquetaImpressaoWhatsapp);
     el.btnEtiquetaImpressaoImprimir.addEventListener('click', imprimirEtiquetasA4);
     el.btnEtiquetaImpressaoConfirmar.addEventListener('click', () => confirmarEtiquetaImpressao(true));

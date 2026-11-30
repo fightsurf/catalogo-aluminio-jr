@@ -103,7 +103,10 @@ async function garantirTabelasModulo(client = pool) {
           ADD COLUMN IF NOT EXISTS nome_impressao VARCHAR(180),
           ADD COLUMN IF NOT EXISTS telefone_impressao VARCHAR(40),
           ADD COLUMN IF NOT EXISTS cidade_impressao VARCHAR(140),
-          ADD COLUMN IF NOT EXISTS uf_impressao VARCHAR(2)
+          ADD COLUMN IF NOT EXISTS uf_impressao VARCHAR(2),
+          ADD COLUMN IF NOT EXISTS transportadora_id BIGINT REFERENCES transportadoras(id) ON DELETE SET NULL,
+          ADD COLUMN IF NOT EXISTS agencia_recebimento_codigo BIGINT REFERENCES agencias_recebimento(codigo) ON DELETE SET NULL,
+          ADD COLUMN IF NOT EXISTS logistica_salva BOOLEAN NOT NULL DEFAULT FALSE
       `);
 
       await client.query(`
@@ -502,8 +505,8 @@ async function sincronizarFaseBooleanaPorPedido({ codigoCarrada, numeroPedido, s
   return result.rows[0] || null;
 }
 
-async function excluirFaseBooleanaPorPedido({ saida, numeroPedido, faseCodigo }) {
-  await pool.query(
+async function excluirFaseBooleanaPorPedido({ saida, numeroPedido, faseCodigo }, client = pool) {
+  await client.query(
     `
       DELETE FROM carradas_pedidos_fases
       WHERE fase_codigo = $3
@@ -754,7 +757,7 @@ async function buscarEtiquetasRowsDosPedidos(pedidos = []) {
   return mapa;
 }
 
-async function buscarLocalEntregaRowsDosPedidos(pedidos = []) {
+async function buscarLocalEntregaRowsDosPedidos(pedidos = [], client = pool) {
   const indicePedidos = criarIndicePedidos(pedidos);
   const mapa = new Map();
 
@@ -762,7 +765,7 @@ async function buscarLocalEntregaRowsDosPedidos(pedidos = []) {
     return mapa;
   }
 
-  const result = await pool.query(
+  const result = await client.query(
     `
       SELECT
         le.codigo_carrada,
@@ -1697,14 +1700,20 @@ async function enviarNotaFiscalPedido({codigoCarrada,numeroPedido}) {
   return concluirFaseComAviso({codigoCarrada,numeroPedido,faseCodigo:'QUER_NOTA_FISCAL'});
 }
 
-async function listarEtiquetasDoCliente(favorecido) {
-  const result = await pool.query(
+async function listarEtiquetasDoCliente(favorecido, client = pool) {
+  const result = await client.query(
     `
-      SELECT id, favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao, ativo, created_at, updated_at
-      FROM clientes_etiquetas_volumes
-      WHERE favorecido = $1
-        AND ativo = TRUE
-      ORDER BY LOWER(apelido), id DESC
+      SELECT c.id, c.favorecido, c.apelido, c.texto_etiqueta, c.nome_impressao,
+             c.telefone_impressao, c.cidade_impressao, c.uf_impressao,
+             c.transportadora_id, t.nome AS transportadora_nome,
+             c.agencia_recebimento_codigo, a.nome AS agencia_recebimento_nome,
+             c.logistica_salva, c.ativo, c.created_at, c.updated_at
+      FROM clientes_etiquetas_volumes c
+      LEFT JOIN transportadoras t ON t.id = c.transportadora_id
+      LEFT JOIN agencias_recebimento a ON a.codigo = c.agencia_recebimento_codigo
+      WHERE c.favorecido = $1
+        AND c.ativo = TRUE
+      ORDER BY LOWER(c.apelido), c.id DESC
     `,
     [favorecido]
   );
@@ -1718,6 +1727,11 @@ async function listarEtiquetasDoCliente(favorecido) {
     telefoneImpressao: row.telefone_impressao || '',
     cidadeImpressao: row.cidade_impressao || '',
     ufImpressao: row.uf_impressao || '',
+    transportadoraId: row.transportadora_id || null,
+    transportadoraNome: row.transportadora_nome || '',
+    agenciaRecebimentoCodigo: row.agencia_recebimento_codigo || null,
+    agenciaRecebimentoNome: row.agencia_recebimento_nome || '',
+    logisticaSalva: Boolean(row.logistica_salva),
     ativo: Boolean(row.ativo),
     createdAt: row.created_at || null,
     updatedAt: row.updated_at || null
@@ -2136,10 +2150,14 @@ async function buscarDadosEtiquetaPedido({ codigoCarrada: codigoCarradaParam, nu
     throw criarErro('Carrada não encontrada.', 404);
   }
   const pedido = encontrarPedidoNaCarrada(carrada, numeroPedido);
-  const identificadores = obterIdentificadoresPedido(pedido, numeroPedido);
-  const etiquetasCliente = await listarEtiquetasDoCliente(pedido?.cliente?.favorecido ?? null);
+  return montarDadosEtiquetaPedido({ pedido, numeroPedido });
+}
 
-  const atualResult = await pool.query(
+async function montarDadosEtiquetaPedido({ pedido, numeroPedido }, client = pool) {
+  const identificadores = obterIdentificadoresPedido(pedido, numeroPedido);
+  const etiquetasCliente = await listarEtiquetasDoCliente(pedido?.cliente?.favorecido ?? null, client);
+
+  const atualResult = await client.query(
     `
       SELECT
         p.codigo_carrada,
@@ -2189,6 +2207,9 @@ async function buscarDadosEtiquetaPedido({ codigoCarrada: codigoCarradaParam, nu
       }
     : null;
 
+  const locaisEntrega = await buscarLocalEntregaRowsDosPedidos([pedido], client);
+  const chavePedido = criarChavePedido({ saida: identificadores.saida, numero: numeroPedido });
+
   return {
     pedido: {
       numero: pedido.numero,
@@ -2203,8 +2224,64 @@ async function buscarDadosEtiquetaPedido({ codigoCarrada: codigoCarradaParam, nu
       total: Number(pedido.total ?? 0)
     },
     etiquetas: etiquetasCliente,
-    atual
+    atual,
+    localEntrega: locaisEntrega.get(chavePedido) || null,
+    localEntregaAplicado: false
   };
+}
+
+async function executarTransacaoEtiqueta(operacao) {
+  const client = await pool.connect();
+  let transacaoAberta = false;
+  let descartarConexao = false;
+  try {
+    await client.query('BEGIN');
+    transacaoAberta = true;
+    const resultado = await operacao(client);
+    await client.query('COMMIT');
+    transacaoAberta = false;
+    return resultado;
+  } catch (error) {
+    if (transacaoAberta) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        descartarConexao = true;
+        console.warn('[carradas-progresso] Falha ao desfazer alteração da etiqueta:', rollbackError.message);
+      }
+    }
+    throw error;
+  } finally {
+    client.release(descartarConexao);
+  }
+}
+
+async function recalcularStatusAposSalvarEtiqueta(codigoCarrada) {
+  try {
+    await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
+  } catch (error) {
+    // A gravação já foi confirmada. Falha no resumo não pode sugerir ao usuário
+    // que precisa repetir uma operação concluída, nem disparar novo salvamento.
+    console.warn('[carradas-progresso] Etiqueta salva; resumo da carrada pendente:', codigoCarrada, error.message);
+  }
+}
+
+async function gravarSnapshotPerfilEtiqueta({ codigoCarrada, numeroPedido, saida, perfil }, client) {
+  await client.query(`
+    INSERT INTO carradas_pedidos_etiquetas_volumes
+      (codigo_carrada, numero_pedido, saida, etiqueta_cliente_id, texto_snapshot, nome_snapshot, telefone_snapshot, cidade_snapshot, uf_snapshot, confirmado_boolean, enviado_em, confirmado_em)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,FALSE,NULL,NULL)
+    ON CONFLICT (codigo_carrada, numero_pedido) DO UPDATE SET
+      saida = EXCLUDED.saida, etiqueta_cliente_id = EXCLUDED.etiqueta_cliente_id,
+      texto_snapshot = EXCLUDED.texto_snapshot, nome_snapshot = EXCLUDED.nome_snapshot,
+      telefone_snapshot = EXCLUDED.telefone_snapshot, cidade_snapshot = EXCLUDED.cidade_snapshot,
+      uf_snapshot = EXCLUDED.uf_snapshot, confirmado_boolean = FALSE, enviado_em = NULL,
+      confirmado_em = NULL, updated_at = NOW()
+  `, [codigoCarrada, numeroPedido, saida, perfil.id, limparTexto(perfil.texto_etiqueta),
+    limparTexto(perfil.nome_impressao), limparTexto(perfil.telefone_impressao),
+    limparTexto(perfil.cidade_impressao), limparTexto(perfil.uf_impressao).toUpperCase()]);
+
+  await excluirFaseBooleanaPorPedido({ saida, numeroPedido, faseCodigo: 'ETIQUETA_VOLUMES' }, client);
 }
 
 async function salvarPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, etiquetaClienteId, apelido, textoEtiqueta, nomeImpressao, telefoneImpressao, cidadeImpressao, ufImpressao }) {
@@ -2233,44 +2310,136 @@ async function salvarPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaParam, n
   if (!cidadeNormalizada) throw criarErro('Informe a cidade que deve aparecer na etiqueta.', 400);
   if (ufNormalizada.length !== 2) throw criarErro('Informe uma UF válida com 2 letras.', 400);
 
-  let perfil;
-  if (etiquetaClienteId) {
-    const existente = await pool.query('SELECT id, favorecido FROM clientes_etiquetas_volumes WHERE id = $1', [Number(etiquetaClienteId)]);
-    if (!existente.rows[0]) throw criarErro('Perfil de etiqueta não encontrado.', 404);
-    if (Number(existente.rows[0].favorecido) !== Number(favorecido)) throw criarErro('Este perfil não pertence ao cliente do pedido.', 400);
-    const result = await pool.query(`
-      UPDATE clientes_etiquetas_volumes
-      SET apelido = $2, texto_etiqueta = $3, nome_impressao = $4, telefone_impressao = $5,
-          cidade_impressao = $6, uf_impressao = $7, ativo = TRUE, updated_at = NOW()
+  const payload = await executarTransacaoEtiqueta(async (client) => {
+    if (etiquetaClienteId) {
+      const perfilId = Number(etiquetaClienteId);
+      if (!Number.isSafeInteger(perfilId) || perfilId <= 0) throw criarErro('Perfil de etiqueta inválido.', 400);
+      const existente = await client.query(
+        'SELECT id, favorecido FROM clientes_etiquetas_volumes WHERE id = $1 FOR UPDATE',
+        [perfilId]
+      );
+      if (!existente.rows[0]) throw criarErro('Perfil de etiqueta não encontrado.', 404);
+      if (Number(existente.rows[0].favorecido) !== Number(favorecido)) throw criarErro('Este perfil não pertence ao cliente do pedido.', 400);
+    }
+
+    // A logística guardada no perfil é sempre a do pedido atual no servidor.
+    // Nenhum ID vindo do formulário pode substituir essa origem.
+    const locaisEntrega = await buscarLocalEntregaRowsDosPedidos([pedido], client);
+    const chavePedido = criarChavePedido({ saida: identificadores.saida, numero: numeroPedido });
+    const localEntrega = locaisEntrega.get(chavePedido) || null;
+    const logisticaSalva = Boolean(localEntrega?.transportadoraId);
+    const transportadoraId = logisticaSalva ? localEntrega.transportadoraId : null;
+    const agenciaRecebimentoCodigo = logisticaSalva ? localEntrega.agenciaRecebimentoCodigo : null;
+
+    let perfil;
+    if (etiquetaClienteId) {
+      const result = await client.query(`
+        UPDATE clientes_etiquetas_volumes
+        SET apelido = $2, texto_etiqueta = $3, nome_impressao = $4, telefone_impressao = $5,
+            cidade_impressao = $6, uf_impressao = $7, transportadora_id = $8,
+            agencia_recebimento_codigo = $9, logistica_salva = $10, ativo = TRUE, updated_at = NOW()
+        WHERE id = $1
+        RETURNING id, favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao,
+                  transportadora_id, agencia_recebimento_codigo, logistica_salva
+      `, [Number(etiquetaClienteId), apelidoNormalizado, textoNormalizado, nomeNormalizado, telefoneNormalizado,
+        cidadeNormalizada, ufNormalizada, transportadoraId, agenciaRecebimentoCodigo, logisticaSalva]);
+      perfil = result.rows[0];
+    } else {
+      const result = await client.query(`
+        INSERT INTO clientes_etiquetas_volumes
+          (favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao,
+           transportadora_id, agencia_recebimento_codigo, logistica_salva, ativo)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,TRUE)
+        RETURNING id, favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao,
+                  transportadora_id, agencia_recebimento_codigo, logistica_salva
+      `, [favorecido, apelidoNormalizado, textoNormalizado, nomeNormalizado, telefoneNormalizado,
+        cidadeNormalizada, ufNormalizada, transportadoraId, agenciaRecebimentoCodigo, logisticaSalva]);
+      perfil = result.rows[0];
+    }
+
+    await gravarSnapshotPerfilEtiqueta({ codigoCarrada, numeroPedido, saida: identificadores.saida, perfil }, client);
+    return montarDadosEtiquetaPedido({ pedido, numeroPedido }, client);
+  });
+
+  await recalcularStatusAposSalvarEtiqueta(codigoCarrada);
+  return payload;
+}
+
+async function selecionarPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, etiquetaClienteId }) {
+  await garantirTabelasModulo();
+
+  const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
+  const numeroPedido = normalizarNumeroPedido(numeroPedidoParam);
+  const perfilId = Number(etiquetaClienteId);
+  if (!Number.isSafeInteger(perfilId) || perfilId <= 0) throw criarErro('Perfil de etiqueta inválido.', 400);
+
+  const carrada = await carradasService.buscarResumoCarrada(codigoCarrada);
+  if (!carrada) throw criarErro('Carrada não encontrada.', 404);
+  const pedido = encontrarPedidoNaCarrada(carrada, numeroPedido);
+  const identificadores = obterIdentificadoresPedido(pedido, numeroPedido);
+  const favorecido = pedido?.cliente?.favorecido;
+  if (!favorecido) throw criarErro('Cliente do pedido não encontrado.', 400);
+
+  const payload = await executarTransacaoEtiqueta(async (client) => {
+    const perfilResult = await client.query(`
+      SELECT id, favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao,
+             cidade_impressao, uf_impressao, transportadora_id, agencia_recebimento_codigo, logistica_salva, ativo
+      FROM clientes_etiquetas_volumes
       WHERE id = $1
-      RETURNING id, favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao
-    `, [Number(etiquetaClienteId), apelidoNormalizado, textoNormalizado, nomeNormalizado, telefoneNormalizado, cidadeNormalizada, ufNormalizada]);
-    perfil = result.rows[0];
-  } else {
-    const result = await pool.query(`
-      INSERT INTO clientes_etiquetas_volumes
-        (favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao, ativo)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE)
-      RETURNING id, favorecido, apelido, texto_etiqueta, nome_impressao, telefone_impressao, cidade_impressao, uf_impressao
-    `, [favorecido, apelidoNormalizado, textoNormalizado, nomeNormalizado, telefoneNormalizado, cidadeNormalizada, ufNormalizada]);
-    perfil = result.rows[0];
-  }
+      FOR SHARE
+    `, [perfilId]);
+    const perfil = perfilResult.rows[0];
+    if (!perfil || !perfil.ativo) throw criarErro('Perfil de etiqueta não encontrado ou excluído.', 404);
+    if (Number(perfil.favorecido) !== Number(favorecido)) throw criarErro('Este perfil não pertence ao cliente do pedido.', 400);
 
-  await pool.query(`
-    INSERT INTO carradas_pedidos_etiquetas_volumes
-      (codigo_carrada, numero_pedido, saida, etiqueta_cliente_id, texto_snapshot, nome_snapshot, telefone_snapshot, cidade_snapshot, uf_snapshot, confirmado_boolean, enviado_em, confirmado_em)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,FALSE,NULL,NULL)
-    ON CONFLICT (codigo_carrada, numero_pedido) DO UPDATE SET
-      saida = EXCLUDED.saida, etiqueta_cliente_id = EXCLUDED.etiqueta_cliente_id,
-      texto_snapshot = EXCLUDED.texto_snapshot, nome_snapshot = EXCLUDED.nome_snapshot,
-      telefone_snapshot = EXCLUDED.telefone_snapshot, cidade_snapshot = EXCLUDED.cidade_snapshot,
-      uf_snapshot = EXCLUDED.uf_snapshot, confirmado_boolean = FALSE, enviado_em = NULL,
-      confirmado_em = NULL, updated_at = NOW()
-  `, [codigoCarrada, numeroPedido, identificadores.saida, perfil.id, textoNormalizado, nomeNormalizado, telefoneNormalizado, cidadeNormalizada, ufNormalizada]);
+    let localEntregaAplicado = false;
+    if (perfil.logistica_salva) {
+      const transportadoraId = Number(perfil.transportadora_id);
+      if (!Number.isSafeInteger(transportadoraId) || transportadoraId <= 0) {
+        throw criarErro('A excursão/transportadora salva neste perfil não está mais disponível. Atualize o Local de entrega e salve o perfil novamente.', 409);
+      }
+      const transportadoraResult = await client.query('SELECT id, nome FROM transportadoras WHERE id = $1', [transportadoraId]);
+      if (!transportadoraResult.rows[0]) {
+        throw criarErro('A excursão/transportadora salva neste perfil não está mais disponível. Atualize o Local de entrega e salve o perfil novamente.', 409);
+      }
 
-  await excluirFaseBooleanaPorPedido({ saida: identificadores.saida, numeroPedido, faseCodigo: 'ETIQUETA_VOLUMES' });
-  await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
-  return buscarDadosEtiquetaPedido({ codigoCarrada, numeroPedido });
+      let agencia = null;
+      if (perfil.agencia_recebimento_codigo !== null && perfil.agencia_recebimento_codigo !== undefined) {
+        const agenciaResult = await client.query('SELECT codigo, nome FROM agencias_recebimento WHERE codigo = $1', [perfil.agencia_recebimento_codigo]);
+        agencia = agenciaResult.rows[0];
+        if (!agencia) throw criarErro('A agência salva neste perfil não está mais disponível. Atualize o Local de entrega e salve o perfil novamente.', 409);
+      }
+
+      const locaisEntrega = await buscarLocalEntregaRowsDosPedidos([pedido], client);
+      const chavePedido = criarChavePedido({ saida: identificadores.saida, numero: numeroPedido });
+      const localAtual = locaisEntrega.get(chavePedido) || null;
+
+      // Aplicar um perfil restaura apenas excursão e agência. O redespacho já
+      // definido no pedido permanece, e nenhum aviso ou cálculo de volumes é executado.
+      await client.query(`
+        INSERT INTO carradas_pedidos_local_entrega
+          (codigo_carrada, numero_pedido, saida, transportadora_id, redespacho_transportadora_id, agencia_recebimento_codigo, agencia_cidade)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (codigo_carrada, numero_pedido) DO UPDATE SET
+          saida = EXCLUDED.saida,
+          transportadora_id = EXCLUDED.transportadora_id,
+          redespacho_transportadora_id = EXCLUDED.redespacho_transportadora_id,
+          agencia_recebimento_codigo = EXCLUDED.agencia_recebimento_codigo,
+          agencia_cidade = EXCLUDED.agencia_cidade,
+          updated_at = NOW()
+      `, [codigoCarrada, numeroPedido, identificadores.saida, transportadoraId,
+        localAtual?.redespachoTransportadoraId || null, agencia?.codigo || null, agencia?.nome || null]);
+      await excluirFaseBooleanaPorPedido({ saida: identificadores.saida, numeroPedido, faseCodigo: 'LOCAL_ENTREGA' }, client);
+      localEntregaAplicado = true;
+    }
+
+    await gravarSnapshotPerfilEtiqueta({ codigoCarrada, numeroPedido, saida: identificadores.saida, perfil }, client);
+    const dados = await montarDadosEtiquetaPedido({ pedido, numeroPedido }, client);
+    return { ...dados, localEntregaAplicado };
+  });
+
+  await recalcularStatusAposSalvarEtiqueta(codigoCarrada);
+  return payload;
 }
 
 async function excluirPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, etiquetaClienteId }) {
@@ -3228,6 +3397,7 @@ module.exports = {
   gerarPreviewEtiquetaImpressao,
   enviarEtiquetaImpressaoWhatsapp,
   salvarPerfilEtiquetaPedido,
+  selecionarPerfilEtiquetaPedido,
   excluirPerfilEtiquetaPedido,
   enviarEtiquetaVolumes,
   confirmarEtiquetaVolumes,

@@ -217,6 +217,19 @@ async function excluirPerfilEtiquetaPedido(req, res) {
   }
 }
 
+async function selecionarPerfilEtiquetaPedido(req, res) {
+  try {
+    const data = await service.selecionarPerfilEtiquetaPedido({
+      codigoCarrada: req.params.codigo,
+      numeroPedido: req.params.numeroPedido,
+      etiquetaClienteId: req.params.etiquetaClienteId
+    });
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return responderErro(res, error, 'Erro ao aplicar o perfil da etiqueta ao pedido.');
+  }
+}
+
 async function enviarEtiquetaVolumes(req, res) {
   try {
     const data = await service.enviarEtiquetaVolumes({
@@ -318,6 +331,7 @@ module.exports = {
   gerarPreviewEtiquetaImpressao,
   enviarEtiquetaImpressaoWhatsapp,
   salvarPerfilEtiquetaPedido,
+  selecionarPerfilEtiquetaPedido,
   excluirPerfilEtiquetaPedido,
   enviarEtiquetaVolumes,
   confirmarEtiquetaVolumes,
