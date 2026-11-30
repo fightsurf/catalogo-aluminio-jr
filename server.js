@@ -235,6 +235,8 @@ app.use(mcpClientesOAuthRoutes);
 app.use('/mcp/clientes', mcpClientesRoutes);
 app.use('/api/funcionarios', funcionarioRoutes);
 app.use('/api/fornecedores', fornecedorRoutes);
+app.use('/api/admin/migracao-fornecedores', requireAuth, require('./src/routes/fornecedor/migracao.routes'));
+app.get('/admin-fornecedores/migracao', requireAuth, (_req,res)=>res.sendFile(path.join(__dirname,'views/fornecedor/migracao.html')));
 // Compras de insumos: APIs privadas, incluindo upload efêmero de fotos.
 app.use('/api/compras', requireAuth, require('./src/routes/compras/compras.routes'));
 app.use('/api/volume', volumeRoutes);
