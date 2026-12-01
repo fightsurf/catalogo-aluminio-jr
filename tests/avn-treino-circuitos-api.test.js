@@ -34,7 +34,7 @@ function api(){
    sessions.set(p[0],{id:p[0],usuario_id:p[1],plano_id:p[2],dia_semana:p[3],iniciada_em:p[4],snapshot_exercicios:JSON.parse(p[5]),snapshot_itens:p[6]===null?null:JSON.parse(p[6]),status:'em_andamento'});
    return result([{id:p[0]}]);
   }
-  if(sql.startsWith('SELECT usuario_id,plano_id,dia_semana')||sql.startsWith('SELECT snapshot_exercicios,status')||sql.startsWith('SELECT id,plano_id,dia_semana')){
+  if(sql.startsWith('SELECT usuario_id,plano_id,dia_semana')||sql.startsWith('SELECT snapshot_exercicios,status')||sql.startsWith('SELECT id,plano_id,dia_semana')||sql.startsWith('SELECT id,status,snapshot_exercicios')){
    const session=sessions.get(p[0]);
    return result(session&&(p[1]===undefined||session.usuario_id===p[1])?[session]:[]);
   }
@@ -42,11 +42,21 @@ function api(){
    if(events.has(p[0]))return result([]);
    if([...events.values()].some(e=>e.tipo==='SERIE_CONCLUIDA'&&p[2]===e.tipo&&p[1]===e.execucao_id&&p[4]===e.posicao_exercicio&&p[5]===e.numero_serie))
     throw Object.assign(new Error('Série duplicada'),{code:'23505'});
-   events.set(p[0],{id:p[0],execucao_id:p[1],tipo:p[2],exercicio_id:p[3],posicao_exercicio:p[4],numero_serie:p[5],ocorrido_em:p[12]});
+   events.set(p[0],{id:p[0],execucao_id:p[1],tipo:p[2],exercicio_id:p[3],posicao_exercicio:p[4],numero_serie:p[5],carga_kg:p[6],carga_unidade:p[7],carga_placas:p[8],ocorrido_em:p[12]});
    return result([{id:p[0]}]);
   }
   if(sql.startsWith('SELECT execucao_id FROM public.avn_treino_execucao_eventos'))return result(events.has(p[0])?[events.get(p[0])]:[]);
   if(sql.startsWith('SELECT id,tipo,exercicio_id'))return result([...events.values()].filter(e=>e.execucao_id===p[0]));
+  if(sql.startsWith('SELECT e.id,e.posicao_exercicio'))return result([...events.values()].filter(e=>e.execucao_id===p[0]&&e.tipo==='SERIE_CONCLUIDA'));
+  if(sql.startsWith('WITH cargas AS'))return result([]);
+  if(sql.startsWith("UPDATE public.avn_treino_execucoes SET status='finalizada'")){
+   sessions.get(p[0]).status='finalizada';return result([]);
+  }
+  if(sql.startsWith('UPDATE public.avn_treino_execucao_eventos')){
+   const event=events.get(p[0]);
+   if(!event||event.execucao_id!==p[1])return result([]);
+   Object.assign(event,{carga_unidade:p[2],carga_kg:p[3],carga_placas:p[4]});return result([{id:event.id}]);
+  }
   throw new Error('SQL não previsto no teste: '+sql);
  };
  const pool={query,connect:async()=>({query,release(){}})};
@@ -67,6 +77,7 @@ function api(){
   if(name.endsWith('/avn-treinos-carga.service'))return async()=>{};
   if(name.endsWith('/avn-treino-circuitos-schema.service'))return async()=>{schemaChecks++;};
   if(name.endsWith('/avn-treinos-ultimas-cargas.service'))return {aplicarUltimasCargas:async()=>{}};
+  if(name.endsWith('/avn-treino-cargas-finais.service'))return require('../src/services/avn/avn-treino-cargas-finais.service');
   if(name.endsWith('/avn-treinos-catalogo.service'))return {};
   if(name==='sharp')return ()=>{};
   if(name.startsWith('./avn-'))return {mobile:{}};
@@ -76,7 +87,7 @@ function api(){
  const invoke=async(method,route,{body={},id=body.execucao_id,web=true,usuario=7}={})=>{
   const handler=routers[2].routes.find(r=>r.method===method&&r.args[0]===route)?.args.at(-1);
   assert.ok(handler,'Rota disponível: '+route);
-  const res={statusCode:200,status(code){this.statusCode=code;return this;},json(body){this.body=body;return this;}};
+  const res={statusCode:200,headers:{},set(name,value){this.headers[name]=value;return this;},status(code){this.statusCode=code;return this;},json(body){this.body=body;return this;}};
   await handler({body,params:{id},avnm:{usuario_id:usuario,web}},res);
   return res;
  };
@@ -173,4 +184,38 @@ test('snapshot e eventos continuam restritos ao dono da execução',async()=>{
  assert.equal((await app.invoke('post','/execucoes',{body:b,usuario:8})).statusCode,403);
  await app.invoke('post','/execucoes',{body:b});
  assert.equal((await app.invoke('get','/execucoes/:id',{id:b.execucao_id,usuario:8})).statusCode,404);
+});
+
+test('rotas de cargas esperam finalização, preservam o contrato e atualizam sem recriar eventos',async()=>{
+ const app=api(),b=payload(2);
+ await app.invoke('post','/execucoes',{body:b});
+ const done={id:randomUUID(),tipo:'SERIE_CONCLUIDA',exercicio_id:10,posicao_exercicio:1,numero_serie:1,repeticoes:0,ocorrido_em:new Date().toISOString()};
+ await app.invoke('post','/execucoes/:id/eventos',{id:b.execucao_id,body:{eventos:[done]}});
+ const saveBody={cargas:[{posicao_exercicio:1,numero_serie:1,carga_unidade:'kg',carga_kg:0,carga_placas:null}]};
+ assert.equal((await app.invoke('get','/execucoes/:id/cargas',{id:b.execucao_id})).statusCode,409);
+ assert.equal((await app.invoke('post','/execucoes/:id/cargas',{id:b.execucao_id,body:saveBody})).statusCode,409);
+ await app.invoke('post','/execucoes/:id/eventos',{id:b.execucao_id,body:{eventos:[{id:randomUUID(),tipo:'TREINO_FINALIZADO',ocorrido_em:new Date().toISOString()}]}});
+ const before=app.events.size;
+ const loaded=await app.invoke('get','/execucoes/:id/cargas',{id:b.execucao_id});
+ assert.equal(loaded.statusCode,200);
+ assert.equal(loaded.headers['Cache-Control'],'no-store');
+ assert.deepEqual(loaded.body,{ok:true,cargas:[{posicao_exercicio:1,numero_serie:1,exercicio_id:10,carga_unidade:'kg',carga_kg:null,carga_placas:null,origem:null}]});
+ for(let attempt=0;attempt<2;attempt++)assert.deepEqual((await app.invoke('post','/execucoes/:id/cargas',{id:b.execucao_id,body:saveBody})).body,{ok:true,atualizados:1});
+ assert.equal(app.events.size,before);
+ assert.equal(app.sessions.size,1);
+ assert.equal(app.events.get(done.id).carga_kg,0);
+ const saved=await app.invoke('get','/execucoes/:id/cargas',{id:b.execucao_id});
+ assert.equal(saved.body.cargas[0].origem,'atual');
+ assert.equal(saved.body.cargas[0].carga_kg,0);
+});
+
+test('rotas de cargas rejeitam outro usuário e ocorrências não executadas',async()=>{
+ const app=api(),b=payload(2);
+ await app.invoke('post','/execucoes',{body:b});
+ app.sessions.get(b.execucao_id).status='finalizada';
+ assert.equal((await app.invoke('get','/execucoes/:id/cargas',{id:b.execucao_id,usuario:8})).statusCode,404);
+ const body={cargas:[{posicao_exercicio:2,numero_serie:1,carga_unidade:'kg',carga_kg:20}]};
+ assert.equal((await app.invoke('post','/execucoes/:id/cargas',{id:b.execucao_id,body,usuario:8})).statusCode,404);
+ assert.equal((await app.invoke('post','/execucoes/:id/cargas',{id:b.execucao_id,body})).statusCode,409);
+ assert.equal(app.events.size,0);
 });

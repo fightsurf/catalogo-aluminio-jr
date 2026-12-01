@@ -35,7 +35,7 @@ function createVM(options = {}) {
       this._html = value;
       for (const n of this.children) if (nodes.get(n.id) === n) nodes.delete(n.id);
       this.children = [];
-      for (const match of value.matchAll(/<([a-z]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
+      for (const match of value.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
         const n = new Element(match[1], match[3]); this.children.push(n);
         for (const attribute of match[2].matchAll(/([\w:-]+)="([^"]*)"/g)) n.setAttribute(attribute[1], attribute[2]);
         n.disabled = /\bdisabled(?:\s|$|=)/.test(match[2]); n.hidden = /\bhidden(?:\s|$|=)/.test(match[2]);

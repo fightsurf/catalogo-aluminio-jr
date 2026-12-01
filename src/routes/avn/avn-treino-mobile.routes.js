@@ -11,6 +11,7 @@ const ensureCarga=require('../../services/avn/avn-treinos-carga.service');
 const ensureCircuitos=require('../../services/avn/avn-treino-circuitos-schema.service');
 const {MAX_WEB_ITENS,validarSnapshot}=require('../../services/avn/avn-treino-snapshot');
 const {aplicarUltimasCargas}=require('../../services/avn/avn-treinos-ultimas-cargas.service');
+const {consultarCargasFinais,salvarCargasFinais}=require('../../services/avn/avn-treino-cargas-finais.service');
 // Migração mínima autoaplicável: dificuldade subjetiva não é RIR.
 const dificuldadeReady=pool.query("ALTER TABLE public.avn_treino_execucao_eventos ADD COLUMN IF NOT EXISTS dificuldade VARCHAR(10) CHECK(dificuldade IN ('facil','moderado','dificil'))");
 dificuldadeReady.catch(e=>console.error('[AVN treino Android] Falha ao habilitar dificuldade',e.message));
@@ -207,6 +208,18 @@ execRoutes.post('/execucoes/:id/eventos',wrap(async(req,res)=>{
   }
   await c.query('COMMIT');res.json({ok:true,inseridos:inserted,duplicados:dup});
  }catch(e){await c.query('ROLLBACK').catch(()=>{});if(e.code==='23505')throw err('Série já registrada com outro identificador.',409);throw e;}finally{c.release();}
+}));
+execRoutes.get('/execucoes/:id/cargas',wrap(async(req,res)=>{
+ if(!uuid(req.params.id))throw err('Execução inválida.');
+ await ensureCarga();
+ await ensureCircuitos();
+ res.set('Cache-Control','no-store').json(await consultarCargasFinais(pool,req.params.id,req.avnm.usuario_id));
+}));
+execRoutes.post('/execucoes/:id/cargas',wrap(async(req,res)=>{
+ if(!uuid(req.params.id))throw err('Execução inválida.');
+ await ensureCarga();
+ await ensureCircuitos();
+ res.json(await salvarCargasFinais(pool,req.params.id,req.avnm.usuario_id,req.body?.cargas));
 }));
 execRoutes.get('/execucoes/:id',wrap(async(req,res)=>{
  await ensureCarga();

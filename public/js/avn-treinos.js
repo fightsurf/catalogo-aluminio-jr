@@ -338,6 +338,7 @@ function webMostrarSync(w=webExec){
  const mensagem=w.erroSync?'Há registros aguardando envio. '+w.erroSync:w.salvoFinal?'Treino finalizado e salvo no histórico Web/Android.':w.finalizadaLocal?'Salvando treino…':'';
  if(status){status.textContent=mensagem;status.hidden=!mensagem;}
  if(retry)retry.hidden=!w.erroSync;
+ if(w.finalizadaLocal)webAtualizarConclusao(w);
 }
 function webSincronizar(w=webExec){
  if(!w)return Promise.resolve(false);
@@ -347,7 +348,8 @@ function webSincronizar(w=webExec){
   try{
    while(w.filaEventos.length){
     const lote=w.filaEventos.slice(0,50);
-    await webAPI('/execucoes/'+w.id+'/eventos',{usuario_id:w.usuarioId,eventos:lote});
+    const resposta=await webAPI('/execucoes/'+w.id+'/eventos',{usuario_id:w.usuarioId,eventos:lote});
+    if(resposta.ok!==true)throw Error('O servidor não confirmou a gravação dos eventos.');
     const enviados=new Set(lote.map(x=>x.id));w.filaEventos=w.filaEventos.filter(x=>!enviados.has(x.id));
     w.erroSync='';webSalvarPosicao(w);webMostrarSync(w);
    }
@@ -629,6 +631,106 @@ function webPreviaProximo(){
  const detalhe=item.circuito_tempo_seg?'Volta '+item.circuito_volta+' de '+item.circuito_voltas:mesmaSerie?'Série '+((w.concluidas[indice]||0)+1)+' de '+webSerieTotal(item):'';
  return '<div class="web-upcoming"><div class="web-upcoming-media">'+media(ex,true)+'</div><div class="web-upcoming-copy"><small>'+(mesmaSerie?'Próxima série':'Próximo exercício')+'</small><b>'+esc(ex.nome)+'</b>'+(detalhe?'<small>'+esc(detalhe)+'</small>':'')+'</div></div>';
 }
+/* Cargas do circuito: editar somente depois de confirmar a gravação da execução. */
+function webNovoEditorCargas(id,usuarioId,itens,container){
+ return {id,usuarioId,itens,container,cargas:null,carregando:false,salvando:false,erro:'',salvas:false};
+}
+function webChaveCargas(editor){return 'avn_cargas_circuito_'+editor.usuarioId+'_'+editor.id;}
+function webAreaCargas(editor){const area=$(editor.container);return area?.avnEditorCargas===editor?area:null;}
+function webGuardarRascunhoCargas(editor){
+ try{localStorage.setItem(webChaveCargas(editor),JSON.stringify(editor.cargas.map(x=>({posicao_exercicio:x.posicao_exercicio,numero_serie:x.numero_serie,carga_unidade:x.carga_unidade,valor:x.valor,invalida:x.invalida===true}))));}
+ catch(_){editor.avisoLocal=true;}
+}
+function webGruposCargas(editor){
+ const grupos=new Map();
+ for(const carga of editor.cargas||[]){
+  const item=editor.itens[Number(carga.posicao_exercicio)-1];if(!item?.circuito_tempo_seg)continue;
+  const bloco=Number(item.circuito_bloco),volta=Number(item.circuito_volta)||1,posicao=Number(item.circuito_posicao)||0;
+  if(!grupos.has(bloco))grupos.set(bloco,{nome:item.circuito_nome||'Circuito',bloco,voltas:new Set(),linhas:new Map()});
+  const grupo=grupos.get(bloco);grupo.voltas.add(volta);
+  if(!grupo.linhas.has(posicao))grupo.linhas.set(posicao,{nome:item.exercicio_nome||buscarNome(item.exercicio_id),posicao,cargas:new Map()});
+  grupo.linhas.get(posicao).cargas.set(volta,carga);
+ }
+ return [...grupos.values()].sort((a,b)=>a.bloco-b.bloco);
+}
+function webRenderCargas(editor){
+ const area=webAreaCargas(editor);if(!area)return;
+ if(editor.carregando){area.innerHTML='<p class="hint" role="status">Buscando as últimas cargas…</p>';return;}
+ if(!editor.cargas){
+  area.innerHTML='<p class="web-load-error" role="alert">'+esc(editor.erro||'As cargas estarão disponíveis após salvar o treino.')+'</p><button class="btn" type="button" id="'+editor.container+'Tentar">Carregar cargas novamente</button>';
+  area.querySelector('#'+editor.container+'Tentar').onclick=()=>webCarregarCargas(editor);return;
+ }
+ const grupos=webGruposCargas(editor);
+ if(!grupos.length){area.innerHTML='<p class="hint">Nenhum exercício de circuito concluído para registrar cargas.</p>';return;}
+ const tabelas=grupos.map((grupo,i)=>{
+  const voltas=[...grupo.voltas].sort((a,b)=>a-b);
+  const linhas=[...grupo.linhas.values()].sort((a,b)=>a.posicao-b.posicao).map(linha=>'<tr><th scope="row">'+esc(linha.nome)+'</th>'+voltas.map(volta=>{
+   const c=linha.cargas.get(volta);if(!c)return '<td class="web-load-empty" aria-label="Não executado">—</td>';
+   const id=editor.container+'Campo'+c.posicao_exercicio+'_'+c.numero_serie,unidade=c.carga_unidade==='placas'?'placas':'kg';
+   return '<td><label class="web-load-cell"><input id="'+id+'" type="number" inputmode="'+(unidade==='kg'?'decimal':'numeric')+'" min="0" max="'+(unidade==='kg'?2000:200)+'" step="'+(unidade==='kg'?'any':'1')+'" value="'+esc(c.valor)+'" placeholder="—" aria-label="'+esc(linha.nome+', '+grupo.nome+', volta '+volta+', carga em '+unidade)+'" '+(editor.salvando?'disabled':'')+'><span>'+unidade+'</span></label></td>';
+  }).join('')+'</tr>').join('');
+  return '<section class="web-load-group"><h4>Circuito '+(i+1)+' · '+esc(grupo.nome)+'</h4><div class="web-load-table-scroll" tabindex="0" aria-label="Cargas de '+esc(grupo.nome)+'"><table class="web-load-table"><thead><tr><th scope="col">Exercício</th>'+voltas.map(v=>'<th scope="col">Volta '+v+'</th>').join('')+'</tr></thead><tbody>'+linhas+'</tbody></table></div></section>';
+ }).join('');
+ area.innerHTML='<div class="web-load-intro"><h3>Cargas do treino</h3><p>Confira as últimas cargas e ajuste o que usou hoje. Campos vazios ficam sem carga registrada; use 0 para exercício sem carga adicional.</p></div>'+tabelas+
+  '<div class="web-load-actions"><button class="btn primary" type="button" id="'+editor.container+'Salvar" '+(editor.salvando?'disabled':'')+'>'+(editor.salvando?'Salvando cargas…':'Salvar cargas')+'</button><p id="'+editor.container+'Status" role="status" class="'+(editor.erro?'web-load-error':'hint')+'">'+esc(editor.erro||(editor.salvas?'Cargas salvas neste treino.':editor.avisoLocal?'Mantenha esta tela aberta até salvar as cargas.':'Revise os valores antes de salvar.'))+'</p></div>';
+ for(const c of editor.cargas){
+  const input=area.querySelector('#'+editor.container+'Campo'+c.posicao_exercicio+'_'+c.numero_serie);if(!input)continue;
+  input.oninput=()=>{c.valor=input.value;c.invalida=input.validity?.badInput===true;editor.salvas=false;editor.erro='';webGuardarRascunhoCargas(editor);const status=area.querySelector('#'+editor.container+'Status');if(status){status.className='hint';status.textContent='Alterações aguardando Salvar cargas.';}};
+ }
+ area.querySelector('#'+editor.container+'Salvar').onclick=()=>webSalvarCargas(editor);
+}
+async function webCarregarCargas(editor){
+ if(editor.carregando||editor.salvando)return;
+ editor.carregando=true;editor.erro='';webRenderCargas(editor);
+ try{
+  const resposta=await webAPI('/execucoes/'+editor.id+'/cargas?usuario_id='+encodeURIComponent(editor.usuarioId),{},'GET');
+  if(resposta.ok!==true||!Array.isArray(resposta.cargas))throw Error('O servidor não confirmou a consulta das cargas.');
+  let rascunho=[];try{rascunho=JSON.parse(localStorage.getItem(webChaveCargas(editor))||'[]');}catch(_){}
+  const salvos=new Map((Array.isArray(rascunho)?rascunho:[]).map(x=>[x.posicao_exercicio+'_'+x.numero_serie,x]));
+  editor.cargas=resposta.cargas.filter(x=>editor.itens[Number(x.posicao_exercicio)-1]?.circuito_tempo_seg).map(x=>{
+   const anterior=salvos.get(x.posicao_exercicio+'_'+x.numero_serie),unidade=x.carga_unidade==='placas'?'placas':'kg';
+   const valor=unidade==='placas'?x.carga_placas:x.carga_kg;
+   return {...x,carga_unidade:unidade,valor:anterior?.carga_unidade===unidade?String(anterior.valor??''):String(valor??''),invalida:anterior?.carga_unidade===unidade&&anterior.invalida===true};
+  });
+ }catch(e){editor.erro=e.message||'Não foi possível consultar as cargas.';}
+ finally{editor.carregando=false;webRenderCargas(editor);}
+}
+async function webSalvarCargas(editor){
+ if(editor.salvando||!editor.cargas?.length)return;
+ editor.erro='';editor.salvas=false;
+ try{
+  const cargas=editor.cargas.map(x=>{
+   const raw=String(x.valor??'').trim(),valor=raw===''?null:Number(raw),unidade=x.carga_unidade==='placas'?'placas':'kg';
+   if(x.invalida||valor!==null&&(!Number.isFinite(valor)||valor<0||valor>(unidade==='kg'?2000:200)||(unidade==='placas'&&!Number.isInteger(valor))))throw Error('Informe cargas válidas: de 0 a 2.000 kg ou de 0 a 200 placas inteiras.');
+   return {posicao_exercicio:Number(x.posicao_exercicio),numero_serie:Number(x.numero_serie),carga_unidade:unidade,carga_kg:unidade==='kg'?valor:null,carga_placas:unidade==='placas'?valor:null};
+  });
+  editor.salvando=true;webGuardarRascunhoCargas(editor);webRenderCargas(editor);
+  const resposta=await webAPI('/execucoes/'+editor.id+'/cargas',{usuario_id:editor.usuarioId,cargas});
+  if(resposta.ok!==true||Number(resposta.atualizados)!==cargas.length)throw Error('O servidor não confirmou todas as cargas. Tente salvar novamente.');
+  editor.salvas=true;try{localStorage.removeItem(webChaveCargas(editor));}catch(_){}
+ }catch(e){editor.erro=e.message||'Não foi possível salvar as cargas. Seus valores foram mantidos para tentar novamente.';}
+ finally{editor.salvando=false;webRenderCargas(editor);}
+}
+function webAtualizarConclusao(w){
+ if(webExec!==w||w.etapa!=='finalizado')return;
+ const titulo=$('webConclusaoTitulo'),mensagem=$('webConclusaoStatus'),area=$('webCargas');if(!titulo||!mensagem||!area)return;
+ const temCargas=w.itens.some((item,i)=>item.circuito_tempo_seg&&(w.concluidas[i]||0)>0);
+ titulo.textContent=w.salvoFinal?'Treino salvo no histórico':w.erroSync?'Treino aguardando gravação':'Salvando treino…';
+ mensagem.textContent=w.salvoFinal?(temCargas?'Agora registre as cargas dos exercícios concluídos.':'Você pode consultar os exercícios e as cargas no histórico.'):w.erroSync?'A gravação ainda não foi confirmada. Use Tentar salvar novamente.':'Aguarde a confirmação do servidor.';
+ if(!w.salvoFinal||!temCargas){area.innerHTML='';return;}
+ if(!w.editorCargas)w.editorCargas=webNovoEditorCargas(w.id,w.usuarioId,w.itens,'webCargas');
+ if(area.avnEditorCargas!==w.editorCargas){area.avnEditorCargas=w.editorCargas;webRenderCargas(w.editorCargas);}
+ if(!w.editorCargas.cargas&&!w.editorCargas.carregando&&!w.editorCargas.erro)webCarregarCargas(w.editorCargas);
+}
+async function webAbrirCargasHistorico(id,usuarioId=state.usuarioId){
+ const d=await fetchJSON('/mobile/web/execucoes/'+id+'?usuario_id='+encodeURIComponent(usuarioId));
+ if(d.status!=='finalizada')throw Error('Finalize o treino antes de registrar as cargas.');
+ let modal=$('avn-modal-cargas');if(!modal){modal=document.createElement('dialog');modal.id='avn-modal-cargas';modal.className='avn-dialog avn-dialog-cargas';document.body.appendChild(modal);}
+ modal.innerHTML='<div class="avn-dialog-header"><div><h2>Cargas do treino</h2><p>'+esc(new Date(d.iniciada_em).toLocaleString('pt-BR'))+'</p></div><button class="btn ghost" type="button" id="fecharCargasHistorico">Fechar ×</button></div><div id="historicoCargas" class="web-load-editor"></div>';
+ modal.querySelector('#fecharCargasHistorico').onclick=()=>modal.close();
+ const editor=webNovoEditorCargas(id,usuarioId,Array.isArray(d.snapshot_itens)?d.snapshot_itens:[],'historicoCargas');
+ $('historicoCargas').avnEditorCargas=editor;if(!modal.open)modal.showModal();await webCarregarCargas(editor);
+}
 function webRender(){
  const w=webExec,m=webModal();if(!w)return;
  const item=w.itens[w.indice],feitas=w.concluidas[w.indice]||0,total=webSerieTotal(item),terminado=webTerminado(w.indice,w);
@@ -643,7 +745,7 @@ function webRender(){
  const form=w.etapa==='serie'&&!terminado?'<div class="web-fields"><label>Repetições<input id="webRepeticoes" type="number" min="0" max="1000" value="'+esc(reps)+'"></label><label>Unidade<select id="webUnidade"><option value="kg" '+(unidade==='kg'?'selected':'')+'>kg</option><option value="placas" '+(unidade==='placas'?'selected':'')+'>Placas</option></select></label><label>Carga<input id="webCarga" type="number" step="'+(unidade==='kg'?'0.5':'1')+'" min="0" max="'+(unidade==='kg'?'2000':'200')+'" value="'+esc(valor)+'"></label><label>RIR<input id="webRir" type="number" min="0" max="10" placeholder="Opcional"></label></div><button type="button" class="btn primary web-main-action" id="webConcluirSerie">Concluir série '+(feitas+1)+' de '+total+'</button>':'';
  const proximo=w.etapa==='proximo'?'<div class="web-next"><strong>'+(temPendentes?'Exercício concluído ou pulado.':'Todas as etapas foram concluídas ou puladas.')+'</strong><p>'+(temPendentes?'Use Anterior ou Próximo para continuar o treino.':'Finalize o treino para salvar a sessão.')+'</p></div>':'';
  const previsto=item.circuito_tempo_seg?esc(item.circuito_nome)+' · Volta '+item.circuito_volta+' de '+item.circuito_voltas+' · Exercício '+(item.circuito_posicao+1)+' de '+item.circuito_exercicios+'<br>'+item.circuito_tempo_seg+' s de exercício · '+webRestante(item)+' s de '+esc((descansoNome[item.circuito_descanso_tipo]||'intervalo').toLowerCase()):'Série '+Math.min(feitas+1,total)+' de '+total+' · Previsto: '+esc(item.repeticoes)+' repetições · '+webRestante(item)+' s de descanso';
- m.innerHTML='<div class="web-modal-header"><div><small>EXECUÇÃO DE TREINO · '+esc(NOMES[state.treinoDia])+'</small><h2>'+esc(state.treino.nome)+'</h2><span>Tempo total: <b id="webTempoTotal">00:00</b> · Etapas: '+todas+'/'+alvo+'</span></div><button class="btn web-close" type="button" id="webFechar" aria-label="Fechar e continuar depois">×</button></div><div class="web-progress"><div style="width:'+Math.min(100,Math.round(100*todas/Math.max(1,alvo)))+'%"></div></div>'+(finalizado?'<div class="web-next web-finished"><h3>Treino concluído</h3><p>Você completou esta execução.</p><button class="btn" id="webVerHistorico" type="button">Ver histórico</button></div>':'<section class="web-focus"><div class="web-media">'+media(ex,true)+'</div><div class="web-details"><div class="web-instructions"><small>Exercício '+(w.indice+1)+' de '+w.itens.length+'</small><h3>'+esc(nome)+'</h3><p>'+previsto+'</p></div>'+duracao+form+proximo+'</div></section><div class="web-footer"><button type="button" class="btn" id="webAnterior" '+(w.indice===0?'disabled':'')+'>← Anterior</button><button type="button" class="btn" id="webAvancar" '+(webProximoIndice(1)<0?'disabled':'')+'>Próximo →</button><button type="button" class="btn" id="webPausar" aria-pressed="false" '+(terminado&&w.etapa!=='descanso'?'disabled':'')+'>Pausar exercício</button><button type="button" class="btn" id="webPular" '+(terminado?'disabled':'')+'>Pular exercício</button><button type="button" class="btn" id="webFinalizar">Finalizar treino</button><button type="button" class="btn danger" id="webCancelar">Cancelar treino</button></div>')+'<div class="web-sync-row"><p class="web-sync" id="webSyncStatus" role="status" hidden></p><button type="button" class="btn" id="webTentarSalvar" hidden>Tentar salvar novamente</button></div>';
+ m.innerHTML='<div class="web-modal-header"><div><small>EXECUÇÃO DE TREINO · '+esc(NOMES[state.treinoDia])+'</small><h2>'+esc(state.treino.nome)+'</h2><span>Tempo total: <b id="webTempoTotal">00:00</b> · Etapas: '+todas+'/'+alvo+'</span></div><button class="btn web-close" type="button" id="webFechar" aria-label="Fechar e continuar depois">×</button></div><div class="web-progress"><div style="width:'+Math.min(100,Math.round(100*todas/Math.max(1,alvo)))+'%"></div></div>'+(finalizado?'<section class="web-finish-review"><div class="web-finish-status"><h3 id="webConclusaoTitulo">Salvando treino…</h3><p id="webConclusaoStatus" role="status">Aguarde a confirmação do servidor.</p></div><div id="webCargas" class="web-load-editor"></div><button class="btn" id="webVerHistorico" type="button">Ver histórico</button></section>':'<section class="web-focus"><div class="web-media">'+media(ex,true)+'</div><div class="web-details"><div class="web-instructions"><small>Exercício '+(w.indice+1)+' de '+w.itens.length+'</small><h3>'+esc(nome)+'</h3><p>'+previsto+'</p></div>'+duracao+form+proximo+'</div></section><div class="web-footer"><button type="button" class="btn" id="webAnterior" '+(w.indice===0?'disabled':'')+'>← Anterior</button><button type="button" class="btn" id="webAvancar" '+(webProximoIndice(1)<0?'disabled':'')+'>Próximo →</button><button type="button" class="btn" id="webPausar" aria-pressed="false" '+(terminado&&w.etapa!=='descanso'?'disabled':'')+'>Pausar exercício</button><button type="button" class="btn" id="webPular" '+(terminado?'disabled':'')+'>Pular exercício</button><button type="button" class="btn" id="webFinalizar">Finalizar treino</button><button type="button" class="btn danger" id="webCancelar">Cancelar treino</button></div>')+'<div class="web-sync-row"><p class="web-sync" id="webSyncStatus" role="status" hidden></p><button type="button" class="btn" id="webTentarSalvar" hidden>Tentar salvar novamente</button></div>';
  m.querySelector('#webFechar').onclick=()=>webFecharModal();
  m.querySelector('#webTentarSalvar').onclick=()=>webSincronizar(w);
  if(finalizado){m.querySelector('#webVerHistorico').onclick=()=>{webFecharModal();abrirHistoricoTreinos();};webMostrarSync(w);webAtualizarRelogios();return;}
@@ -718,19 +820,10 @@ window.addEventListener('pageshow',ev=>{
 
 function abrirHistoricoTreinos(){
  let modal=$('avn-modal-historico');if(!modal){modal=document.createElement('dialog');modal.id='avn-modal-historico';modal.className='avn-dialog';document.body.appendChild(modal);}
- modal.innerHTML='<div class="avn-dialog-header"><h2>Histórico recente</h2><button class="btn ghost" id="fecharHistorico">Fechar ×</button></div><h3>Treinos registrados na web</h3><div id="historico" class="list-rows">Carregando...</div><h3>Treinos executados no Android ou na Web</h3><div id="historicoAvnAndroid" class="list-rows"></div>';
+ modal.innerHTML='<div class="avn-dialog-header"><h2>Histórico recente</h2><button class="btn ghost" id="fecharHistorico">Fechar ×</button></div><p class="hint">Circuitos, musculação e registros manuais, do mais recente para o mais antigo.</p><div id="historico" class="list-rows">Carregando...</div>';
  modal.querySelector('#fecharHistorico').onclick=()=>modal.close();
  if(!modal.open)modal.showModal();
- renderHistorico();renderHistoricoAndroid();
-}
-async function renderHistoricoAndroid(){
- const area=$('historicoAvnAndroid');if(!area)return;
- try{
-  const sessoes=await fetchJSON('/mobile/execucoes?usuario_id='+state.usuarioId);if(!area.isConnected)return;
-  area.innerHTML=sessoes.length?sessoes.map(s=>`<div class="plan"><div><strong>${esc(s.plano_nome)}</strong><small>${esc(NOMES[s.dia_semana])} · ${esc(new Date(s.iniciada_em).toLocaleString('pt-BR'))} · ${esc(s.series_concluidas)} séries · ${esc(s.status)}</small></div><div class="row"><button type="button" class="btn small" data-android-ver="${esc(s.id)}">Detalhes</button><button type="button" class="btn danger small" data-android-del="${esc(s.id)}" ${s.status==='finalizada'?'':'disabled title="Apenas treinos finalizados"'}>Excluir</button></div></div>`).join(''):'<p class="hint">Nenhum treino executado registrado.</p>';
-  area.querySelectorAll('[data-android-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir permanentemente esta execução de treino?'))return;try{await fetchJSON('/mobile/execucoes/'+b.dataset.androidDel,{method:'DELETE',body:JSON.stringify({usuario_id:state.usuarioId})});await renderHistoricoAndroid();toast('Execução excluída.');}catch(e){toast(e.message,true);}});
-  area.querySelectorAll('[data-android-ver]').forEach(b=>b.onclick=async()=>{try{const d=await fetchJSON('/mobile/execucoes/'+b.dataset.androidVer);alert(d.eventos.map(e=>e.tipo+' · Série '+(e.numero_serie||'-')+' · '+formatCarga(e)).join('\n'));}catch(e){toast(e.message,true);}});
- }catch(e){if(area.isConnected)area.textContent='Histórico de execuções indisponível: '+e.message;}
+ renderHistorico();
 }
 async function configurarAndroidNoRegistro(){
  const card=document.querySelector('#conteudo .grid-2 > section:nth-child(2)');
@@ -948,12 +1041,37 @@ async function abrirAdicionarRegistro(indice){
 }
 async function renderHistorico(){
  const area=$('historico');if(!area)return;
- try{
-  const data=await fetchJSON('/sessoes?usuario_id='+state.usuarioId);if(!area.isConnected)return;
-  area.innerHTML=data.length?data.map(x=>`<div class="plan"><div><strong>${esc(x.plano_nome)}</strong><small>${String(x.observacoes||'').startsWith('Circuito cronometrado:')?'🥊 Circuito · ':'🏋️ Musculação · '}${esc(NOMES[x.dia_semana])} · ${esc(new Date(x.realizado_em).toLocaleString('pt-BR'))} · ${x.total_exercicios} exercícios</small></div><div class="row"><button class="btn small" data-ver-sessao="${x.id}">Detalhes</button><button class="btn danger small" data-excluir-sessao="${x.id}">Excluir</button></div></div>`).join(''):'<div class="empty">Nenhum treino registrado.</div>';
-  area.querySelectorAll('[data-ver-sessao]').forEach(b=>b.onclick=async()=>{try{const d=await fetchJSON('/sessoes/'+b.dataset.verSessao);alert(d.plano_nome+' · '+NOMES[d.dia_semana]+'\n'+d.exercicios.map(x=>x.nome+': '+x.series_realizadas+' séries, '+x.repeticoes_realizadas+' reps, '+formatCarga(x)).join('\n'));}catch(e){toast(e.message,true);}});
-  area.querySelectorAll('[data-excluir-sessao]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir este registro? A programação permanecerá.'))return;try{await fetchJSON('/sessoes/'+b.dataset.excluirSessao,{method:'DELETE',body:JSON.stringify({usuario_id:state.usuarioId})});await renderHistorico();toast('Registro excluído.');}catch(e){toast(e.message,true);}});
- }catch(e){if(area.isConnected)area.textContent='Erro ao carregar histórico: '+e.message;}
+ const usuarioId=state.usuarioId;
+ const resultados=await Promise.allSettled([
+  fetchJSON('/sessoes?usuario_id='+encodeURIComponent(usuarioId)),
+  fetchJSON('/mobile/execucoes?usuario_id='+encodeURIComponent(usuarioId))
+ ]);
+ if(!area.isConnected||state.usuarioId!==usuarioId)return;
+ const erros=resultados.flatMap((r,i)=>r.status==='rejected'?['Não foi possível consultar '+(i?'as execuções':'os registros manuais')+': '+r.reason.message]:[]);
+ const registros=resultados.flatMap((r,i)=>r.status==='fulfilled'?r.value.map(x=>({...x,execucao:i===1,data_historico:i?x.iniciada_em:x.realizado_em})):[])
+  .sort((a,b)=>new Date(b.data_historico)-new Date(a.data_historico));
+ area.innerHTML=erros.map(e=>'<p class="web-load-error" role="alert">'+esc(e)+'</p>').join('')+(registros.length?registros.map(x=>{
+  const execucao=x.execucao,finalizada=x.status==='finalizada',tipo=execucao?'Treino executado':String(x.observacoes||'').startsWith('Circuito cronometrado:')?'Circuito':'Registro manual';
+  const status=execucao?' · '+(finalizada?'Finalizado':'Em andamento'):'',contagem=execucao?x.series_concluidas+' etapas concluídas':x.total_exercicios+' exercícios';
+  return '<div class="plan"><div><strong>'+esc(x.plano_nome)+'</strong><small>'+esc(tipo+' · '+NOMES[x.dia_semana]+' · '+new Date(x.data_historico).toLocaleString('pt-BR')+' · '+contagem+status)+'</small></div><div class="row">'+
+   '<button class="btn small" type="button" data-historico-ver="'+esc(x.id)+'" data-execucao="'+execucao+'">Detalhes</button>'+
+   (execucao&&finalizada?'<button class="btn small primary" type="button" data-historico-cargas="'+esc(x.id)+'">Cargas</button>':'')+
+   '<button class="btn danger small" type="button" data-historico-excluir="'+esc(x.id)+'" data-execucao="'+execucao+'" '+(execucao&&!finalizada?'disabled title="Apenas treinos finalizados"':'')+'>Excluir</button></div></div>';
+ }).join(''):erros.length?'':'<div class="empty">Nenhum treino registrado.</div>');
+ area.querySelectorAll('[data-historico-ver]').forEach(b=>b.onclick=async()=>{try{
+  const execucao=b.dataset.execucao==='true',id=b.dataset.historicoVer;
+  const d=await fetchJSON(execucao?'/mobile/web/execucoes/'+id+'?usuario_id='+encodeURIComponent(usuarioId):'/sessoes/'+id);
+  const linhas=execucao?d.eventos.filter(e=>e.tipo==='SERIE_CONCLUIDA').map(e=>{
+   const item=d.snapshot_itens?.[Number(e.posicao_exercicio)-1],nome=item?.exercicio_nome||buscarNome(e.exercicio_id);
+   return nome+(item?.circuito_volta?' · '+item.circuito_nome+' · Volta '+item.circuito_volta:' · Série '+e.numero_serie)+' · '+formatCarga(e);
+  }):d.exercicios.map(x=>x.nome+': '+x.series_realizadas+' séries, '+x.repeticoes_realizadas+' reps, '+formatCarga(x));
+  alert((d.plano_nome||'Treino')+' · '+NOMES[d.dia_semana]+'\n'+linhas.join('\n'));
+ }catch(e){toast(e.message,true);}});
+ area.querySelectorAll('[data-historico-cargas]').forEach(b=>b.onclick=()=>webAbrirCargasHistorico(b.dataset.historicoCargas,usuarioId).catch(e=>toast(e.message,true)));
+ area.querySelectorAll('[data-historico-excluir]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('Excluir permanentemente este registro de treino?'))return;
+  try{const execucao=b.dataset.execucao==='true';await fetchJSON((execucao?'/mobile/execucoes/':'/sessoes/')+b.dataset.historicoExcluir,{method:'DELETE',body:JSON.stringify({usuario_id:usuarioId})});await renderHistorico();toast('Registro excluído.');}catch(e){toast(e.message,true);}
+ });
 }
 async function salvarSessao(){const d=state.treino.dias.find(x=>Number(x.dia_semana)===state.treinoDia),itens=d?.exercicios||[];
  const cards=[...document.querySelectorAll('[data-realizado]')];if(cards.length!==itens.length||!cards.length)return toast('Dia sem exercícios.',true);
