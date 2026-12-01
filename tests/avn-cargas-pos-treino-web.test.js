@@ -128,3 +128,70 @@ test('musculação tradicional mantém conclusão simples, sem abrir formulário
  assert.equal(h.exec.salvoFinal,true);assert.equal(requests.length,0);assert.equal(h.node('webCargas').innerHTML,'');
  assert.equal(h.node('webConclusaoStatus').textContent,'Você pode consultar os exercícios e as cargas no histórico.');
 });
+
+function mudarUnidade(h,bloco,posicao,unidade,prefix='webCargas'){
+ const select=h.node(prefix+'Unidade'+bloco+'_'+posicao);select.value=unidade;select.onchange();
+}
+
+test('seletor muda todas as voltas apenas da linha escolhida, sem converter kg em placas',async()=>{
+ const h=createVM({plan:fixture([circuito(),circuito({nome:'Outro circuito',voltas:1,exercicios:[11]})])});
+ const requests=cargasAPI(h,{defaults:{1:{carga_kg:20},2:{carga_kg:0},3:{carga_kg:25},4:{carga_kg:15},5:{carga_kg:30}}});
+ await concluir(h,5000);
+ assert.equal(h.node('webCargasUnidade0_0').value,'kg');
+ mudarUnidade(h,0,0,'placas');
+ assert.equal(h.node('webCargasUnidade0_0').value,'placas');
+ assert.equal(h.node('webCargasCampo1_1').value,'');assert.equal(h.node('webCargasCampo3_1').value,'');
+ assert.equal(h.node('webCargasCampo1_1').getAttribute('step'),'1');
+ assert.equal(h.node('webCargasCampo1_1').getAttribute('inputmode'),'numeric');
+ assert.match(h.node('webCargasCampo1_1').getAttribute('aria-label'),/placas/);
+ assert.equal(h.node('webCargasCampo2_1').value,'0');assert.equal(h.node('webCargasCampo4_1').value,'15');
+ assert.equal(h.node('webCargasCampo5_1').value,'30');assert.equal(h.node('webCargasUnidade1_0').value,'kg');
+ preencher(h,1,'6');preencher(h,3,'7');
+ mudarUnidade(h,0,0,'kg');
+ assert.equal(h.node('webCargasCampo1_1').value,'20');assert.equal(h.node('webCargasCampo3_1').value,'25');
+ assert.equal(h.node('webCargasCampo1_1').getAttribute('step'),'any');
+ mudarUnidade(h,0,0,'placas');
+ assert.equal(h.node('webCargasCampo1_1').value,'6');assert.equal(h.node('webCargasCampo3_1').value,'7');
+ await h.node('webCargasSalvar').onclick();
+ const post=requests.find(r=>r.method==='POST');
+ assert.deepEqual(post.body.cargas.filter(x=>[1,3].includes(x.posicao_exercicio)).map(x=>[x.carga_unidade,x.carga_kg,x.carga_placas]),[['placas',null,6],['placas',null,7]]);
+ assert.deepEqual(post.body.cargas.filter(x=>[2,4,5].includes(x.posicao_exercicio)).map(x=>x.carga_unidade),['kg','kg','kg']);
+ assert.equal(h.sessions.size,1);
+});
+
+test('rascunho restaura seletor e valores separados por unidade no editor do histórico',async()=>{
+ const h=createVM({plan:fixture([circuito()])});cargasAPI(h,{defaults:{1:{carga_kg:22.5},3:{carga_kg:27.5}}});await concluir(h);
+ mudarUnidade(h,0,0,'placas');preencher(h,1,'0');preencher(h,3,'8');
+ const exec=h.exec;await h.run(`webAbrirCargasHistorico('${exec.id}',1)`);
+ assert.equal(h.exec,exec);assert.equal(h.node('historicoCargasUnidade0_0').value,'placas');
+ assert.equal(h.node('historicoCargasCampo1_1').value,'0');assert.equal(h.node('historicoCargasCampo3_1').value,'8');
+ mudarUnidade(h,0,0,'kg','historicoCargas');
+ assert.equal(h.node('historicoCargasCampo1_1').value,'22.5');assert.equal(h.node('historicoCargasCampo3_1').value,'27.5');
+ mudarUnidade(h,0,0,'placas','historicoCargas');
+ assert.equal(h.node('historicoCargasCampo1_1').value,'0');assert.equal(h.node('historicoCargasCampo3_1').value,'8');
+});
+
+test('legado com unidades diferentes por volta conserva valores até escolha explícita',async()=>{
+ const h=createVM({plan:fixture([circuito()])});
+ const requests=cargasAPI(h,{defaults:{1:{carga_kg:30,origem:'atual'},3:{carga_unidade:'placas',carga_placas:5,origem:'atual'}}});
+ await concluir(h);
+ assert.equal(h.node('webCargasUnidade0_0').value,'mista');
+ assert.match(h.node('webCargas').innerHTML,/<option value="mista" selected disabled>Unidades por volta/);
+ assert.equal(h.node('webCargasCampo1_1').value,'30');assert.equal(h.node('webCargasCampo3_1').value,'5');
+ mudarUnidade(h,0,0,'kg');
+ assert.equal(h.node('webCargasCampo1_1').value,'30');assert.equal(h.node('webCargasCampo3_1').value,'');
+ mudarUnidade(h,0,0,'placas');
+ assert.equal(h.node('webCargasCampo1_1').value,'');assert.equal(h.node('webCargasCampo3_1').value,'5');
+ assert.equal(requests.filter(r=>r.method==='POST').length,0);
+});
+
+test('unidade histórica placas é selecionada; validação rejeita fracionário e aceita zero e vazio',async()=>{
+ const h=createVM({plan:fixture([circuito()])});
+ const requests=cargasAPI(h,{defaults:{1:{carga_unidade:'placas',carga_placas:4,unidade_exercicio:'placas'},3:{carga_unidade:'placas',carga_placas:5,unidade_exercicio:'placas'}}});
+ await concluir(h);assert.equal(h.node('webCargasUnidade0_0').value,'placas');
+ preencher(h,1,'4.5');await h.node('webCargasSalvar').onclick();
+ assert.equal(requests.filter(r=>r.method==='POST').length,0);assert.match(h.node('webCargas').innerHTML,/placas inteiras/);
+ preencher(h,1,'0');preencher(h,3,'');preencher(h,2,'12.75');await h.node('webCargasSalvar').onclick();
+ const post=requests.find(r=>r.method==='POST');
+ assert.deepEqual(post.body.cargas.map(x=>[x.carga_unidade,x.carga_kg,x.carga_placas]),[['placas',null,0],['kg',12.75,null],['placas',null,null],['kg',null,null]]);
+});

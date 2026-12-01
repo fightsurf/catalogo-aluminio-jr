@@ -55,7 +55,7 @@ function api(){
   if(sql.startsWith('UPDATE public.avn_treino_execucao_eventos')){
    const event=events.get(p[0]);
    if(!event||event.execucao_id!==p[1])return result([]);
-   Object.assign(event,{carga_unidade:p[2],carga_kg:p[3],carga_placas:p[4]});return result([{id:event.id}]);
+   Object.assign(event,{carga_unidade:p[2],carga_kg:p[3],carga_placas:p[4],carga_registrada_em:new Date().toISOString()});return result([{id:event.id}]);
   }
   throw new Error('SQL não previsto no teste: '+sql);
  };

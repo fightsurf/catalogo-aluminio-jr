@@ -638,8 +638,24 @@ function webNovoEditorCargas(id,usuarioId,itens,container){
 function webChaveCargas(editor){return 'avn_cargas_circuito_'+editor.usuarioId+'_'+editor.id;}
 function webAreaCargas(editor){const area=$(editor.container);return area?.avnEditorCargas===editor?area:null;}
 function webGuardarRascunhoCargas(editor){
- try{localStorage.setItem(webChaveCargas(editor),JSON.stringify(editor.cargas.map(x=>({posicao_exercicio:x.posicao_exercicio,numero_serie:x.numero_serie,carga_unidade:x.carga_unidade,valor:x.valor,invalida:x.invalida===true}))));}
+ try{localStorage.setItem(webChaveCargas(editor),JSON.stringify(editor.cargas.map(x=>{
+  x.valores_unidades=x.valores_unidades||{};x.valores_unidades[x.carga_unidade]={valor:x.valor,invalida:x.invalida===true};
+  return {posicao_exercicio:x.posicao_exercicio,numero_serie:x.numero_serie,carga_unidade:x.carga_unidade,valor:x.valor,invalida:x.invalida===true,valores_unidades:x.valores_unidades};
+ })));}
  catch(_){editor.avisoLocal=true;}
+}
+function webUnidadeLinhaCargas(linha){
+ const unidades=new Set([...linha.cargas.values()].map(c=>c.carga_unidade==='placas'?'placas':'kg'));
+ return unidades.size===1?[...unidades][0]:'mista';
+}
+function webTrocarUnidadeCargas(editor,linha,unidade){
+ if(editor.salvando||!['kg','placas'].includes(unidade))return;
+ for(const c of linha.cargas.values()){
+  c.valores_unidades=c.valores_unidades||{};c.valores_unidades[c.carga_unidade]={valor:c.valor,invalida:c.invalida===true};
+  const anterior=c.valores_unidades[unidade];c.carga_unidade=unidade;c.valor=anterior?.valor??'';c.invalida=anterior?.invalida===true;
+ }
+ editor.salvas=false;editor.erro='';editor.avisoUnidade='Unidade alterada. Confira as cargas antes de salvar.';
+ webGuardarRascunhoCargas(editor);webRenderCargas(editor);
 }
 function webGruposCargas(editor){
  const grupos=new Map();
@@ -664,18 +680,28 @@ function webRenderCargas(editor){
  if(!grupos.length){area.innerHTML='<p class="hint">Nenhum exercício de circuito concluído para registrar cargas.</p>';return;}
  const tabelas=grupos.map((grupo,i)=>{
   const voltas=[...grupo.voltas].sort((a,b)=>a-b);
-  const linhas=[...grupo.linhas.values()].sort((a,b)=>a.posicao-b.posicao).map(linha=>'<tr><th scope="row">'+esc(linha.nome)+'</th>'+voltas.map(volta=>{
-   const c=linha.cargas.get(volta);if(!c)return '<td class="web-load-empty" aria-label="Não executado">—</td>';
-   const id=editor.container+'Campo'+c.posicao_exercicio+'_'+c.numero_serie,unidade=c.carga_unidade==='placas'?'placas':'kg';
-   return '<td><label class="web-load-cell"><input id="'+id+'" type="number" inputmode="'+(unidade==='kg'?'decimal':'numeric')+'" min="0" max="'+(unidade==='kg'?2000:200)+'" step="'+(unidade==='kg'?'any':'1')+'" value="'+esc(c.valor)+'" placeholder="—" aria-label="'+esc(linha.nome+', '+grupo.nome+', volta '+volta+', carga em '+unidade)+'" '+(editor.salvando?'disabled':'')+'><span>'+unidade+'</span></label></td>';
-  }).join('')+'</tr>').join('');
+  const linhas=[...grupo.linhas.values()].sort((a,b)=>a.posicao-b.posicao).map(linha=>{
+   const unidadeLinha=webUnidadeLinhaCargas(linha),idUnidade=editor.container+'Unidade'+grupo.bloco+'_'+linha.posicao;
+   const seletor='<select id="'+idUnidade+'" class="web-load-unit" aria-label="'+esc('Unidade da carga de '+linha.nome+', '+grupo.nome)+'" '+(editor.salvando?'disabled':'')+'>'+
+    (unidadeLinha==='mista'?'<option value="mista" selected disabled>Unidades por volta</option>':'')+
+    '<option value="kg" '+(unidadeLinha==='kg'?'selected':'')+'>Quilos (kg)</option><option value="placas" '+(unidadeLinha==='placas'?'selected':'')+'>Placas</option></select>';
+   return '<tr><th scope="row"><div class="web-load-exercise"><span>'+esc(linha.nome)+'</span>'+seletor+'</div></th>'+voltas.map(volta=>{
+    const c=linha.cargas.get(volta);if(!c)return '<td class="web-load-empty" aria-label="Não executado">—</td>';
+    const id=editor.container+'Campo'+c.posicao_exercicio+'_'+c.numero_serie,unidade=c.carga_unidade==='placas'?'placas':'kg';
+    return '<td><label class="web-load-cell"><input id="'+id+'" type="number" inputmode="'+(unidade==='kg'?'decimal':'numeric')+'" min="0" max="'+(unidade==='kg'?2000:200)+'" step="'+(unidade==='kg'?'any':'1')+'" value="'+esc(c.valor)+'" placeholder="—" aria-label="'+esc(linha.nome+', '+grupo.nome+', volta '+volta+', carga em '+unidade)+'" '+(editor.salvando?'disabled':'')+'><span>'+unidade+'</span></label></td>';
+   }).join('')+'</tr>';
+  }).join('');
   return '<section class="web-load-group"><h4>Circuito '+(i+1)+' · '+esc(grupo.nome)+'</h4><div class="web-load-table-scroll" tabindex="0" aria-label="Cargas de '+esc(grupo.nome)+'"><table class="web-load-table"><thead><tr><th scope="col">Exercício</th>'+voltas.map(v=>'<th scope="col">Volta '+v+'</th>').join('')+'</tr></thead><tbody>'+linhas+'</tbody></table></div></section>';
  }).join('');
- area.innerHTML='<div class="web-load-intro"><h3>Cargas do treino</h3><p>Confira as últimas cargas e ajuste o que usou hoje. Campos vazios ficam sem carga registrada; use 0 para exercício sem carga adicional.</p></div>'+tabelas+
-  '<div class="web-load-actions"><button class="btn primary" type="button" id="'+editor.container+'Salvar" '+(editor.salvando?'disabled':'')+'>'+(editor.salvando?'Salvando cargas…':'Salvar cargas')+'</button><p id="'+editor.container+'Status" role="status" class="'+(editor.erro?'web-load-error':'hint')+'">'+esc(editor.erro||(editor.salvas?'Cargas salvas neste treino.':editor.avisoLocal?'Mantenha esta tela aberta até salvar as cargas.':'Revise os valores antes de salvar.'))+'</p></div>';
+ area.innerHTML='<div class="web-load-intro"><h3>Cargas do treino</h3><p>Escolha kg ou placas em cada exercício e confira as cargas por volta. Ao trocar a unidade, preencha os valores nessa unidade. Campos vazios ficam sem carga registrada; use 0 para exercício sem carga adicional.</p></div>'+tabelas+
+  '<div class="web-load-actions"><button class="btn primary" type="button" id="'+editor.container+'Salvar" '+(editor.salvando?'disabled':'')+'>'+(editor.salvando?'Salvando cargas…':'Salvar cargas')+'</button><p id="'+editor.container+'Status" role="status" class="'+(editor.erro?'web-load-error':'hint')+'">'+esc(editor.erro||(editor.salvas?'Cargas salvas neste treino.':editor.avisoLocal?'Mantenha esta tela aberta até salvar as cargas.':editor.avisoUnidade||'Revise os valores antes de salvar.'))+'</p></div>';
+ for(const grupo of grupos)for(const linha of grupo.linhas.values()){
+  const idUnidade=editor.container+'Unidade'+grupo.bloco+'_'+linha.posicao,seletor=area.querySelector('#'+idUnidade);
+  if(seletor)seletor.onchange=()=>{webTrocarUnidadeCargas(editor,linha,seletor.value);webAreaCargas(editor)?.querySelector('#'+idUnidade)?.focus?.({preventScroll:true});};
+ }
  for(const c of editor.cargas){
   const input=area.querySelector('#'+editor.container+'Campo'+c.posicao_exercicio+'_'+c.numero_serie);if(!input)continue;
-  input.oninput=()=>{c.valor=input.value;c.invalida=input.validity?.badInput===true;editor.salvas=false;editor.erro='';webGuardarRascunhoCargas(editor);const status=area.querySelector('#'+editor.container+'Status');if(status){status.className='hint';status.textContent='Alterações aguardando Salvar cargas.';}};
+  input.oninput=()=>{c.valor=input.value;c.invalida=input.validity?.badInput===true;editor.salvas=false;editor.erro='';editor.avisoUnidade='';webGuardarRascunhoCargas(editor);const status=area.querySelector('#'+editor.container+'Status');if(status){status.className='hint';status.textContent='Alterações aguardando Salvar cargas.';}};
  }
  area.querySelector('#'+editor.container+'Salvar').onclick=()=>webSalvarCargas(editor);
 }
@@ -688,9 +714,13 @@ async function webCarregarCargas(editor){
   let rascunho=[];try{rascunho=JSON.parse(localStorage.getItem(webChaveCargas(editor))||'[]');}catch(_){}
   const salvos=new Map((Array.isArray(rascunho)?rascunho:[]).map(x=>[x.posicao_exercicio+'_'+x.numero_serie,x]));
   editor.cargas=resposta.cargas.filter(x=>editor.itens[Number(x.posicao_exercicio)-1]?.circuito_tempo_seg).map(x=>{
-   const anterior=salvos.get(x.posicao_exercicio+'_'+x.numero_serie),unidade=x.carga_unidade==='placas'?'placas':'kg';
-   const valor=unidade==='placas'?x.carga_placas:x.carga_kg;
-   return {...x,carga_unidade:unidade,valor:anterior?.carga_unidade===unidade?String(anterior.valor??''):String(valor??''),invalida:anterior?.carga_unidade===unidade&&anterior.invalida===true};
+   const anterior=salvos.get(x.posicao_exercicio+'_'+x.numero_serie),unidadeRemota=x.carga_unidade==='placas'?'placas':'kg';
+   const valorRemoto=unidadeRemota==='placas'?x.carga_placas:x.carga_kg;
+   const valores_unidades={[unidadeRemota]:{valor:String(valorRemoto??''),invalida:false}};
+   for(const u of ['kg','placas'])if(anterior?.valores_unidades?.[u])valores_unidades[u]={valor:String(anterior.valores_unidades[u].valor??''),invalida:anterior.valores_unidades[u].invalida===true};
+   const unidade=['kg','placas'].includes(anterior?.carga_unidade)?anterior.carga_unidade:unidadeRemota;
+   if(anterior&&['kg','placas'].includes(anterior.carga_unidade))valores_unidades[unidade]={valor:String(anterior.valor??''),invalida:anterior.invalida===true};
+   return {...x,carga_unidade:unidade,valor:valores_unidades[unidade]?.valor??'',invalida:valores_unidades[unidade]?.invalida===true,valores_unidades};
   });
  }catch(e){editor.erro=e.message||'Não foi possível consultar as cargas.';}
  finally{editor.carregando=false;webRenderCargas(editor);}

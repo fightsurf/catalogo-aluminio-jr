@@ -7,6 +7,7 @@ module.exports=function ensureCarga(){
    await pool.query(`ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS carga_unidade VARCHAR(6) NOT NULL DEFAULT 'kg' CHECK (carga_unidade IN ('kg','placas'))`);
    await pool.query(`ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS carga_placas SMALLINT CHECK (carga_placas BETWEEN 0 AND 200)`);
   }
+  await pool.query('ALTER TABLE public.avn_treino_execucao_eventos ADD COLUMN IF NOT EXISTS carga_registrada_em TIMESTAMPTZ');
  })().catch(e=>{pending=null;throw e});
  return pending;
 };

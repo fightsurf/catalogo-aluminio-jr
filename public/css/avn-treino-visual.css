@@ -435,6 +435,10 @@ body[data-page="treinar"] .web-load-table th,body[data-page="treinar"] .web-load
 body[data-page="treinar"] .web-load-table thead th{color:#e8debe;background:#302b1f;font-weight:600;white-space:nowrap}
 body[data-page="treinar"] .web-load-table th:first-child{text-align:left;width:40%;min-width:120px;line-height:1.35}
 body[data-page="treinar"] .web-load-table tbody th{font-weight:600;color:#f5f3ea;overflow-wrap:anywhere}
+body[data-page="treinar"] .web-load-exercise{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+body[data-page="treinar"] .web-load-exercise>span{flex:1 1 95px;min-width:0}
+body[data-page="treinar"] .web-load-unit{flex:0 1 120px;max-width:100%;min-width:0;min-height:40px;padding:7px 5px;border:1px solid #74673b;border-radius:7px;background:#171610;color:#f6e9ba;font:inherit;font-size:12px}
+body[data-page="treinar"] .web-load-unit:focus{outline:2px solid #ffc400;outline-offset:1px}
 body[data-page="treinar"] .web-load-cell{display:flex;align-items:center;gap:5px;justify-content:center;min-width:83px}
 body[data-page="treinar"] .web-load-cell input{width:84px;max-width:100%;min-height:44px;min-width:0;padding:9px 7px;text-align:center;font:inherit;border-radius:7px;border:1px solid #74673b;background:#151515;color:#fff}
 body[data-page="treinar"] .web-load-cell input:focus{outline:2px solid #ffc400;outline-offset:1px}
@@ -455,6 +459,8 @@ body[data-page="treinar"] .avn-dialog-cargas .avn-dialog-header p{font-size:13px
  body[data-page="treinar"] .web-load-table{font-size:12px}
  body[data-page="treinar"] .web-load-table th,body[data-page="treinar"] .web-load-table td{padding:7px 4px}
  body[data-page="treinar"] .web-load-table th:first-child{width:34%;min-width:90px}
+ body[data-page="treinar"] .web-load-exercise{display:grid;gap:6px}
+ body[data-page="treinar"] .web-load-unit{width:100%;max-width:120px;font-size:11px;padding:6px 2px;min-height:36px}
  body[data-page="treinar"] .web-load-cell{min-width:54px;flex-direction:column;gap:3px}
  body[data-page="treinar"] .web-load-cell input{width:58px;padding:7px 3px;font-size:14px}
  body[data-page="treinar"] .web-load-cell span{font-size:10px}
