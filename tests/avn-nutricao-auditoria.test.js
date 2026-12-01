@@ -12,3 +12,8 @@ test('sinaliza kcal incompatíveis e erros físicos',()=>{
 test('mantém desconhecido separado de zero',()=>{
  const v=auditar({nome:'Teste',macros:{kcal:null,proteinas_g:null,carboidratos_g:0,gorduras_g:null,fibras_g:0},micros:{colesterol_mg:null},fontes:[{url:'https://example.org'}]});assert.deepEqual(v,[]);
 });
+test('fibra já incluída no carboidrato não provoca falsa soma de massa',()=>{
+ const base={nome:'Alimento com fibras',macros:{kcal:500,proteinas_g:20,carboidratos_g:60,gorduras_g:20,fibras_g:25},micros:{},fontes:[{url:'https://example.org'}]};
+ assert.ok(!auditar(base).some(x=>x.codigo==='massa_macros'));
+ assert.ok(auditar({...base,macros:{...base.macros,proteinas_g:35}}).some(x=>x.codigo==='massa_macros'));
+});

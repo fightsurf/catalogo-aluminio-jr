@@ -7,8 +7,10 @@ function auditar(dados,{alegaFonte=false}={}){
  const m=dados.macros||{},u=dados.micros||{};
  const p=n(m.proteinas_g),c=n(m.carboidratos_g),g=n(m.gorduras_g),k=n(m.kcal),f=n(m.fibras_g);
  if([p,c,g].every(v=>v!==null)){
-  const soma=p+c+g+(f??0);
-  if(soma>105)add('massa_macros','Soma dos macronutrientes e fibras maior que 105 g por 100 g. Confira porções e unidades.');
+  // Carboidratos por diferença (USDA/TACO) já podem incluir fibras.
+  // Sem conhecer essa definição, não somar fibras novamente.
+  const soma=p+c+g;
+  if(soma>105)add('massa_macros','Soma de proteínas, carboidratos e gorduras maior que 105 g por 100 g. Confira porções e unidades.');
   if(k!==null){const estimado=4*p+4*c+9*g;
    if(Math.abs(k-estimado)>Math.max(45,estimado*.25))add('energia_macros',`Energia (${k} kcal) difere bastante da estimativa por macros (${Math.round(estimado)} kcal). Confira dados e tipos de carboidrato/fibra.`);
   }

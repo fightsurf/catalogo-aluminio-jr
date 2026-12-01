@@ -9,6 +9,11 @@ const mapping={
   1105:'retinol_ug',1107:'betacaroteno_ug',1108:'alfacaroteno_ug',1122:'licopeno_ug',1123:'luteina_zeaxantina_ug',1180:'colina_mg',1194:'betaina_mg',1253:'colesterol_mg',1063:'acucares_g',1235:'acucar_adicionado_g',1258:'gordura_saturada_g',1292:'gordura_monoinsaturada_g',1293:'gordura_poliinsaturada_g',1257:'gordura_trans_g',1051:'agua_g',1009:'amido_g',1057:'cafeina_mg',1058:'teobromina_mg'
 };
 const macroIDs={2047:'kcal',2048:'kcal',1008:'kcal',1003:'proteinas_g',1005:'carboidratos_g',1004:'gorduras_g',1079:'fibras_g'};
+// FDC pode retornar energia geral e específica no mesmo alimento. A ordem do
+// array não é um critério nutricional: preservar Atwater específico, depois
+// energia legada/declarada, recorrendo ao fator geral apenas quando necessário.
+// https://fdc.nal.usda.gov/Foundation_Foods_Documentation/
+const energiaPrioridade={2048:3,1008:2,2047:1};
 const english={arroz:'rice',branco:'white',integral:'brown',cozido:'cooked',cozida:'cooked',cru:'raw',crua:'raw',feijao:'beans',preto:'black',frango:'chicken',peito:'breast',ovo:'egg',carne:'beef',leite:'milk',batata:'potato',doce:'sweet',banana:'banana',aveia:'oats',macarrao:'pasta',pao:'bread',manteiga:'butter',azeite:'olive oil',grelhado:'grilled',grelhada:'grilled',assado:'roasted',assada:'roasted',frito:'fried',frita:'fried',sem:'without',sal:'salt',oleo:'oil'};
 function reformulateLocal(s){return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().split(/(\s+|,)/).map(w=>english[w]||w).join('').trim();}
 async function reformulateAI(q){
@@ -31,15 +36,25 @@ async function search(q){
  const translated=await traduzirTitulos(originals);
  return {pesquisa:term,opcoes:foods.map((f,i)=>({fdcId:f.fdcId,descricao:translated[i],descricaoOriginal:originals[i],tipo:String(f.dataType||''),marca:String(f.brandOwner||f.brandName||'')}))};
 }
-function safeNum(x){const n=Number(x);return x==null||!Number.isFinite(n)||n<0?null:n;}
+function safeNum(x){
+ if(x==null||!['number','string'].includes(typeof x)||typeof x==='string'&&!x.trim())return null;
+ const n=Number(x);return !Number.isFinite(n)||n<0?null:n;
+}
 function fromFood(food,cat){
  const macros={kcal:null,proteinas_g:null,carboidratos_g:null,gorduras_g:null,fibras_g:null},micros={};
  const allowed=new Map(cat.map(x=>[x.codigo,x.unidade]));
+ let prioridadeEnergia=0;
  for(const item of food.foodNutrients||[]){
   const n=item.nutrient||item;const id=Number(n.id||item.nutrientId);const val=safeNum(item.amount??item.value);if(val===null)continue;
   let unit=String(n.unitName||item.unitName||'').replace(/[μµ]/g,'u').toLowerCase();
   if(id===1008&&unit==='kj')continue; // energia em kJ não é kcal
-  const macro=macroIDs[id];if(macro){if(macro==='kcal'&&unit!=='kcal')continue;if(macro!=='kcal'&&unit!=='g')continue;macros[macro]=val;continue;}
+  const macro=macroIDs[id];if(macro){
+   if(macro==='kcal'){
+    if(unit!=='kcal'||energiaPrioridade[id]<=prioridadeEnergia)continue;
+    prioridadeEnergia=energiaPrioridade[id];
+   }else if(unit!=='g')continue;
+   macros[macro]=val;continue;
+  }
   const code=mapping[id];if(!code||!allowed.has(code))continue;
   const expected=allowed.get(code).replace(/[μµ]/g,'u').toLowerCase();if(unit!==expected)continue;
   micros[code]=val;

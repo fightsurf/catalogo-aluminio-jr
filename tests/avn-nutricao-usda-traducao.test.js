@@ -53,3 +53,44 @@ test('títulos em português são mostrados no modal e a descrição original é
  assert.match(html,/esc\(d\.descricaoOriginal\)/);
  new vm.Script(html);
 });
+
+const nutrienteEnergia=(id,amount,unitName='kcal')=>({nutrient:{id,unitName},amount});
+const energiaDos=(foodNutrients)=>usda.fromFood({foodNutrients},[]).macros.kcal;
+function permutacoes(itens){
+ if(itens.length<2)return [itens];
+ return itens.flatMap((item,i)=>permutacoes(itens.filter((_,j)=>j!==i)).map(resto=>[item,...resto]));
+}
+
+test('energia USDA prioriza Atwater específico independentemente da ordem da resposta',()=>{
+ const valores=[nutrienteEnergia(2048,60),nutrienteEnergia(1008,61),nutrienteEnergia(2047,66.62)];
+ for(const ordem of permutacoes(valores))assert.equal(energiaDos(ordem),60);
+});
+
+test('energia legada precede Atwater geral e geral é usado quando for a única informação',()=>{
+ const valores=[nutrienteEnergia(1008,60),nutrienteEnergia(2047,66.62)];
+ for(const ordem of permutacoes(valores))assert.equal(energiaDos(ordem),60);
+ assert.equal(energiaDos([nutrienteEnergia(2047,66.62)]),66.62);
+ assert.equal(energiaDos([]),null);
+});
+
+test('energia ausente ou inválida não vira zero nem impede a alternativa válida',()=>{
+ for(const ausente of [null,undefined,'',' ',NaN,Infinity,-1,false,true,{}]){
+  const valores=[nutrienteEnergia(2048,ausente),nutrienteEnergia(1008,60),nutrienteEnergia(2047,66.62)];
+  for(const ordem of permutacoes(valores))assert.equal(energiaDos(ordem),60);
+  assert.equal(energiaDos([nutrienteEnergia(2048,ausente)]),null);
+ }
+});
+
+test('zero declarado é energia válida e mantém a prioridade da fonte',()=>{
+ const valores=[nutrienteEnergia(2048,0),nutrienteEnergia(1008,1),nutrienteEnergia(2047,2)];
+ for(const ordem of permutacoes(valores))assert.equal(energiaDos(ordem),0);
+ assert.equal(energiaDos([nutrienteEnergia(1008,'0'),nutrienteEnergia(2047,2)]),0);
+});
+
+test('energia em kJ não substitui kcal, mesmo com identificador de maior prioridade',()=>{
+ for(const id of [2048,1008,2047]){
+  const valores=[nutrienteEnergia(id,251,'kJ'),nutrienteEnergia(2047,60)];
+  for(const ordem of permutacoes(valores))assert.equal(energiaDos(ordem),60);
+  assert.equal(energiaDos([nutrienteEnergia(id,251,'kJ')]),null);
+ }
+});

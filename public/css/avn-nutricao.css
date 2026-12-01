@@ -813,3 +813,23 @@ body[data-nutricao-pagina="diario"] .avn-perfil-acoes button:disabled{opacity:.4
 #formDiario #diarioPesoReceita{flex:0 0 auto;white-space:nowrap;font-size:13px;line-height:1.5;padding:10px 9px}
 #formDiario #diarioPesoReceita:disabled{opacity:.6;cursor:wait}
 #formDiario #statusPesoReceitaDiario{margin:0;overflow-wrap:anywhere}
+/* Conferência de energia: mantém a origem e a estimativa por macros distintas. */
+.avn-energia-atualizacao{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin:8px 0 12px}
+.avn-energia-atualizacao small{color:var(--muted,#98aec6)}
+.avn-energia-atualizacao button{min-height:38px}
+.avn-energia-conferencia{margin:0 0 20px;border:1px solid #34475d;border-radius:12px;background:#142236;overflow:hidden}
+.avn-energia-conferencia>summary{padding:13px 16px;cursor:pointer;font-weight:650;color:#dceaf8;overflow-wrap:anywhere}
+.avn-energia-conferencia>div{padding:0 16px 16px;line-height:1.6;color:#dceaf8}
+.avn-energia-conferencia p{margin:12px 0}
+.avn-energia-conferencia .avn-energia-atencao,.avn-energia-atencao{color:#fcd99a}
+.avn-energia-conferencia .avn-energia-atencao{padding:10px 12px;border-left:3px solid #dca85a;background:#2d2b27;border-radius:4px}
+.avn-energia-tabela{overflow:auto;max-width:100%;border:1px solid #34475d;border-radius:8px}
+.avn-energia-tabela table{width:100%;min-width:690px;border-collapse:collapse;font-size:.88rem}
+.avn-energia-tabela th,.avn-energia-tabela td{padding:10px 12px;border-bottom:1px solid #34475d;text-align:right;vertical-align:top;font-variant-numeric:tabular-nums}
+.avn-energia-tabela thead{background:#1d3049}
+.avn-energia-tabela th:first-child,.avn-energia-tabela td:last-child,.avn-energia-tabela th:last-child{text-align:left}
+.avn-energia-tabela tbody th{min-width:170px;max-width:310px;font-weight:550}
+.avn-energia-tabela small{display:block;color:#aabed1;font-weight:400}
+.avn-energia-tabela a{color:#88c9ff;text-decoration:underline}
+.avn-energia-tabela tbody tr:last-child>*{border-bottom:0}
+@media(max-width:600px){.avn-energia-atualizacao{justify-content:space-between}.avn-energia-conferencia>summary{padding:12px}.avn-energia-conferencia>div{padding:0 12px 12px}}

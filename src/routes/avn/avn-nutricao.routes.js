@@ -674,7 +674,11 @@ router.delete('/dieta/:usuarioId/itens/:itemId',wrap(async(req,res)=>{
 }));
 router.get('/diario/:usuarioId',wrap(async(req,res)=>{
  const uid=requiredId(req.params.usuarioId);await user(uid);const data=day(req.query.data);
- const r=await pool.query('SELECT * FROM public.avn_diario_alimentar WHERE usuario_id=$1 AND data_consumo=$2 ORDER BY id',[uid,data]);
+ // A composição permanece a salva no diário; a origem atual é apenas informativa.
+ const r=await pool.query(`SELECT d.*,a.fonte AS fonte_cadastro,a.tipo AS tipo_cadastro
+ FROM public.avn_diario_alimentar d LEFT JOIN public.avn_alimentos a
+ ON a.id=d.alimento_id AND (a.usuario_id IS NULL OR a.usuario_id=d.usuario_id)
+ WHERE d.usuario_id=$1 AND d.data_consumo=$2 ORDER BY d.id`,[uid,data]);
  res.set('Cache-Control','no-store');res.json({data,itens:r.rows});
 }));
 router.post('/diario/:usuarioId',wrap(async(req,res)=>{

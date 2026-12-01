@@ -13,6 +13,7 @@ const MACROS=[['kcal','Energia','kcal'],['proteinas_g','Proteínas','g'],['carbo
 let MICRO=[]; // definição dinâmica via tabela avn_nutrientes
 let iaSelecionado=null;
 const state={usuarioId:'',alimentos:[],diario:[],dieta:[],medicamentosDieta:[],ordemPainel:{},perfis:[],metas:{},metasStatus:'carregando',data:'',tab:'diario',dias:0,loading:false,origemImportacao:null};
+let diarioConsultaRevision=0,diarioGravacoes=0,diarioCarregadoPara='',diarioConsultaPendente=0;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(n,d=1)=>Number(n).toLocaleString('pt-BR',{maximumFractionDigits:d});
 const localDate=()=>{const d=new Date(),a=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${a(d.getMonth()+1)}-${a(d.getDate())}`;};
@@ -25,7 +26,12 @@ async function api(url,options={}){
  const json=await r.json().catch(()=>{throw Error('Resposta inválida do servidor. Confira sua sessão.');});
  if(!r.ok)throw Error(json.erro||'Não foi possível concluir.');return json;
 }
-const send=(url,method,body)=>api(url,{method,body:body===undefined?undefined:JSON.stringify(body)});
+const send=async(url,method,body)=>{
+ const diario=url.startsWith('/diario/'),usuario=state.usuarioId,data=state.data;
+ if(diario){diarioGravacoes++;++diarioConsultaRevision;}
+ try{return await api(url,{method,body:body===undefined?undefined:JSON.stringify(body)});}
+ finally{if(diario){diarioGravacoes--;if(usuario===state.usuarioId&&data===state.data)++diarioConsultaRevision;}}
+};
 function userGuard(){if(!state.usuarioId)throw Error('Cadastre e selecione um usuário no AVN.');}
 function nInput(key,label,unit,value='',prefix='micro') {return `<label class="avn-field">${esc(label)} (${esc(unit)})<input type="number" min="0" max="1000000" step="any" id="${prefix}_${key}" value="${value==null?'':esc(value)}" placeholder="Sem dado"></label>`;}
 function inputNutrientes(prefix,container,preserve=false){
@@ -127,18 +133,60 @@ function configurarPesoReceitaDiario(){
  atualizarBotaoPesoReceitaDiario();
 }
 function composition(a){return {kcal:a.kcal_100g,proteinas_g:a.proteinas_g_100g,carboidratos_g:a.carboidratos_g_100g,gorduras_g:a.gorduras_g_100g,fibras_g:a.fibras_g_100g,micros:a.micronutrientes_100g||{}};}
+function numeroNutricional(valor){
+ if(valor==null||!['number','string'].includes(typeof valor)||typeof valor==='string'&&!valor.trim())return null;
+ const n=Number(valor);return Number.isFinite(n)&&n>=0?n:null;
+}
 function aggregate(items){
  const total={},miss={};for(const [key] of [...MACROS,...MICRO]){total[key]=0;miss[key]=0;}
- for(const item of items){const data=item.composicao_100g||composition(item),grams=Number(item.quantidade_g||0);
-  for(const [key] of MACROS){const val=data[key];if(val==null||val==='')miss[key]++;else total[key]+=Number(val)*grams/100;}
-  for(const [key] of MICRO){const val=(data.micros||{})[key];if(val==null||val==='')miss[key]++;else total[key]+=Number(val)*grams/100;}
+ for(const item of items){const data=item.composicao_100g||composition(item),grams=numeroNutricional(item.quantidade_g);
+  for(const [key] of [...MACROS,...MICRO]){
+   const macro=MACROS.some(([codigo])=>codigo===key),val=numeroNutricional(macro?data[key]:data.micros?.[key]);
+   if(grams===null||grams<=0||val===null){miss[key]++;continue;}
+   const parcela=val*grams/100;
+   if(!Number.isFinite(parcela)){miss[key]++;continue;}
+   total[key]+=parcela;
+  }
  }
  return {total,miss,count:items.length};
+}
+// 4/4/9 é uma conferência aproximada, não uma substituição das kcal da fonte.
+function conferirEnergia(itens){
+ const calcular=items=>{
+  const a=aggregate(items),completos=['proteinas_g','carboidratos_g','gorduras_g'].every(k=>a.miss[k]===0);
+  const energia=a.miss.kcal?null:a.total.kcal;
+  const estimativa=completos?4*a.total.proteinas_g+4*a.total.carboidratos_g+9*a.total.gorduras_g:null;
+  return {energia,estimativa,diferenca:energia===null||estimativa===null?null:estimativa-energia,parcial:a.miss.kcal>0,conhecido:a.total.kcal};
+ };
+ return {...calcular(itens),itens:itens.map(item=>({item,...calcular([item])}))};
+}
+function renderConferenciaEnergia(){
+ if(!has('conferenciaEnergiaConteudo'))return;
+ const resultado=conferirEnergia(state.diario),ausentes=state.diario.filter(i=>aggregate([i]).miss.kcal>0).length;
+ const sinal=n=>(n>0?'+':'')+fmt(n,2)+' kcal';
+ $('conferenciaEnergiaResumo').textContent='Conferência das calorias'+(!state.diario.length?'':resultado.diferenca===null?' · dados incompletos':' · diferença '+sinal(resultado.diferenca));
+ if(!state.diario.length){$('conferenciaEnergiaConteudo').innerHTML='<p>Nenhum alimento registrado nesta data.</p>';return;}
+ const valor=n=>n===null?'Sem dados completos':fmt(n,2)+' kcal';
+ const origens={ia_pesquisa:'Estimativa por IA · revisar',receita:'Receita · conferir ingredientes e rendimento',usda_fdc:'USDA informada no cadastro',taco:'TACO informada no cadastro',manual:'Cadastro manual · conferir rótulo'};
+ const estimados=state.diario.filter(i=>i.fonte_cadastro==='ia_pesquisa').length;
+ const linhas=resultado.itens.slice().sort((a,b)=>Math.abs(b.diferenca??0)-Math.abs(a.diferenca??0)).map(r=>{
+  const i=r.item,tipo=i.tipo_cadastro||'alimento';
+  const pagina=tipo==='receita'?'receitas':tipo==='suplemento'?'suplementos':'alimentos';
+  const link='/avn/sistema/nutricao/'+pagina+'?usuario_id='+encodeURIComponent(state.usuarioId)+(tipo==='receita'?'':'&editar='+encodeURIComponent(i.alimento_id));
+  return '<tr><th scope="row">'+esc(i.alimento_nome)+'<small>'+fmt(i.quantidade_g,3)+' g</small></th><td>'+valor(r.energia)+'</td><td>'+valor(r.estimativa)+'</td><td>'+(r.diferenca===null?'—':sinal(r.diferenca))+'</td><td>'+esc(origens[i.fonte_cadastro]||'Origem não informada')+'<small><a href="'+esc(link)+'">Revisar cadastro</a></small></td></tr>';
+ }).join('');
+ $('conferenciaEnergiaConteudo').innerHTML=
+  '<p><strong>Energia usada no diário: '+(resultado.parcial?fmt(resultado.conhecido,2)+' kcal conhecidas (parcial)':valor(resultado.energia))+'</strong><br>Estimativa pelos macros (4/4/9): '+valor(resultado.estimativa)+'.</p>'+
+  '<p>A meta e o saldo usam a soma das calorias cadastradas, proporcional ao peso consumido. A conta 4 × proteínas + 4 × carboidratos + 9 × gorduras é uma estimativa: fibras e fatores específicos dos alimentos podem explicar diferenças. Não ajuste a alimentação apenas para igualar esses dois números.</p>'+
+  (ausentes?'<p class="avn-energia-atencao">Faltam calorias em '+ausentes+' registro(s). O saldo para a meta fica indisponível até completar os dados.</p>':'')+
+  (estimados?'<p class="avn-energia-atencao">'+estimados+' registro(s) usam alimentos cadastrados por IA. Confira os valores com o rótulo ou uma tabela identificada; a soma correta não confirma a qualidade do cadastro.</p>':'')+
+  '<div class="avn-energia-tabela" role="region" aria-label="Conferência por alimento" tabindex="0"><table><thead><tr><th>Alimento consumido</th><th>Energia cadastrada</th><th>Estimativa 4/4/9</th><th>Estimativa − cadastrada</th><th>Origem no cadastro atual</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'+
+  '<p class="muted">As contas usam a composição salva no consumo e são arredondadas apenas para exibição. A origem acima é a informada no cadastro atual, não uma verificação da fonte nem uma atualização do histórico.</p>';
 }
 function stat(total,missing,key,label,unit,goal){
  const unknown=missing[key]>0;const present=total.count>0&&missing[key]===total.count;
  const amount=present?'Sem dado':fmt(total[key],key==='kcal'?0:1)+' '+unit;
- const value=goal==null?null:Number(goal);const ratio=value&&value>0?total[key]/value:null;
+ const value=goal==null?null:Number(goal);const ratio=!unknown&&value&&value>0?total[key]/value:null;
  return `<div class="stat"><small>${label}</small><strong>${amount}${unknown&&!present?'*':''}</strong><small>${value==null?'Meta não definida':`Meta: ${fmt(value)} ${unit}`}${unknown?' · dados incompletos':''}</small>${ratio!==null?`<div class="progress"><span style="width:${Math.min(100,ratio*100).toFixed(1)}%"></span></div>`:''}</div>`;
 }
 
@@ -146,13 +194,13 @@ function statusDasMetas(){return state.metasStatus==='carregando'?'Carregando me
 function resumoMetaDupla(itens,descricao){
  const a=aggregate(itens);
  return MACROS.slice(0,4).map(([key,label,unit])=>{
-  const goal=state.metas[key],valid=goal!==null&&goal!==undefined&&goal!==''&&Number.isFinite(Number(goal));
+  const goal=state.metas[key],valid=state.metasStatus==='pronto'&&goal!==null&&goal!==undefined&&goal!==''&&Number.isFinite(Number(goal));
   const sem=a.count>0&&a.miss[key]===a.count;
   const excedeu=valid&&!sem&&a.total[key]>Number(goal);
   const alerta=excedeu?'<span class="avn-meta-aviso" role="img" aria-label="Meta ultrapassada" title="Meta ultrapassada"> ⚠️</span>':'';
-  // Exibe o saldo somente quando há meta e pelo menos um valor nutricional conhecido.
+  // Um subtotal incompleto não permite dizer quanto ainda pode ser consumido.
   const precisao=key==='kcal'?0:1;
-  const diferenca=valid&&!sem?Math.round((Number(goal)-a.total[key])*Math.pow(10,precisao))/Math.pow(10,precisao):null;
+  const diferenca=valid&&a.miss[key]===0?Math.round((Number(goal)-a.total[key])*Math.pow(10,precisao))/Math.pow(10,precisao):null;
   const mensagemSaldo=diferenca===null?'':diferenca>0?'faltam '+fmt(diferenca,precisao)+' '+unit:
     diferenca<0?'excedeu '+fmt(-diferenca,precisao)+' '+unit:'meta atingida';
   const saldo=mensagemSaldo?'<small class="avn-dieta-saldo"> ('+mensagemSaldo+(a.miss[key]?' · parcial':'')+')</small>':'';
@@ -161,11 +209,19 @@ function resumoMetaDupla(itens,descricao){
    (valid?fmt(Number(goal),key==='kcal'?0:1)+' '+unit:statusDasMetas())+alerta+'</strong></div>'+
    '<div class="stat avn-dieta-planejado'+(excedeu?' avn-meta-excedida':'')+'"><small class="avn-dieta-card-titulo">'+esc(descricao)+' · '+esc(label)+'</small><strong>'+
    '<a href="#" class="avn-dieta-ranking-link" data-ranking-diario="'+esc(key)+'" aria-label="Classificar alimentos consumidos por '+esc(label.toLowerCase())+'">'+
-    (sem?'Sem dado':fmt(a.total[key],key==='kcal'?0:1)+' '+unit)+'</a>'+saldo+alerta+'</strong>'+
-   (a.miss[key]&&!sem?'<small class="avn-dieta-card-nota">Valores incompletos em alguns alimentos.</small>':'')+'</div></div>';
+    (sem?'Sem dado':fmt(a.total[key],key==='kcal'?0:1)+' '+unit+(a.miss[key]?' · parcial':''))+'</a>'+saldo+alerta+'</strong>'+
+   (key==='kcal'?'<small class="avn-dieta-card-nota">Soma das calorias dos alimentos.</small>':'')+
+   (a.miss[key]?'<small class="avn-dieta-card-nota">Dados incompletos. Saldo indisponível.</small>':'')+'</div></div>';
  }).join('');
 }
-function atualizarResumoDiario(){if(has('resumoDiario'))$('resumoDiario').innerHTML=resumoMetaDupla(state.diario,'Total consumido');}
+function atualizarResumoDiario(){
+ if(has('resumoDiario'))$('resumoDiario').innerHTML=state.diarioStatus==='carregando'
+  ?'<p class="muted">Conferindo consumo salvo…</p>':state.diarioStatus==='erro'
+  ?'<p class="avn-energia-atencao">Não foi possível confirmar o consumo. Use Atualizar totais antes de ajustar a alimentação.</p>'
+  :resumoMetaDupla(state.diario,'Total consumido');
+ if(has('conferenciaEnergia'))$('conferenciaEnergia').hidden=['carregando','erro'].includes(state.diarioStatus);
+ renderConferenciaEnergia();
+}
 function renderDaily(){
  if(!has('resumoDiario'))return;
  atualizarResumoDiario();
@@ -218,6 +274,7 @@ async function ajustarPesoDiario(botao){
   const atual=state.diario.find(i=>String(i.id)===id);
   if(!atual)return;
   atual.quantidade_g=Number(salvo.quantidade_g);
+  registrarAtualizacaoDiario();
   const linha=[...$('listaDiario').querySelectorAll('[data-diario-item]')].find(el=>el.dataset.diarioItem===id);
   const pesoAtual=linha?.querySelector('[data-peso-diario]');
   if(pesoAtual)pesoAtual.textContent=fmt(atual.quantidade_g)+' g consumidos'+(atual.plano_item_id?' · da dieta':'');
@@ -388,14 +445,14 @@ function atualizarResumoDieta(){
   const unknown=rows.length>0&&a.miss[key]===rows.length;
   const partial=rows.length>0&&a.miss[key]>0&&!unknown;
   const goal=state.metas[key];
-  const goalDefined=goal!==null&&goal!==undefined&&goal!==''&&Number.isFinite(Number(goal));
+  const goalDefined=state.metasStatus==='pronto'&&goal!==null&&goal!==undefined&&goal!==''&&Number.isFinite(Number(goal));
   const goalText=goalDefined?fmt(Number(goal),key==='kcal'?0:1)+' '+esc(unit):statusDasMetas();
   const plannedText=unknown?'Sem dado':fmt(a.total[key],key==='kcal'?0:1)+' '+esc(unit);
   const excedeu=goalDefined&&!unknown&&a.total[key]>Number(goal);
   const aviso=excedeu?'<span class="avn-meta-aviso" role="img" aria-label="Meta ultrapassada" title="Meta ultrapassada"> ⚠️</span>':'';
   const precisao=key==='kcal'?0:1;
   // Variacao = total planejado - meta. Valor negativo significa quantidade faltante.
-  const variacao=goalDefined&&!unknown?Math.round((a.total[key]-Number(goal))*Math.pow(10,precisao))/Math.pow(10,precisao):null;
+  const variacao=goalDefined&&a.miss[key]===0?Math.round((a.total[key]-Number(goal))*Math.pow(10,precisao))/Math.pow(10,precisao):null;
   const mensagemSaldo=variacao===null?'':variacao<0?'faltam '+fmt(-variacao,precisao)+' '+unit:
     variacao>0?'excedeu '+fmt(variacao,precisao)+' '+unit:'meta atingida';
   const saldo=mensagemSaldo?'<small class="avn-dieta-saldo"> ('+mensagemSaldo+(partial?' · parcial':'')+')</small>':'';
@@ -931,16 +988,40 @@ async function loadDiet(){
  if(usuario!==state.usuarioId)return;
  state.dieta=r.itens||[];state.medicamentosDieta=r.medicamentos||[];state.perfis=r.perfis||[];state.ordemPainel=r.plano?.painel_ordem||{};renderDiet();renderPlannedMeal();
 }
+function registrarAtualizacaoDiario(){
+ state.diarioStatus='pronto';state.diarioAtualizadoEm=Date.now();
+ if(has('atualizacaoDiario'))$('atualizacaoDiario').textContent='Atualizado às '+new Date(state.diarioAtualizadoEm).toLocaleTimeString('pt-BR');
+}
 async function loadDaily(){
- const usuario=state.usuarioId,data=state.data;
- const r=await api('/diario/'+encodeURIComponent(usuario)+'?data='+encodeURIComponent(data));
- if(usuario!==state.usuarioId||data!==state.data)return;
- state.diario=r.itens||[];renderDaily();renderPlannedMeal();
+ const usuario=state.usuarioId,data=state.data,chave=usuario+'/'+data,revision=++diarioConsultaRevision;
+ const atual=()=>revision===diarioConsultaRevision&&usuario===state.usuarioId&&data===state.data;
+ diarioConsultaPendente=revision;
+ if(chave!==diarioCarregadoPara){state.diario=[];state.diarioStatus='carregando';renderDaily();}
+ if(has('atualizacaoDiario'))$('atualizacaoDiario').textContent='Conferindo registros salvos…';
+ try{
+  const r=await api('/diario/'+encodeURIComponent(usuario)+'?data='+encodeURIComponent(data));
+  if(!atual())return;
+  diarioCarregadoPara=chave;state.diario=r.itens||[];registrarAtualizacaoDiario();renderDaily();renderPlannedMeal();
+ }catch(error){
+  if(atual()){
+   state.diarioStatus='erro';atualizarResumoDiario();
+   if(has('atualizacaoDiario'))$('atualizacaoDiario').textContent='Falha na atualização. Tente novamente.';
+   throw error;
+  }
+ }finally{if(diarioConsultaPendente===revision)diarioConsultaPendente=0;}
+}
+async function atualizarDiarioSalvo(manual=false){
+ if(PAGE!=='diario'||!state.usuarioId||!state.data||diarioGravacoes||diarioConsultaPendente)return;
+ if(!manual&&(document.hidden||document.querySelector('dialog[open]')||Date.now()-(state.diarioAtualizadoEm||0)<15000))return;
+ const botao=$('atualizarDiario');if(botao)botao.disabled=true;
+ try{await loadDaily();}catch(error){show(error.message,true);}
+ finally{if(botao)botao.disabled=false;}
 }
 async function reload(){
  const usuario=state.usuarioId;
  if(!usuario){
   state.alimentos=[];state.diario=[];state.dieta=[];state.medicamentosDieta=[];state.ordemPainel={};state.perfis=[];state.metas={};state.metasStatus='pronto';
+  state.diarioStatus='pronto';state.diarioAtualizadoEm=0;diarioCarregadoPara='';++diarioConsultaRevision;
   selectFoods();renderFoodList();renderDiet();renderDaily();fillGoals();return;
  }
  state.metasStatus='carregando';
@@ -1486,6 +1567,9 @@ function events(){
 
  $('usuario').onchange=async()=>{if($('modalMudarRefeicao')?.open)$('modalMudarRefeicao').close();if(PAGE==='diario'&&$('modalRankingDiario').open)$('modalRankingDiario').close();if(PAGE==='dieta'){invalidarImportacaoDieta(true);dietaCatalogoImportacao=[];}state.usuarioId=v('usuario');metaPendente=null;historicoMetas=[];if(has('modalCalculadoraGkg')&&$('modalCalculadoraGkg').open)$('modalCalculadoraGkg').close();if(has('modalHistoricoMetas')&&$('modalHistoricoMetas').open)$('modalHistoricoMetas').close();localStorage.setItem('avn_nutricao_usuario',state.usuarioId);try{await reload();}catch(e){show(e.message,true);}};
  if(PAGE==='diario'){
+ if(has('atualizarDiario'))$('atualizarDiario').onclick=()=>atualizarDiarioSalvo(true);
+ window.addEventListener('focus',()=>atualizarDiarioSalvo());
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)atualizarDiarioSalvo();});
  $('fecharRankingDiario').onclick=()=>$('modalRankingDiario').close();
  $('modalRankingDiario').addEventListener('close',()=>{rankingDiarioAtivo=null;});
  $('conteudoRankingDiario').addEventListener('click',e=>{
@@ -1678,7 +1762,7 @@ function events(){
  $('buscaMicroMetas').oninput=()=>filtrarNutrientes('camposMicroMetas','buscaMicroMetas');
  $('formMetas').onsubmit=async e=>{e.preventDefault();try{userGuard();const b={micros:getMicros('metamicro'),...(metaPendente||{origem:'manual'})};for(const [key] of MACROS)b[key]=numberOrNull('meta_'+key);await send('/metas/'+state.usuarioId,'PUT',b);metaPendente=null;await loadGoals();renderDaily();show('Metas salvas e registradas no histórico.');}catch(err){show(err.message,true);}}; }
 }
-window.AVNNutricaoInterno={state,MEALS,esc,fmt,localDate,show,api,send,loadFoods,loadDiet,loadDaily,renderDiet,renderDaily,userGuard,resumoMacrosDoAlimento};
+window.AVNNutricaoInterno={state,MEALS,esc,fmt,localDate,show,api,send,loadFoods,loadDiet,loadDaily,renderDiet,renderDaily,userGuard,resumoMacrosDoAlimento,aggregate,conferirEnergia,resumoMetaDupla,atualizarDiarioSalvo};
 async function init(){try{await loadNutrients();inputs();const dataUrl=new URLSearchParams(window.location.search).get('data');state.data=PAGE==='diario'&&/^\d{4}-\d{2}-\d{2}$/.test(dataUrl||'')?dataUrl:localDate();if(has('dataDiario'))$('dataDiario').value=state.data;state.dias=diaSemana(state.data);events();await startUsers();}catch(e){show(e.message,true);}}
 init();
 })();
