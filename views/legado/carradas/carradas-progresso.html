@@ -919,6 +919,22 @@
       min-height: 140px;
       resize: vertical;
     }
+    #modalEtiquetaBackdrop .etiqueta-acoes-superiores {
+      justify-content: flex-start;
+      flex-wrap: nowrap;
+      gap: 6px;
+      padding: 8px 12px;
+      border-top: 0;
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+    }
+    #modalEtiquetaBackdrop .etiqueta-acoes-superiores button {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      padding: 0 9px;
+      height: 36px;
+      font-size: 12px;
+    }
     #modalEtiquetaBackdrop #textareaEtiquetaTexto {
       min-height: 64px;
       height: 64px;
@@ -1461,6 +1477,13 @@
         </div>
         <button class="btn-secondary" data-close-modal="modalEtiquetaBackdrop">Fechar</button>
       </div>
+      <div class="modal-footer etiqueta-acoes-superiores">
+        <button class="btn-danger" id="btnEtiquetaExcluir">Excluir perfil</button>
+        <button class="btn-secondary" id="btnEtiquetaDesconfirmar">Desmarcar confirmação</button>
+        <button class="btn-success" id="btnEtiquetaConfirmar">Marcar confirmado</button>
+        <button class="btn-secondary" id="btnEtiquetaSalvar">Salvar perfil</button>
+        <button class="btn-primary" id="btnEtiquetaEnviar">Salvar e enviar imagem ao cliente</button>
+      </div>
       <div class="modal-body">
         <div class="etiqueta-gerenciador-layout">
           <div>
@@ -1515,13 +1538,7 @@
           </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn-danger" id="btnEtiquetaExcluir">Excluir perfil</button>
-        <button class="btn-secondary" id="btnEtiquetaDesconfirmar">Desmarcar confirmação</button>
-        <button class="btn-success" id="btnEtiquetaConfirmar">Marcar confirmado</button>
-        <button class="btn-secondary" id="btnEtiquetaSalvar">Salvar perfil</button>
-        <button class="btn-primary" id="btnEtiquetaEnviar">Salvar e enviar imagem ao cliente</button>
-      </div>
+      
     </div>
   </div>
 
