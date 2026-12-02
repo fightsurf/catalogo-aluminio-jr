@@ -1111,7 +1111,7 @@
                       <td>${escapeHtml(pagamento.titularCheque || '-')}</td>
                       <td>
                         ${escapeHtml(pagamento.observacao || '-')}
-                        ${pagamento.prestacaoVinculada ? `<div class="card-meta" style="margin-top:4px; color:#1d4ed8;">Prestação: ${escapeHtml(pagamento.prestacaoVinculada.fornecedor_nome || '')} — ${escapeHtml(pagamento.prestacaoVinculada.prestacao_titulo || `#${pagamento.prestacaoVinculada.prestacao_id}`)}</div>` : ''}
+                        ${pagamento.prestacaoVinculada ? `<div class="card-meta" style="margin-top:4px; color:#1d4ed8;">Prestação: ${escapeHtml(pagamento.prestacaoVinculada.fornecedor_nome || '')} — <a href="/prestacao-contas?prestacao=${encodeURIComponent(pagamento.prestacaoVinculada.prestacao_id)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;">${escapeHtml(pagamento.prestacaoVinculada.prestacao_titulo || `#${pagamento.prestacaoVinculada.prestacao_id}`)}</a></div>` : ''}
                       </td>
                       <td class="actions-cell">
                         <button class="btn-secondary" data-editar="${pagamento.codigo}">Editar</button>
