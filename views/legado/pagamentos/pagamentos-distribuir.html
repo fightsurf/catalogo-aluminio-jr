@@ -100,6 +100,11 @@
     </div>
 
     <div id="status" class="status"></div>
+    <div id="enviosPagamento" hidden style="margin-bottom:16px;">
+      <button type="button" id="enviarFornecedor">Enviar WhatsApp ao fornecedor</button>
+      <button type="button" id="enviarCliente">Enviar WhatsApp ao cliente</button>
+      <div id="feedbackEnvios" role="status" style="margin-top:8px;"></div>
+    </div>
 
     <section class="panel">
       <div class="panel-head">
@@ -242,6 +247,56 @@
     };
 
     const el = (id) => document.getElementById(id);
+
+    let ultimoEnvio = null;
+    function mostrarEnvios(contexto) {
+      ultimoEnvio = contexto;
+      el('enviosPagamento').hidden = !contexto;
+      el('enviarFornecedor').hidden = !contexto?.prestacaoId;
+      for (const id of ['enviarFornecedor', 'enviarCliente']) el(id).disabled = false;
+      el('feedbackEnvios').textContent = '';
+    }
+
+    async function enviarPosPagamento(tipo) {
+      const contexto = ultimoEnvio;
+      if (!contexto) return;
+      const btn = el(tipo === 'fornecedor' ? 'enviarFornecedor' : 'enviarCliente');
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Enviando...';
+      try {
+        if (tipo === 'fornecedor') {
+          if (!contexto.prestacaoId) throw new Error('Nenhuma prestação vinculada.');
+          const resposta = await api('/api/prestacoes/' + encodeURIComponent(contexto.prestacaoId) + '/whatsapp/resumo', { method: 'POST' });
+          if (!resposta.success) throw new Error(resposta.message || 'Falha ao enviar resumo.');
+        } else {
+          const historico = await api('/api/legado/pedidos-cliente/' + encodeURIComponent(contexto.favorecido));
+          if (!historico.sucesso) throw new Error(historico.mensagem || 'Falha ao consultar histórico.');
+          const pedidos = (historico.dados || []).filter(p => contexto.chaves.includes(chavePedido(p)));
+          if (pedidos.length !== contexto.chaves.length) throw new Error('Não foi possível localizar todos os pedidos da distribuição.');
+          let telefone = pedidos.map(p => String(p.clienteTelefone1 || p.clienteTelefonePrincipal || '').replace(/\D+/g, '')).find(Boolean);
+          if (!telefone) {
+            const p = pedidos[0];
+            const params = new URLSearchParams({ empresa: String(p.empresa ?? -1), saida: String(p.saida), pdv: String(p.pdv ?? 0) });
+            const detalhe = await api('/api/legado/pagamentos/pedido?' + params);
+            const cliente = detalhe.data?.pedido?.cliente;
+            telefone = String(cliente?.telefone1 || cliente?.telefonePrincipal || '').replace(/\D+/g, '');
+          }
+          if (!telefone) throw new Error('Telefone do cliente não encontrado.');
+          const resposta = await api('/api/legado/pedidos-cliente/' + encodeURIComponent(contexto.favorecido) + '/whatsapp/resumo-imagem', {
+            method: 'POST',
+            body: JSON.stringify({ telefone, clienteNome: historico.cliente?.nome || contexto.nome || 'Cliente',
+              pedidos: pedidos.map(p => ({ numero: String(p.numero ?? '').trim(), data: p.data, total: Number(p.total || 0), totalPago: Number(p.totalPago || 0), saldoRestante: Number(p.saldoRestante || 0) })) })
+          });
+          if (!resposta.sucesso) throw new Error(resposta.detalhe || resposta.mensagem || 'Falha ao enviar imagem.');
+        }
+        if (ultimoEnvio === contexto) el('feedbackEnvios').textContent = 'Envio ao ' + tipo + ' confirmado pelo sistema.';
+      } catch (e) {
+        if (ultimoEnvio === contexto) el('feedbackEnvios').textContent = 'Erro no envio ao ' + tipo + ': ' + e.message;
+      } finally {
+        if (ultimoEnvio === contexto) { btn.disabled = false; btn.textContent = original; }
+      }
+    }
 
     function moeda(valor) {
       return Number(valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -427,6 +482,7 @@
       const favorecido = Number(cliente?.favorecido);
       if (!Number.isInteger(favorecido) || favorecido <= 0) return status('Cliente inválido.', 'error');
 
+      mostrarEnvios(null);
       estado.cliente = { ...cliente, favorecido };
       estado.selecionados.clear();
       estado.ordem = [];
@@ -587,6 +643,7 @@
       const btn = el('btnConfirmar');
       btn.disabled = true;
       btn.textContent = 'Salvando...';
+      mostrarEnvios(null);
       status('Gravando a distribuição do pagamento...', 'info');
 
       try {
@@ -611,8 +668,10 @@
         status(`Pagamento distribuído com sucesso. ${texto}.${complementoPrestacao}`, 'success');
         el('valorPagamento').value = '';
         el('observacao').value = '';
+        const contextoEnvio = { favorecido: payload.favorecido, nome: estado.cliente?.nome, prestacaoId: prestacaoInfo?.id || (prestacaoInfo ? payload.prestacaoId : null), chaves: selecionados.filter(p => Number(calc.preview.get(chavePedido(p))?.aplicar || 0) > 0).map(chavePedido) };
         await selecionarCliente(estado.cliente);
         status(`Pagamento distribuído com sucesso. ${texto}.${complementoPrestacao}`, 'success');
+        mostrarEnvios(contextoEnvio);
       } catch (e) {
         status(e.message, 'error');
       } finally {
@@ -670,6 +729,8 @@
       estado.selecionados.clear();
       renderPedidos();
     });
+    el('enviarFornecedor').addEventListener('click', () => enviarPosPagamento('fornecedor'));
+    el('enviarCliente').addEventListener('click', () => enviarPosPagamento('cliente'));
     carregarClienteDaUrl();
   </script>
 </body>
