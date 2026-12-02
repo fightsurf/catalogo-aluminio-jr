@@ -244,6 +244,11 @@
     tr:hover td {
       background: #fcfcfd;
     }
+    #tbodyMatriz tr.cliente-repetido > td,
+    #tbodyMatriz tr.cliente-repetido:hover > td {
+      background: var(--cor-cliente);
+    }
+
     tr:hover td.sticky-col {
       background: #fcfcfd;
     }
@@ -2832,7 +2837,23 @@
         return;
       }
 
+      const chaveCliente = pedido => {
+        const codigo = Number(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido);
+        return Number.isSafeInteger(codigo) && codigo > 0 ? codigo : null;
+      };
+      const contagemClientes = new Map();
+      for (const pedido of pedidos) {
+        const chave = chaveCliente(pedido);
+        if (chave !== null) contagemClientes.set(chave, (contagemClientes.get(chave) || 0) + 1);
+      }
+      const repetidos = [...contagemClientes].filter(([, total]) => total > 1)
+        .map(([codigo]) => codigo).sort((a, b) => a - b);
+      const coresClientes = new Map(repetidos.map((codigo, indice) => [
+        codigo, 'hsl(' + ((indice * 137.508) % 360).toFixed(2) + ', 65%, 92%)'
+      ]));
+
       el.tbodyMatriz.innerHTML = pedidos.map((pedido) => {
+        const corCliente = coresClientes.get(chaveCliente(pedido));
         const fasesHtml = FASES.map((fase) => {
           const faseData = pedido.fases?.[fase.codigo] || { concluido: false };
 
@@ -2988,7 +3009,7 @@
           >🖨️</button>`;
 
         return `
-          <tr>
+          <tr ${corCliente ? `class="cliente-repetido" style="--cor-cliente: ${corCliente}"` : ''}>
             <td class="sticky-col">
               <div class="pedido-title-row">
                 <div class="pedido-title"><a class="pedido-link" href="/legado/pedidos?numero=${encodeURIComponent(pedido.numero)}" target="_blank" rel="noopener noreferrer">Pedido ${escapeHtml(pedido.numero)}</a></div>
