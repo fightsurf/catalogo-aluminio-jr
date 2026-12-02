@@ -2882,16 +2882,20 @@
       ]));
 
       const totaisClientes = new Map();
+      const clientesComSaldo = new Set();
       const ultimoPedidoCliente = new Map();
       pedidos.forEach((pedido, indice) => {
         const chave = chaveCliente(pedido);
         if (!coresClientes.has(chave)) return;
         totaisClientes.set(chave, (totaisClientes.get(chave) || 0) + Math.round(Number(pedido.fases?.PAGAMENTO_QUITADO?.saldoRestante ?? pedido.resumoPedido?.saldoRestante ?? 0) * 100));
+        const saldo = pedido.fases?.PAGAMENTO_QUITADO?.saldoRestante ?? pedido.resumoPedido?.saldoRestante;
+        if (saldo == null || !Number.isFinite(Number(saldo)) || Math.round(Number(saldo) * 100) > 0) clientesComSaldo.add(chave);
         ultimoPedidoCliente.set(chave, indice);
       });
 
       el.tbodyMatriz.innerHTML = pedidos.map((pedido, indice) => {
         const corCliente = coresClientes.get(chaveCliente(pedido));
+        const destacarPagamento = corCliente && clientesComSaldo.has(chaveCliente(pedido));
         const fasesHtml = FASES.map((fase) => {
           const faseData = pedido.fases?.[fase.codigo] || { concluido: false };
 
@@ -3005,7 +3009,7 @@
             : '';
 
           return `
-            <td${corCliente && fase.codigo === 'PAGAMENTO_QUITADO' ? ' class="cliente-pagamento-repetido"' : ''}>
+            <td${destacarPagamento && fase.codigo === 'PAGAMENTO_QUITADO' ? ' class="cliente-pagamento-repetido"' : ''}>
               <button
                 class="${classes}"
                 data-numero-pedido="${escapeHtml(pedido.numero)}"
@@ -3065,7 +3069,7 @@
             </td>
             ${fasesHtml}
           </tr>
-          ${ultimoPedidoCliente.get(chaveCliente(pedido)) === indice ? `
+          ${destacarPagamento && ultimoPedidoCliente.get(chaveCliente(pedido)) === indice ? `
             <tr class="cliente-subtotal">
               <td class="sticky-col"></td>
               ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
