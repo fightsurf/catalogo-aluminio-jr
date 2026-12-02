@@ -11,7 +11,7 @@ function extrairItens(texto) {
   // 🔥 Limpeza pesada contra WhatsApp
   texto = texto
     .replace(/\uFFFD/g, '') // remove caractere inválido
-    .replace(/[^\x20-\x7EÀ-ÿ\n]/g, '') // remove lixo invisível
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '') // remove caracteres invisíveis
     .replace(/\r/g, '');
 
   /*
@@ -45,6 +45,17 @@ function extrairItens(texto) {
 // ===============================
 // BUSCA PRODUTO
 // ===============================
+function normalizarNome(nome) {
+  return String(nome ?? '')
+    .normalize('NFC')
+    .replace(/\bN\s*[º°]\s*(?=\d)/gi, 'N ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
 async function buscarProduto(item = {}) {
   const produtoId = Number(item?.produto_id ?? item?.produtoId ?? 0);
   const itemLegado = Number(item?.item ?? item?.item_legado ?? item?.itemLegado ?? 0);
@@ -91,6 +102,11 @@ async function buscarProduto(item = {}) {
     [`%${nome}%`, nome]
   );
 
+  const candidatos = await pool.query(`SELECT id, nome, capacidade_caixa, item_legado FROM produtos`);
+  const chave = normalizarNome(nome);
+  const exatos = candidatos.rows.filter(p => normalizarNome(p.nome) === chave);
+  if (exatos.length === 1) return exatos[0];
+  if (exatos.length > 1) return null;
   return result.rows[0] || null;
 }
 
