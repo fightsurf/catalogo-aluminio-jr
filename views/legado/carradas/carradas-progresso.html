@@ -251,6 +251,16 @@
       border-right-color: #d0d0d0;
     }
 
+    #tbodyMatriz tr.cliente-subtotal > td,
+    #tbodyMatriz tr.cliente-subtotal:hover > td {
+      background: #000;
+      color: #fff;
+      border-color: #000;
+      font-weight: 700;
+      text-align: center;
+      white-space: nowrap;
+    }
+
     tr:hover td.sticky-col {
       background: #fcfcfd;
     }
@@ -2854,7 +2864,16 @@
         codigo, '#f3f3f3'
       ]));
 
-      el.tbodyMatriz.innerHTML = pedidos.map((pedido) => {
+      const totaisClientes = new Map();
+      const ultimoPedidoCliente = new Map();
+      pedidos.forEach((pedido, indice) => {
+        const chave = chaveCliente(pedido);
+        if (!coresClientes.has(chave)) return;
+        totaisClientes.set(chave, (totaisClientes.get(chave) || 0) + Math.round(Number(pedido.total || 0) * 100));
+        ultimoPedidoCliente.set(chave, indice);
+      });
+
+      el.tbodyMatriz.innerHTML = pedidos.map((pedido, indice) => {
         const corCliente = coresClientes.get(chaveCliente(pedido));
         const fasesHtml = FASES.map((fase) => {
           const faseData = pedido.fases?.[fase.codigo] || { concluido: false };
@@ -3029,6 +3048,13 @@
             </td>
             ${fasesHtml}
           </tr>
+          ${ultimoPedidoCliente.get(chaveCliente(pedido)) === indice ? `
+            <tr class="cliente-subtotal">
+              <td class="sticky-col"></td>
+              ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
+                ? `<td aria-label="Total dos pedidos do cliente">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</td>`
+                : '<td></td>').join('')}
+            </tr>` : ''}
         `;
       }).join('');
 
