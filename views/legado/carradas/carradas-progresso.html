@@ -251,6 +251,14 @@
       border-right-color: #d0d0d0;
     }
 
+    #tbodyMatriz tr.cliente-repetido > td.cliente-pagamento-repetido,
+    #tbodyMatriz tr.cliente-repetido:hover > td.cliente-pagamento-repetido {
+      background: #626970;
+    }
+    #tbodyMatriz tr.cliente-repetido > td.cliente-pagamento-repetido .manual-link {
+      color: #fff;
+    }
+
     #tbodyMatriz .cliente-subtotal-link {
       color: #fff;
       font: inherit;
@@ -259,9 +267,9 @@
 
     #tbodyMatriz tr.cliente-subtotal > td,
     #tbodyMatriz tr.cliente-subtotal:hover > td {
-      background: #36454f;
+      background: #626970;
       color: #fff;
-      border-color: #36454f;
+      border-color: #626970;
       font-weight: 700;
       font-size: 9px;
       line-height: 1.1;
@@ -2878,7 +2886,7 @@
       pedidos.forEach((pedido, indice) => {
         const chave = chaveCliente(pedido);
         if (!coresClientes.has(chave)) return;
-        totaisClientes.set(chave, (totaisClientes.get(chave) || 0) + Math.round(Number(pedido.total || 0) * 100));
+        totaisClientes.set(chave, (totaisClientes.get(chave) || 0) + Math.round(Number(pedido.fases?.PAGAMENTO_QUITADO?.saldoRestante ?? pedido.resumoPedido?.saldoRestante ?? 0) * 100));
         ultimoPedidoCliente.set(chave, indice);
       });
 
@@ -2997,7 +3005,7 @@
             : '';
 
           return `
-            <td>
+            <td${corCliente && fase.codigo === 'PAGAMENTO_QUITADO' ? ' class="cliente-pagamento-repetido"' : ''}>
               <button
                 class="${classes}"
                 data-numero-pedido="${escapeHtml(pedido.numero)}"
@@ -3061,7 +3069,7 @@
             <tr class="cliente-subtotal">
               <td class="sticky-col"></td>
               ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
-                ? `<td aria-label="Total dos pedidos do cliente">Total: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
+                ? `<td aria-label="Total restante dos pedidos do cliente">Total: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
                 : '<td></td>').join('')}
             </tr>` : ''}
         `;
