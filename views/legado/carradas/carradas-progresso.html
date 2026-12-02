@@ -251,6 +251,12 @@
       border-right-color: #d0d0d0;
     }
 
+    #tbodyMatriz .cliente-subtotal-link {
+      color: #fff;
+      font: inherit;
+      text-decoration: underline;
+    }
+
     #tbodyMatriz tr.cliente-subtotal > td,
     #tbodyMatriz tr.cliente-subtotal:hover > td {
       background: #36454f;
@@ -3055,7 +3061,7 @@
             <tr class="cliente-subtotal">
               <td class="sticky-col"></td>
               ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
-                ? `<td aria-label="Total dos pedidos do cliente">Total: ${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</td>`
+                ? `<td aria-label="Total dos pedidos do cliente">Total: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
                 : '<td></td>').join('')}
             </tr>` : ''}
         `;
