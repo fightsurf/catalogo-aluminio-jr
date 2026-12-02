@@ -622,6 +622,22 @@
     }
 
     el('dataPagamento').value = hojeLocal();
+    async function carregarClienteDaUrl() {
+      const codigo = new URLSearchParams(window.location.search).get('favorecido');
+      if (!codigo) return;
+      const favorecido = Number(codigo);
+      if (!Number.isSafeInteger(favorecido) || favorecido <= 0) {
+        status('Cliente inválido na URL.', 'error');
+        return;
+      }
+      try {
+        status('Carregando cliente...', 'info');
+        const r = await api('/api/legado/pedidos-cliente/' + encodeURIComponent(favorecido));
+        if (!r.cliente) throw new Error('Cliente não encontrado.');
+        await selecionarCliente({ ...r.cliente, favorecido });
+      } catch (e) { status(e.message, 'error'); }
+    }
+
     el('btnBuscarCliente').addEventListener('click', buscarCliente);
     el('btnBuscarPedido').addEventListener('click', buscarPedido);
     el('buscaCliente').addEventListener('keydown', e => { if (e.key === 'Enter') buscarCliente(); });
@@ -654,6 +670,7 @@
       estado.selecionados.clear();
       renderPedidos();
     });
+    carregarClienteDaUrl();
   </script>
 </body>
 </html>
