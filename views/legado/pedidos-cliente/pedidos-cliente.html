@@ -470,6 +470,7 @@
             Resumo dos selecionados
           </button>
           <button type="button" class="btn-primario" id="btnEmbutirValor" disabled>Embutir valor</button>
+          <button type="button" class="btn-primario" id="btnDistribuirPagamentos" disabled>Distribuir pagamentos</button>
           <button type="button" class="btn-secundario" id="btnVoltar">Voltar</button>
         </div>
       </div>
@@ -613,6 +614,12 @@
       numeric: true
     });
 
+    const btnDistribuirPagamentos = document.getElementById('btnDistribuirPagamentos');
+    btnDistribuirPagamentos.addEventListener('click', () => {
+      if (!clienteAtual || !Number.isSafeInteger(Number(favorecido)) || Number(favorecido) <= 0) return;
+      window.location.href = '/legado/pagamentos/distribuir?favorecido=' + encodeURIComponent(favorecido);
+    });
+
     btnVoltar.addEventListener('click', () => {
       if (document.referrer) {
         window.history.back();
@@ -649,6 +656,7 @@
 
     function atualizarSubtitulo(cliente) {
       clienteAtual = cliente || null;
+      btnDistribuirPagamentos.disabled = !clienteAtual || !Number.isSafeInteger(Number(favorecido)) || Number(favorecido) <= 0;
       const nome = cliente?.nome || nomeClienteFallback || 'Cliente não informado';
       nomeClienteTexto.textContent = nome;
     }
