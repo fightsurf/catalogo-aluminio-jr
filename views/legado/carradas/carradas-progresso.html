@@ -3069,7 +3069,7 @@
             <tr class="cliente-subtotal">
               <td class="sticky-col"></td>
               ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
-                ? `<td aria-label="Total restante dos pedidos do cliente">Total: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
+                ? `<td aria-label="Saldo restante dos pedidos do cliente">Saldo restante: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
                 : '<td></td>').join('')}
             </tr>` : ''}
         `;
