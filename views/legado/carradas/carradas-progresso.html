@@ -2254,6 +2254,35 @@
       }
     }
 
+    let avancandoPedidoCarrada = false;
+    async function avancarPedidoCarrada(numero) {
+      if (avancandoPedidoCarrada || !obterPedido(numero)) return;
+      avancandoPedidoCarrada = true;
+      try {
+        const atual = obterTimestampData(estado.matriz?.carrada?.data);
+        if (!Number.isFinite(atual)) throw new Error('Data da carrada atual indisponível.');
+        const dados = await request(`/api/legado/carradas/${encodeURIComponent(CODIGO_CARRADA)}/carradas-disponiveis?dias=36500`);
+        const destino = (Array.isArray(dados) ? dados : [])
+          .filter(c => Number.isInteger(Number(c.codigo)) && Number(c.codigo) > 0 && String(c.codigo) !== String(CODIGO_CARRADA) && obterTimestampData(c.data) > atual)
+          .sort((a,b) => obterTimestampData(a.data) - obterTimestampData(b.data) || Number(a.codigo) - Number(b.codigo))[0];
+        if (!destino) {
+          window.alert('Não existe carrada cadastrada em data posterior.');
+          return;
+        }
+        if (!window.confirm(`Transferir o pedido ${numero} para ${rotuloCarradaDestino(destino)}, sem enviar WhatsApp?`)) return;
+        await request(`/api/legado/carradas/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/mover`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ numero, codigoDestino: Number(destino.codigo), enviarWhatsapp: false })
+        });
+        window.location.reload();
+      } catch (error) {
+        window.alert(error.message || 'Não foi possível transferir o pedido. Confira a carrada antes de tentar novamente.');
+      } finally {
+        avancandoPedidoCarrada = false;
+      }
+    }
+
     async function salvarMudarCarrada() {
       const numero = estado.mudarCarrada.numero;
       const codigoDestino = Number(el.selectCarradaDestino.value);
@@ -3055,7 +3084,7 @@
             <td class="sticky-col">
               <div class="pedido-title-row">
                 <div class="pedido-title"><a class="pedido-link" href="/legado/pedidos?numero=${encodeURIComponent(pedido.numero)}" target="_blank" rel="noopener noreferrer">Pedido ${escapeHtml(pedido.numero)}</a></div>
-                <a href="#modalMudarCarradaBackdrop" class="link-carrada-pedido" data-mudar-carrada-numero="${escapeHtml(pedido.numero)}" aria-haspopup="dialog" aria-controls="modalMudarCarradaBackdrop" title="Alterar a carrada deste pedido">Carrada</a>
+                <a href="#modalMudarCarradaBackdrop" class="link-carrada-pedido" data-mudar-carrada-numero="${escapeHtml(pedido.numero)}" aria-haspopup="dialog" aria-controls="modalMudarCarradaBackdrop" title="Alterar a carrada deste pedido">Carrada</a><button type="button" class="link-carrada-pedido" style="background:none;border:0;padding:0;text-decoration:none" data-avancar-carrada-numero="${escapeHtml(pedido.numero)}" title="Transferir para a próxima carrada" aria-label="Transferir pedido ${escapeHtml(pedido.numero)} para a próxima carrada">→</button>
               </div>
               <div class="pedido-meta">
                 <span class="cliente-contato"><strong>${nomeClienteHtml}</strong>${telefoneClienteHtml}${impressoraClienteHtml}</span><br>
@@ -3078,6 +3107,14 @@
             </tr>` : ''}
         `;
       }).join('');
+
+      el.tbodyMatriz.querySelectorAll('[data-avancar-carrada-numero]').forEach((botao) => {
+        botao.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          avancarPedidoCarrada(botao.dataset.avancarCarradaNumero);
+        });
+      });
 
       el.tbodyMatriz.querySelectorAll('[data-mudar-carrada-numero]').forEach((link) => {
         link.addEventListener('click', (event) => {
