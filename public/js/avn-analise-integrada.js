@@ -146,7 +146,23 @@ function montarRelatorio(info,balanco,erroBalanco) {
  const sonoDia=mapaPorDia(sono,x=>diaLocal(x.fim));
  const treinos=sessaoTreino(info.treinos,info.execucoes);
  const treinoDia=mapaPorDia(treinos,x=>diaLocal(x.realizado_em));
- const medicoes=mapaPorDia(info.medicoes,x=>diaLocal(x.data_medicao));
+ // Uma sessão de referência por dia, ancorada no primeiro peso da manhã.
+ const medicoes=new Map();
+ const bruto=mapaPorDia(info.medicoes,x=>diaLocal(x.data_medicao));
+ for(const [dia,registros] of bruto){
+  const validos=registros.filter(x=>numero(x.valor)!==null&&Number.isFinite(+new Date(x.data_medicao))&&!x.deleted_at&&!x.excluido_em&&x.excluido!==true).sort((a,b)=>+new Date(a.data_medicao)-+new Date(b.data_medicao));
+  const manha=validos.filter(x=>Number(new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hour:'2-digit',hourCycle:'h23'}).format(new Date(x.data_medicao)))<12);
+  const ancora=manha.find(x=>x.codigo==='peso')||manha.find(x=>FISICAS.some(f=>f[0]===x.codigo));
+  if(!ancora)continue;
+  const sessao=[];
+  for(const [codigo] of FISICAS){
+   const candidatos=manha.filter(x=>x.codigo===codigo&&x.origem===ancora.origem&&Math.abs(+new Date(x.data_medicao)- +new Date(ancora.data_medicao))<=15*60000);
+   candidatos.sort((a,b)=>Math.abs(+new Date(a.data_medicao)- +new Date(ancora.data_medicao))-Math.abs(+new Date(b.data_medicao)- +new Date(ancora.data_medicao)));
+   if(candidatos.length)sessao.push(candidatos[0]);
+  }
+  if(sessao.length)medicoes.set(dia,sessao);
+ }
+ const medicoesReferencia=[...medicoes.values()].flat();
  const bal=dadosBalanco(balanco);
  const meta=info.metas_atuais||{};
  const receitas=receitasDoUsuario(info.receitas);
@@ -291,13 +307,19 @@ function montarRelatorio(info,balanco,erroBalanco) {
  add('NOTA: tempo real dormido é calculado somente quando todas as fases (leve, profundo, REM e acordado) aparecem no registro. Duração total informada pode incluir vigília e não equivale automaticamente a sono efetivo. Estágios do wearable são estimativas. Sono é associado à data do despertar; fases ausentes não são zero.');
  separar();
  add('7. AVALIAÇÃO FÍSICA E METABOLISMO BASAL');
+ add('Referência diária: primeira sessão matinal, ancorada no peso quando disponível, mesma origem e até 15 minutos. Dias sem sessão matinal são omitidos; histórico original preservado.');
  for(const [codigo,nome,unidade] of FISICAS){
-  const rows=(info.medicoes||[]).filter(m=>m.codigo===codigo).sort((a,b)=>+new Date(a.data_medicao)-+new Date(b.data_medicao));
+  const rows=medicoesReferencia.filter(m=>m.codigo===codigo).sort((a,b)=>+new Date(a.data_medicao)-+new Date(b.data_medicao));
   const cur=rows.filter(x=>atual.includes(diaLocal(x.data_medicao))),ant=rows.filter(x=>anterior.includes(diaLocal(x.data_medicao)));
   if(!cur.length){add(nome+': sem medições nos últimos 30 dias; período anterior: '+ant.length+' registros.');continue;}
   const primeiro=cur[0],ultimo=cur[cur.length-1],delta=Number(ultimo.valor)-Number(primeiro.valor);
   add(nome+': '+cur.length+' medições; primeiro '+fmt(primeiro.valor)+' '+unidade+' em '+dataHora(primeiro.data_medicao)+', último '+fmt(ultimo.valor)+' '+unidade+' em '+dataHora(ultimo.data_medicao)+', variação '+fmt(delta)+' '+unidade+(numero(primeiro.valor)&&Number(primeiro.valor)!==0?' ('+fmt(delta/Number(primeiro.valor)*100,2)+'%)':'')+'.');
   add('  Registros: '+cur.map(x=>dataHora(x.data_medicao)+' '+fmt(x.valor)+' '+unidade+' ['+x.origem+', '+x.qualidade+']').join('; '));
+  for(const d of atual){
+   const inicio=mudarDia(d,-6);
+   const janela=rows.filter(x=>diaLocal(x.data_medicao)>=inicio&&diaLocal(x.data_medicao)<=d);
+   if(janela.length)add('  Média móvel 7 dias '+dBR(d)+': '+fmt(janela.reduce((a,x)=>a+Number(x.valor),0)/janela.length)+' '+unidade+' ('+janela.length+'/7 dias).');
+  }
   if(ant.length)add('  Último registro do período anterior: '+dataHora(ant[ant.length-1].data_medicao)+' '+fmt(ant[ant.length-1].valor)+' '+unidade+'.');
  }
  add('Massa de gordura estimada em kg:');
