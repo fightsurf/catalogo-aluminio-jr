@@ -137,7 +137,7 @@ function numeroNutricional(valor){
  if(valor==null||!['number','string'].includes(typeof valor)||typeof valor==='string'&&!valor.trim())return null;
  const n=Number(valor);return Number.isFinite(n)&&n>=0?n:null;
 }
-function aggregate(items){
+function aggregateFonte(items){
  const total={},miss={};for(const [key] of [...MACROS,...MICRO]){total[key]=0;miss[key]=0;}
  for(const item of items){const data=item.composicao_100g||composition(item),grams=numeroNutricional(item.quantidade_g);
   for(const [key] of [...MACROS,...MICRO]){
@@ -150,10 +150,16 @@ function aggregate(items){
  }
  return {total,miss,count:items.length};
 }
-// 4/4/9 é uma conferência aproximada, não uma substituição das kcal da fonte.
+// Energia padronizada para controle de metas; a energia da fonte permanece intacta.
+function aggregate(items){
+ const a=aggregateFonte(items), keys=['proteinas_g','carboidratos_g','gorduras_g'];
+ a.total.kcal=0;a.miss.kcal=0;
+ for(const item of items){const x=aggregateFonte([item]);if(keys.some(k=>x.miss[k])){a.miss.kcal++;continue;}a.total.kcal+=4*x.total.proteinas_g+4*x.total.carboidratos_g+9*x.total.gorduras_g;}
+ return a;
+}
 function conferirEnergia(itens){
  const calcular=items=>{
-  const a=aggregate(items),completos=['proteinas_g','carboidratos_g','gorduras_g'].every(k=>a.miss[k]===0);
+  const a=aggregateFonte(items),completos=['proteinas_g','carboidratos_g','gorduras_g'].every(k=>a.miss[k]===0);
   const energia=a.miss.kcal?null:a.total.kcal;
   const estimativa=completos?4*a.total.proteinas_g+4*a.total.carboidratos_g+9*a.total.gorduras_g:null;
   return {energia,estimativa,diferenca:energia===null||estimativa===null?null:estimativa-energia,parcial:a.miss.kcal>0,conhecido:a.total.kcal};
@@ -162,7 +168,7 @@ function conferirEnergia(itens){
 }
 function renderConferenciaEnergia(){
  if(!has('conferenciaEnergiaConteudo'))return;
- const resultado=conferirEnergia(state.diario),ausentes=state.diario.filter(i=>aggregate([i]).miss.kcal>0).length;
+ const resultado=conferirEnergia(state.diario),ausentes=state.diario.filter(i=>aggregateFonte([i]).miss.kcal>0).length;
  const sinal=n=>(n>0?'+':'')+fmt(n,2)+' kcal';
  $('conferenciaEnergiaResumo').textContent='Conferência das calorias'+(!state.diario.length?'':resultado.diferenca===null?' · dados incompletos':' · diferença '+sinal(resultado.diferenca));
  if(!state.diario.length){$('conferenciaEnergiaConteudo').innerHTML='<p>Nenhum alimento registrado nesta data.</p>';return;}
@@ -176,9 +182,9 @@ function renderConferenciaEnergia(){
   return '<tr><th scope="row">'+esc(i.alimento_nome)+'<small>'+fmt(i.quantidade_g,3)+' g</small></th><td>'+valor(r.energia)+'</td><td>'+valor(r.estimativa)+'</td><td>'+(r.diferenca===null?'—':sinal(r.diferenca))+'</td><td>'+esc(origens[i.fonte_cadastro]||'Origem não informada')+'<small><a href="'+esc(link)+'">Revisar cadastro</a></small></td></tr>';
  }).join('');
  $('conferenciaEnergiaConteudo').innerHTML=
-  '<p><strong>Energia usada no diário: '+(resultado.parcial?fmt(resultado.conhecido,2)+' kcal conhecidas (parcial)':valor(resultado.energia))+'</strong><br>Estimativa pelos macros (4/4/9): '+valor(resultado.estimativa)+'.</p>'+
-  '<p>A meta e o saldo usam a soma das calorias cadastradas, proporcional ao peso consumido. A conta 4 × proteínas + 4 × carboidratos + 9 × gorduras é uma estimativa: fibras e fatores específicos dos alimentos podem explicar diferenças. Não ajuste a alimentação apenas para igualar esses dois números.</p>'+
-  (ausentes?'<p class="avn-energia-atencao">Faltam calorias em '+ausentes+' registro(s). O saldo para a meta fica indisponível até completar os dados.</p>':'')+
+  '<p><strong>Energia cadastrada nos alimentos: '+(resultado.parcial?fmt(resultado.conhecido,2)+' kcal conhecidas (parcial)':valor(resultado.energia))+'</strong><br>Energia usada no controle de metas (4/4/9): '+valor(resultado.estimativa)+'.</p>'+
+  '<p>O controle de metas usa 4 × proteínas + 4 × carboidratos + 9 × gorduras. A energia cadastrada é preservada para conferência; fibras e fatores específicos podem explicar diferenças.</p>'+
+  (ausentes?'<p class="avn-energia-atencao">Faltam calorias em '+ausentes+' registro(s). A conferência da energia cadastrada fica incompleta.</p>':'')+
   (estimados?'<p class="avn-energia-atencao">'+estimados+' registro(s) usam alimentos cadastrados por IA. Confira os valores com o rótulo ou uma tabela identificada; a soma correta não confirma a qualidade do cadastro.</p>':'')+
   '<div class="avn-energia-tabela" role="region" aria-label="Conferência por alimento" tabindex="0"><table><thead><tr><th>Alimento consumido</th><th>Energia cadastrada</th><th>Estimativa 4/4/9</th><th>Estimativa − cadastrada</th><th>Origem no cadastro atual</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'+
   '<p class="muted">As contas usam a composição salva no consumo e são arredondadas apenas para exibição. A origem acima é a informada no cadastro atual, não uma verificação da fonte nem uma atualização do histórico.</p>';
@@ -210,7 +216,7 @@ function resumoMetaDupla(itens,descricao){
    '<div class="stat avn-dieta-planejado'+(excedeu?' avn-meta-excedida':'')+'"><small class="avn-dieta-card-titulo">'+esc(descricao)+' · '+esc(label)+'</small><strong>'+
    '<a href="#" class="avn-dieta-ranking-link" data-ranking-diario="'+esc(key)+'" aria-label="Classificar alimentos consumidos por '+esc(label.toLowerCase())+'">'+
     (sem?'Sem dado':fmt(a.total[key],key==='kcal'?0:1)+' '+unit+(a.miss[key]?' · parcial':''))+'</a>'+saldo+alerta+'</strong>'+
-   (key==='kcal'?'<small class="avn-dieta-card-nota">Soma das calorias dos alimentos.</small>':'')+
+   (key==='kcal'?'<small class="avn-dieta-card-nota">Energia estimada pelos macros (4/4/9).</small>':'')+
    (a.miss[key]?'<small class="avn-dieta-card-nota">Dados incompletos. Saldo indisponível.</small>':'')+'</div></div>';
  }).join('');
 }
