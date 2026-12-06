@@ -328,7 +328,7 @@ function duplaPreparar(){
  const contexto={usuario_id:Number(state.usuarioId),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia)};
  const usuario=state.usuarios.find(u=>String(u.id)===String(state.usuarioId))?.nome||'';
  const m=document.createElement('dialog');m.className='avn-dialog avn-dupla-config';m.setAttribute('aria-label','Preparar treino em dupla');
- m.innerHTML='<div class="avn-dialog-header"><h2>Preparar treino em dupla</h2><button type="button" class="btn" data-fechar>Fechar ×</button></div><form class="stack"><div class="fields"><label>Participante 1 (usuário selecionado)<input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label>Participante 2<input id="duplaNomeB" required maxlength="80"></label><label>Preparação inicial (s)<input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label><label>Tempo por série avulsa (s)<input id="duplaTempo" type="number" min="1" max="3600" step="1" required value="45"></label></div><p>'+esc(state.treino.nome)+' · '+esc(NOMES[state.treinoDia])+'<br>Clique na miniatura para escolher o exercício paralelo. A dupla troca de exercício após cada etapa.</p><div id="duplaPares" class="stack"></div><p id="duplaErro" role="alert"></p><button type="submit" class="btn primary">Iniciar treino em dupla</button></form>';
+ m.innerHTML='<div class="avn-dialog-header"><h2>Preparar treino em dupla</h2><button type="button" class="btn" data-fechar>Fechar ×</button></div><form class="stack"><div class="fields"><label>Participante 1 (usuário selecionado)<input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label>Participante 2<input id="duplaNomeB" required maxlength="80"></label><label>Preparação inicial (s)<input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label><label>Tempo por série avulsa (s)<input id="duplaTempo" type="number" min="1" max="3600" step="1" required value="45"></label></div><p>'+esc(state.treino.nome)+' · '+esc(NOMES[state.treinoDia])+'<br>Exercícios paralelos são opcionais. Sem paralelo, ambos fazem o exercício original uma vez por série. Com paralelo, a dupla troca de exercício.</p><div id="duplaPares" class="stack"></div><p id="duplaErro" role="alert"></p><button type="submit" class="btn primary">Iniciar treino em dupla</button></form>';
  document.body.appendChild(m);
  const remover=()=>{m.close();m.remove();};
  m.querySelector('[data-fechar]').onclick=remover;
@@ -378,14 +378,13 @@ function duplaPreparar(){
   const nomes=[m.querySelector('#duplaNomeA').value.trim(),m.querySelector('#duplaNomeB').value.trim()];
   if(nomes.some(n=>!n))return falha('Informe os dois nomes.');
   for(const id of ['duplaPreparo','duplaTempo']){const campo=m.querySelector('#'+id);if(!campo.checkValidity()){campo.focus();return falha('Informe um tempo válido em segundos.');}}
-  if(pares.size!==unicos.size)return falha('Faltam '+(unicos.size-pares.size)+' exercícios paralelos. Escolha um para cada miniatura.');
   const etapas=[];
   itens.forEach((x,i)=>{
    const y=pares.get(chaves[i]),total=webSerieTotal(x),tempo=x.circuito_tempo_seg||Number(m.querySelector('#duplaTempo').value);
    const bloco=blocosDiaTreino()?.[x.circuito_bloco],intervalo=x.circuito_tempo_seg?webNumero(bloco?.descanso,0,0,3600):webRestante(x);
    for(let serie=1;serie<=total;serie++){
-    etapas.push({a:x,b:y,tempo,rest:intervalo,original:x,serie,invertido:false,inicioVolta:!!x.circuito_tempo_seg&&x.circuito_posicao===0});
-    etapas.push({a:y,b:x,tempo,rest:webRestante(x),original:x,serie,invertido:true,fimCircuito:!!x.circuito_tempo_seg&&x.circuito_descanso_tipo==='circuitos'});
+    etapas.push({a:x,b:y||x,tempo,rest:y?intervalo:webRestante(x),original:x,serie,invertido:false,inicioVolta:!!x.circuito_tempo_seg&&x.circuito_posicao===0,fimCircuito:!y&&!!x.circuito_tempo_seg&&x.circuito_descanso_tipo==='circuitos'});
+    if(y)etapas.push({a:y,b:x,tempo,rest:webRestante(x),original:x,serie,invertido:true,fimCircuito:!!x.circuito_tempo_seg&&x.circuito_descanso_tipo==='circuitos'});
    }
   });
   if(etapas.length>10000)return erro.textContent='Treino em dupla excede o limite de etapas.';
