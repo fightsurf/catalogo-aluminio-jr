@@ -367,12 +367,18 @@ function duplaPreparar(){
   area.querySelectorAll('[data-remover]').forEach(btn=>btn.onclick=()=>{pares.delete(btn.dataset.remover);desenhar();});
  }
  desenhar();
- m.querySelector('form').onsubmit=e=>{
+ const form=m.querySelector('form');
+ form.noValidate=true;
+ form.onsubmit=e=>{
   e.preventDefault();
-  const nomes=[m.querySelector('#duplaNomeA').value.trim(),m.querySelector('#duplaNomeB').value.trim()];
   const erro=m.querySelector('#duplaErro');
-  if(nomes.some(n=>!n))return erro.textContent='Informe os dois nomes.';
-  if(pares.size!==unicos.size)return erro.textContent='Escolha um exercício paralelo para cada miniatura.';
+  const falha=msg=>{erro.textContent=msg;erro.style.color='#ff8585';erro.scrollIntoView({block:'nearest'});};
+  erro.textContent='';
+  try{
+  const nomes=[m.querySelector('#duplaNomeA').value.trim(),m.querySelector('#duplaNomeB').value.trim()];
+  if(nomes.some(n=>!n))return falha('Informe os dois nomes.');
+  for(const id of ['duplaPreparo','duplaTempo']){const campo=m.querySelector('#'+id);if(!campo.checkValidity()){campo.focus();return falha('Informe um tempo válido em segundos.');}}
+  if(pares.size!==unicos.size)return falha('Faltam '+(unicos.size-pares.size)+' exercícios paralelos. Escolha um para cada miniatura.');
   const etapas=[];
   itens.forEach((x,i)=>{
    const y=pares.get(chaves[i]),total=webSerieTotal(x),tempo=x.circuito_tempo_seg||Number(m.querySelector('#duplaTempo').value);
@@ -387,7 +393,9 @@ function duplaPreparar(){
   const contagem=new Map();for(const e of etapas){const k=e.a.exercicio_id+'_'+e.tempo;contagem.set(k,(contagem.get(k)||0)+1);}
   if([...contagem.values()].reduce((a,n)=>a+Math.ceil(n/30),0)>50)return erro.textContent='Divida o treino: o histórico comporta até 50 linhas de exercícios.';
   const preparo=webGravarPreparo(m.querySelector('#duplaPreparo').value);
-  webIniciarAudio();remover();duplaExecutar(etapas,nomes,preparo,contexto);
+  if(!etapas.length)return falha('Nenhuma etapa disponível para iniciar.');
+  webIniciarAudio();duplaExecutar(etapas,nomes,preparo,contexto);remover();
+  }catch(err){console.error('Falha ao iniciar treino em dupla',err);falha('Não foi possível iniciar: '+(err.message||String(err)));}
  };
  m.showModal();
 }
@@ -453,7 +461,7 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
   status.textContent='Registre a sessão no histórico do usuário selecionado.';
   btn.click();
  }
- m.showModal();falar('Prepare-se. ');if(!preparo){webSino(3);volta();}render();timer=setInterval(tick,150);
+ try{render();m.showModal();falar('Prepare-se. ');if(!preparo){webSino(3);volta();}timer=setInterval(tick,150);}catch(err){fechar();throw err;}
 }
 
 function webSerieTotal(item){return item?.circuito_tempo_seg?1:webNumero(item?.series,3,1,30);}
