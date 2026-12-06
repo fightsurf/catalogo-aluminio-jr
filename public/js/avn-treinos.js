@@ -40,6 +40,24 @@ async function users(){
 }
 async function base(){state.grupos=await fetchJSON('/grupos');await buscarExercicios();}
 async function buscarExercicios(){state.exercicios=await fetchJSON('/exercicios?busca='+encodeURIComponent(state.filtro)+'&grupo='+encodeURIComponent(state.grupo));state.exercicios.forEach(e=>state.nomes.set(Number(e.id),e.nome));}
+// Fotos encontradas pelo servidor são reutilizadas no catálogo e nos snapshots desta sessão.
+function aplicarMidiasWeb(midias,itens=[]){
+ const map=new Map((midias||[]).map(x=>[Number(x.id),x]));
+ for(const x of [...state.exercicios,...itens]){
+  const m=map.get(Number(x.exercicio_id??x.id));
+  if(m&&!String(x.midia_url||'').trim()){x.midia_url=m.midia_url;x.midia_tipo=m.midia_tipo;}
+ }
+}
+async function buscarMidiasAusentes(itens){
+ const ids=[...new Set(itens.filter(x=>!String(x.midia_url||'').trim()).map(x=>Number(x.exercicio_id??x.id)).filter(n=>Number.isSafeInteger(n)&&n>0))];
+ if(!ids.length)return;
+ try{
+  for(let i=0;i<ids.length;i+=800){
+   const r=await fetchJSON('/exercicios/midias-ausentes',{method:'POST',body:JSON.stringify({ids:ids.slice(i,i+800)})});
+   aplicarMidiasWeb(r.midias,itens);
+  }
+ }catch(e){console.warn('AVN: busca de imagem indisponível',e.message);}
+}
 function media(ex,small=false){
  if(!ex?.midia_url)return `<div class="thumb" title="Sem mídia cadastrada">Sem mídia</div>`;
  const url=esc(ex.midia_url),name=esc(ex.nome);
@@ -172,7 +190,7 @@ function renderDia(){
  });
 }
 async function salvarPlano(){if(!state.plano.nome.trim())return toast('Informe o nome do plano.',true);const id=state.plano.id;try{
-  const url='/planos'+(id?'/'+id:'');const result=await fetchJSON(url,{method:id?'PUT':'POST',body:JSON.stringify(state.plano)});state.plano.id=result.id;await atualizarSeletorPlanos();$('excluirPlano')&&($('excluirPlano').disabled=false);toast('Treino salvo no PostgreSQL.');
+  const url='/planos'+(id?'/'+id:'');const result=await fetchJSON(url,{method:id?'PUT':'POST',body:JSON.stringify(state.plano)});state.plano.id=result.id;aplicarMidiasWeb(result.midias);await atualizarSeletorPlanos();$('excluirPlano')&&($('excluirPlano').disabled=false);toast('Treino salvo no PostgreSQL.');
  }catch(e){toast(e.message,true);}}
 
 async function atualizarSeletorPlanos(){try{const planos=await fetchJSON('/planos?usuario_id='+state.usuarioId);const sel=$('selecionarPlano');if(!sel)return;sel.innerHTML='<option value="">Selecione um programa salvo…</option>'+planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(state.plano?.id)?'selected':''}>${esc(p.nome)}</option>`).join('');}catch(e){toast(e.message,true);}}
@@ -331,7 +349,7 @@ function duplaPreparar(){
    g.itens.push([k,x]);
   }else{tempos.set(k,'45');grupos.push({bloco:null,itens:[[k,x]]});}
  }
- let grupoAtual=0,offset=0,capacidade=1,observador=null;
+ let grupoAtual=0,offset=0,capacidade=1,observador=null,preparando=false,buscaInicial=Promise.resolve();
  const contexto={usuario_id:Number(state.usuarioId),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia)};
  const usuario=state.usuarios.find(u=>String(u.id)===String(state.usuarioId))?.nome||'';
  const m=document.createElement('dialog');m.className='avn-dialog avn-dupla-config';m.setAttribute('aria-label','Preparar treino em dupla');
@@ -392,8 +410,8 @@ function duplaPreparar(){
  anterior.onclick=()=>navegar(-1);proximo.onclick=()=>navegar(1);
  desenhar();
  form.noValidate=true;
- form.onsubmit=e=>{
-  e.preventDefault();
+ form.onsubmit=async e=>{
+  e.preventDefault();if(preparando)return;
   const erro=m.querySelector('#duplaErro');
   const falha=msg=>{erro.textContent=msg;};
   erro.textContent='';
@@ -417,10 +435,15 @@ function duplaPreparar(){
   if([...contagem.values()].reduce((a,n)=>a+Math.ceil(n/30),0)>50)return erro.textContent='Divida o treino: o histórico comporta até 50 linhas de exercícios.';
   const preparo=webGravarPreparo(m.querySelector('#duplaPreparo').value);
   if(!etapas.length)return falha('Nenhuma etapa disponível para iniciar.');
-  webIniciarAudio();duplaExecutar(etapas,nomes,preparo,contexto);remover();
+  webIniciarAudio();preparando=true;const submit=form.querySelector('button[type="submit"]');submit.disabled=true;
+  await buscaInicial;await buscarMidiasAusentes([...pares.values()]);
+  if(!m.open)return;
+  duplaExecutar(etapas,nomes,preparo,contexto);remover();
   }catch(err){console.error('Falha ao iniciar treino em dupla',err);falha('Não foi possível iniciar: '+(err.message||String(err)));}
+  finally{preparando=false;form.querySelector('button[type="submit"]').disabled=false;}
  };
  m.showModal();ajustarGrade();
+ buscaInicial=buscarMidiasAusentes(itens).then(()=>{if(m.open&&!preparando)desenhar();});
  window.addEventListener('resize',ajustarGrade);
  if(typeof ResizeObserver!=='undefined'){observador=new ResizeObserver(ajustarGrade);observador.observe(area);}
 }
@@ -586,6 +609,8 @@ async function iniciarExecucaoWeb(){
   if(!criacao){
    const itens=webItensPlano();if(!itens.length)throw Error('Este dia não possui exercícios.');
    if(itens.length>5000)throw Error('Divida este plano: o limite é 5.000 exercícios contando as voltas.');
+   await buscarMidiasAusentes(itens);
+   if(chave!=='avn_criacao_web_'+state.usuarioId+'_'+state.treino.id+'_'+state.treinoDia)throw Error('O plano selecionado mudou. Inicie novamente.');
    criacao={execucao_id:webUuid(),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia),snapshot_exercicios:itens.map(x=>x.exercicio_id),snapshot_itens:itens,iniciada_em:new Date().toISOString()};
   }
   // Reutilizar o UUID também quando o servidor grava e a resposta se perde.
