@@ -609,23 +609,24 @@ body[data-page="treinar"] .avn-dialog-execucao.avn-dupla-exec .avn-dupla-acoes [
 
 /* Preparação em dupla: modal estreito, campos em linhas e painéis de largura integral. */
 body[data-page="treinar"] .avn-dialog.avn-dupla-config{
- width:min(650px,calc(100vw - 12px));height:calc(100dvh - 12px);
+ width:min(750px,calc(100vw - 12px));height:calc(100dvh - 12px);
  padding:clamp(6px,1.4vw,12px);
 }
-body[data-page="treinar"] .avn-dupla-form{gap:5px}
-body[data-page="treinar"] .avn-dupla-config-head{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+body[data-page="treinar"] .avn-dupla-form{gap:8px}
+body[data-page="treinar"] .avn-dupla-config-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-bottom:6px}
+body[data-page="treinar"] .avn-dupla-config-head h2{font-size:clamp(13px,2.1vw,21px);min-width:0}
 body[data-page="treinar"] .avn-dupla-config-acoes{
- display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:2px;width:100%;
+ display:grid;grid-template-columns:repeat(4,auto);gap:6px;width:auto;
 }
-body[data-page="treinar"] .avn-dupla-config-acoes .btn{padding:5px 6px;min-height:32px}
-body[data-page="treinar"] .avn-dupla-campos{grid-template-columns:minmax(0,1fr);gap:3px}
+body[data-page="treinar"] .avn-dupla-config-acoes .btn{padding:6px 9px;min-height:32px}
+body[data-page="treinar"] .avn-dupla-campos{grid-template-columns:minmax(0,1fr);gap:5px;margin-bottom:8px}
 body[data-page="treinar"] .avn-dupla-campos label{
  display:grid;grid-template-columns:minmax(112px,35%) minmax(0,1fr);align-items:center;gap:5px;font-size:12px;
 }
 body[data-page="treinar"] .avn-dupla-campos input{height:30px;min-height:30px;padding:3px 6px}
-body[data-page="treinar"] .avn-dupla-grade{grid-template-columns:minmax(0,1fr);grid-auto-rows:132px;gap:5px}
-body[data-page="treinar"] .avn-dupla-card{grid-template-rows:minmax(0,1fr) 20px;padding:5px;gap:3px}
-body[data-page="treinar"] .avn-dupla-card-pares{gap:5px}
+body[data-page="treinar"] .avn-dupla-grade{grid-template-columns:minmax(0,1fr);grid-auto-rows:156px;gap:8px}
+body[data-page="treinar"] .avn-dupla-card{grid-template-rows:minmax(0,1fr) 22px;padding:7px;gap:4px}
+body[data-page="treinar"] .avn-dupla-card-pares{gap:8px}
 body[data-page="treinar"] .avn-dupla-config .avn-dupla-escolha.btn{
  grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) minmax(0,1fr);
  gap:5px;justify-items:stretch;text-align:left;font-size:12px;
@@ -642,6 +643,21 @@ body[data-page="treinar"] .avn-dupla-config .avn-dupla-escolha.tem-par{padding-r
  body[data-page="treinar"] .avn-dupla-escolha>span:not(.thumb-frame):not(.avn-dupla-mais){-webkit-line-clamp:2}
 }
 @media(max-height:560px){
- body[data-page="treinar"] .avn-dupla-grade{grid-auto-rows:104px}
+ body[data-page="treinar"] .avn-dupla-grade{grid-auto-rows:116px}
  body[data-page="treinar"] .avn-dupla-campos input{height:26px;min-height:26px}
+}
+
+/* Cabeçalho em uma linha também em telas estreitas. */
+@media(max-width:480px){
+ body[data-page="treinar"] .avn-dupla-config-head{gap:5px;margin-bottom:4px;grid-template-columns:minmax(0,1fr) auto}
+ body[data-page="treinar"] .avn-dupla-config-head h2{font-size:12px;overflow-wrap:normal}
+ body[data-page="treinar"] .avn-dupla-config-acoes{gap:4px;grid-template-columns:repeat(4,auto)}
+ body[data-page="treinar"] .avn-dupla-config-acoes .btn{font-size:10px;padding:4px 5px;min-height:30px}
+ body[data-page="treinar"] .avn-dupla-campos{margin-bottom:5px}
+}
+@media(max-height:420px){
+ body[data-page="treinar"] .avn-dupla-form{gap:4px}
+ body[data-page="treinar"] .avn-dupla-config-head{margin-bottom:2px}
+ body[data-page="treinar"] .avn-dupla-campos{gap:3px;margin-bottom:2px}
+ body[data-page="treinar"] .avn-dupla-grade{grid-auto-rows:88px;gap:5px}
 }
