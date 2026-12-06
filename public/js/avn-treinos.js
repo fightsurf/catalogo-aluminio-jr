@@ -240,10 +240,12 @@ async function treinoPlanos(){
  const r=$('conteudo');
  if(!planId){r.innerHTML='<div class="avn-registrar-centered card"><h2>Nenhum programa ativo</h2><button class="btn" id="verHistoricoSemPlano">Ver histórico recente</button></div>';$('verHistoricoSemPlano').onclick=abrirHistoricoTreinos;return;}
  if(await carregarTreino(planId)===false)return;
- r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary" data-execucao-unificada="true">▶ Iniciar treino</button><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Musculação e circuitos seguem automaticamente a sequência e as configurações do plano selecionado.</small></div><div id="treinoItens"></div><label class="label">Observações da sessão<textarea id="sessaoObs" maxlength="1000"></textarea></label><button id="salvarSessao" class="btn primary">Registrar sessão realizada</button></section></div>`;
+ r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary" data-execucao-unificada="true">▶ Iniciar treino</button><button type="button" id="iniciarDuplaWeb" class="btn primary" disabled>Iniciar treino em dupla</button><label class="label">Preparação inicial (s)<input id="webPreparoInicial" type="number" min="0" max="3600" step="1" value="${webPreparoInicial()}"></label><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Musculação e circuitos seguem automaticamente a sequência e as configurações do plano selecionado.</small></div><div id="treinoItens"></div><label class="label">Observações da sessão<textarea id="sessaoObs" maxlength="1000"></textarea></label><button id="salvarSessao" class="btn primary">Registrar sessão realizada</button></section></div>`;
  $('verHistoricoTreinos').onclick=abrirHistoricoTreinos;
  $('iniciarExecucaoWeb').onclick=()=>iniciarExecucaoWeb().catch(e=>toast(e.message,true));
  $('retomarExecucaoWeb').onclick=()=>retomarExecucaoWeb().catch(e=>toast(e.message,true));
+ $('iniciarDuplaWeb').onclick=()=>{try{duplaPreparar();}catch(e){toast(e.message,true);}};
+ $('webPreparoInicial').onchange=()=>webGravarPreparo($('webPreparoInicial').value);
  $('selectPlano').onchange=()=>alterarSelecaoTreino(true);
  $('selectDia').onchange=()=>alterarSelecaoTreino(false);
  $('salvarSessao').onclick=salvarSessao;
@@ -304,6 +306,155 @@ function webItensPlano(){
  }
  return saida;
 }
+function webPreparoInicial(){
+ try{return webNumero(localStorage.getItem('avn_web_preparo_inicial')??30,30,0,3600);}catch(_){return 30;}
+}
+
+function webGravarPreparo(valor){
+ const n=webNumero(valor,30,0,3600);
+ try{localStorage.setItem('avn_web_preparo_inicial',String(n));}catch(_){}
+ if($('webPreparoInicial'))$('webPreparoInicial').value=n;
+ return n;
+}
+
+function duplaPreparar(){
+ if(webExec||webExecPendente||webIniciando)throw Error('Finalize o treino individual em andamento antes de iniciar em dupla.');
+ const itens=webItensPlano();
+ if(!itens.length)throw Error('Dia sem exercícios.');
+ // Uma associação por posição de exercício no circuito, reutilizada em todas as voltas.
+ const chaves=itens.map((x,i)=>x.circuito_tempo_seg?'c'+x.circuito_bloco+'_'+x.circuito_posicao:'e'+i);
+ const unicos=new Map();itens.forEach((x,i)=>{if(!unicos.has(chaves[i]))unicos.set(chaves[i],x);});
+ const pares=new Map();
+ const contexto={usuario_id:Number(state.usuarioId),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia)};
+ const usuario=state.usuarios.find(u=>String(u.id)===String(state.usuarioId))?.nome||'';
+ const m=document.createElement('dialog');m.className='avn-dialog avn-dupla-config';m.setAttribute('aria-label','Preparar treino em dupla');
+ m.innerHTML='<div class="avn-dialog-header"><h2>Preparar treino em dupla</h2><button type="button" class="btn" data-fechar>Fechar ×</button></div><form class="stack"><div class="fields"><label>Participante 1 (usuário selecionado)<input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label>Participante 2<input id="duplaNomeB" required maxlength="80"></label><label>Preparação inicial (s)<input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label><label>Tempo por série avulsa (s)<input id="duplaTempo" type="number" min="1" max="3600" step="1" required value="45"></label></div><p>'+esc(state.treino.nome)+' · '+esc(NOMES[state.treinoDia])+'<br>Clique na miniatura para escolher o exercício paralelo. A dupla troca de exercício após cada etapa.</p><div id="duplaPares" class="stack"></div><p id="duplaErro" role="alert"></p><button type="submit" class="btn primary">Iniciar treino em dupla</button></form>';
+ document.body.appendChild(m);
+ const remover=()=>{m.close();m.remove();};
+ m.querySelector('[data-fechar]').onclick=remover;
+ m.addEventListener('cancel',e=>{e.preventDefault();remover();});
+ const nome=x=>x.exercicio_nome||x.nome||buscarNome(x.exercicio_id||x.id);
+ const imagem=x=>media({...x,nome:nome(x)},true);
+ const card=(x,k)=>{
+  const p=pares.get(k);
+  return '<div class="avn-workout-card item" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button class="btn" type="button" data-par="'+k+'" aria-label="'+esc('Escolher exercício paralelo para '+nome(x))+'">'+imagem(x)+'</button><div class="grow"><strong>'+esc(nome(x))+'</strong><small>'+(x.circuito_tempo_seg?x.circuito_tempo_seg+' s':webSerieTotal(x)+' × '+esc(x.repeticoes))+'</small></div><button type="button" class="btn" data-par="'+k+'">'+(p?imagem(p)+'<span>'+esc(nome(p))+'</span>':'+ Escolher paralelo')+'</button>'+(p?'<button type="button" class="btn danger small" data-remover="'+k+'">×</button>':'')+'</div>';
+ };
+ function biblioteca(k){
+  const original=unicos.get(k),d=document.createElement('dialog');d.className='avn-dialog';d.setAttribute('aria-label','Escolher exercício paralelo');
+  d.innerHTML='<div class="avn-dialog-header"><h2>Exercício paralelo</h2><button class="btn" type="button" data-fechar>Fechar ×</button></div><p>Para '+esc(nome(original))+'</p><label class="label">Buscar exercício<input type="search" placeholder="Nome ou grupo muscular"></label><div class="exercise-list" data-lista></div>';
+  document.body.appendChild(d);
+  const fechar=()=>{d.close();d.remove();};d.querySelector('[data-fechar]').onclick=fechar;d.addEventListener('cancel',e=>{e.preventDefault();fechar();});
+  const input=d.querySelector('input'),lista=d.querySelector('[data-lista]');
+  const normal=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const render=()=>{
+   const encontrados=state.exercicios.filter(x=>Number(x.id)!==Number(original.exercicio_id)&&normal(x.nome+' '+(x.grupo||'')).includes(normal(input.value)));
+   lista.innerHTML=encontrados.map(x=>'<button type="button" class="btn exercise" data-id="'+Number(x.id)+'">'+imagem(x)+'<span>'+esc(x.nome)+'</span></button>').join('')||'<p>Nenhum exercício encontrado.</p>';
+   lista.querySelectorAll('[data-id]').forEach(btn=>btn.onclick=()=>{const ex=encontrados.find(x=>Number(x.id)===Number(btn.dataset.id));if(!ex)return;pares.set(k,webItemSnapshot({exercicio_id:ex.id,exercicio_nome:ex.nome}));fechar();desenhar();});
+  };
+  input.oninput=render;render();d.showModal();input.focus();
+ }
+ function desenhar(){
+  let html='',grupo=null;
+  for(const [k,x] of unicos){
+   if(x.circuito_tempo_seg){
+    if(grupo!==x.circuito_bloco){if(grupo!==null)html+='</section>';grupo=x.circuito_bloco;html+='<section class="web-plan-circuit"><header><small>CIRCUITO · BLOCO '+(grupo+1)+'</small><h3>'+esc(x.circuito_nome)+'</h3></header><p>'+x.circuito_voltas+' voltas · '+x.circuito_tempo_seg+' s por exercício</p>';}
+   }else if(grupo!==null){html+='</section>';grupo=null;}
+   html+=card(x,k);
+  }
+  if(grupo!==null)html+='</section>';
+  const area=m.querySelector('#duplaPares');area.innerHTML=html;
+  area.querySelectorAll('[data-par]').forEach(btn=>btn.onclick=()=>biblioteca(btn.dataset.par));
+  area.querySelectorAll('[data-remover]').forEach(btn=>btn.onclick=()=>{pares.delete(btn.dataset.remover);desenhar();});
+ }
+ desenhar();
+ m.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  const nomes=[m.querySelector('#duplaNomeA').value.trim(),m.querySelector('#duplaNomeB').value.trim()];
+  const erro=m.querySelector('#duplaErro');
+  if(nomes.some(n=>!n))return erro.textContent='Informe os dois nomes.';
+  if(pares.size!==unicos.size)return erro.textContent='Escolha um exercício paralelo para cada miniatura.';
+  const etapas=[];
+  itens.forEach((x,i)=>{
+   const y=pares.get(chaves[i]),total=webSerieTotal(x),tempo=x.circuito_tempo_seg||Number(m.querySelector('#duplaTempo').value);
+   const bloco=blocosDiaTreino()?.[x.circuito_bloco],intervalo=x.circuito_tempo_seg?webNumero(bloco?.descanso,0,0,3600):webRestante(x);
+   for(let serie=1;serie<=total;serie++){
+    etapas.push({a:x,b:y,tempo,rest:intervalo,original:x,serie,invertido:false,inicioVolta:!!x.circuito_tempo_seg&&x.circuito_posicao===0});
+    etapas.push({a:y,b:x,tempo,rest:webRestante(x),original:x,serie,invertido:true,fimCircuito:!!x.circuito_tempo_seg&&x.circuito_descanso_tipo==='circuitos'});
+   }
+  });
+  if(etapas.length>10000)return erro.textContent='Treino em dupla excede o limite de etapas.';
+  // O histórico de sessões admite 50 linhas e 30 séries por linha.
+  const contagem=new Map();for(const e of etapas){const k=e.a.exercicio_id+'_'+e.tempo;contagem.set(k,(contagem.get(k)||0)+1);}
+  if([...contagem.values()].reduce((a,n)=>a+Math.ceil(n/30),0)>50)return erro.textContent='Divida o treino: o histórico comporta até 50 linhas de exercícios.';
+  const preparo=webGravarPreparo(m.querySelector('#duplaPreparo').value);
+  webIniciarAudio();remover();duplaExecutar(etapas,nomes,preparo,contexto);
+ };
+ m.showModal();
+}
+
+function duplaExecutar(etapas,nomes,preparo,contexto){
+ const m=document.createElement('dialog');m.className='avn-dialog-execucao avn-dupla-exec';m.setAttribute('aria-label','Executar treino em dupla');
+ document.body.appendChild(m);
+ let indice=0,fase=preparo?'preparo':'exercicio',ate=Date.now()+(preparo||etapas[0].tempo)*1000,pausa=null,ultimoBip=null,timer=null,salvando=false,encerrado=false,gravado=false;
+ const feitos=new Set();
+ const nome=x=>x.exercicio_nome||buscarNome(x.exercicio_id);
+ const falar=(prefixo='',cancelar=true)=>{const e=etapas[indice];webFalar(prefixo+nomes[0]+': '+nome(e.a)+'. '+nomes[1]+': '+nome(e.b)+'.',cancelar);};
+ const volta=()=>{const e=etapas[indice];if(e.inicioVolta)webFalar('Iniciando a volta '+e.original.circuito_volta+' de '+e.original.circuito_voltas+' do circuito '+e.original.circuito_nome+'.',false);};
+ const restante=()=>Math.max(0,pausa??(ate-Date.now()));
+ const fechar=()=>{clearInterval(timer);webSilenciarAudio();if(m.open)m.close();m.remove();};
+ const cancelar=()=>{if(salvando)return;if(confirm('Encerrar sem registrar esta sessão?'))fechar();};
+ m.addEventListener('cancel',e=>{e.preventDefault();cancelar();});
+ function render(){
+  const e=etapas[indice],x=e.original;
+  const painel=(p,i)=>'<div class="avn-dupla-painel"><strong>'+esc(nomes[i])+'</strong><div class="avn-dupla-foto">'+media({...p,nome:nome(p)},true)+'</div><b>'+esc(nome(p))+'</b></div>';
+  m.innerHTML='<header class="avn-dupla-top"><strong>Treino em dupla · '+(indice+1)+'/'+etapas.length+'</strong><span>'+esc(x.circuito_nome||'Exercício avulso')+(x.circuito_tempo_seg?' · Volta '+x.circuito_volta+' de '+x.circuito_voltas:' · Série '+e.serie+' de '+webSerieTotal(x))+' · '+(e.invertido?'Inversão':'Primeira posição')+'</span></header><div class="avn-dupla-paineis">'+painel(e.a,0)+painel(e.b,1)+'</div><div class="avn-dupla-clock"><span>'+(pausa!==null?'PAUSADO':fase==='preparo'?'PREPARAÇÃO INICIAL':fase==='descanso'?'DESCANSO · próximos exercícios':'EXERCÍCIO')+'</span><strong role="timer" id="duplaRelogio">'+webFormato(Math.ceil(restante()/1000))+'</strong></div><footer class="avn-dupla-acoes"><button class="btn" type="button" data-pausa>'+(pausa!==null?'Continuar':'Pausar')+'</button><button class="btn" type="button" data-avancar '+(pausa!==null?'disabled':'')+'>'+(fase==='exercicio'?'Concluir etapa':fase==='descanso'?'Encerrar descanso':'Iniciar agora')+'</button><button class="btn" type="button" data-finalizar>Finalizar e salvar</button><button class="btn danger" type="button" data-cancelar>Cancelar</button></footer>';
+  m.querySelector('[data-pausa]').onclick=()=>{if(pausa!==null){ate=Date.now()+pausa;pausa=null;webIniciarAudio();}else{pausa=restante();webSilenciarAudio();}render();};
+  m.querySelector('[data-avancar]').onclick=()=>avancar();
+  m.querySelector('[data-finalizar]').onclick=()=>{if(confirm('Finalizar e registrar somente as etapas concluídas?'))finalizar();};
+  m.querySelector('[data-cancelar]').onclick=cancelar;
+ }
+ function iniciarEtapa(){fase='exercicio';ate=Date.now()+etapas[indice].tempo*1000;ultimoBip=null;webSino(3);volta();render();}
+ function avancar(){
+  if(encerrado||pausa!==null)return;
+  if(fase!=='exercicio'){iniciarEtapa();return;}
+  const e=etapas[indice];feitos.add(indice);webSino(2);
+  const fim=e.fimCircuito&&etapas.every((v,i)=>v.original.circuito_bloco!==e.original.circuito_bloco||feitos.has(i));
+  const aviso=fim?'Circuito '+e.original.circuito_nome+' concluído. ':'';
+  if(indice===etapas.length-1){if(aviso)webFalar(aviso);finalizar();return;}
+  indice++;ultimoBip=null;
+  falar(aviso+'Próximos exercícios. ');
+  if(e.rest>0){fase='descanso';ate=Date.now()+e.rest*1000;render();}else iniciarEtapa();
+ }
+ function tick(){
+  if(encerrado||pausa!==null)return;
+  const n=Math.ceil(restante()/1000),el=m.querySelector('#duplaRelogio');if(el)el.textContent=webFormato(n);
+  if(n>0&&n<=3&&n!==ultimoBip){ultimoBip=n;webBip();}
+  if(n===0)avancar();
+ }
+ async function finalizar(){
+  if(salvando||gravado)return;
+  encerrado=true;clearInterval(timer);
+  const grupos=new Map();
+  for(const i of feitos){const e=etapas[i],id=e.a.exercicio_id,k=id+'_'+e.tempo;if(!grupos.has(k))grupos.set(k,{id,tempo:e.tempo,n:0});grupos.get(k).n++;}
+  const realizados=[];
+  for(const g of grupos.values()){for(let n=g.n;n>0;n-=30)realizados.push({exercicio_id:g.id,series_realizadas:Math.min(n,30),repeticoes_realizadas:g.tempo+' segundos',carga_unidade:'kg',carga_kg:null,carga_placas:null,observacoes:'Treino em dupla'});}
+  m.innerHTML='<div class="avn-dupla-final"><h2>Treino em dupla encerrado</h2><p>'+feitos.size+' de '+etapas.length+' etapas concluídas</p><p role="status" data-status></p><button class="btn primary" data-salvar>Salvar no histórico</button><button class="btn" data-fechar>Fechar</button></div>';
+  const status=m.querySelector('[data-status]'),btn=m.querySelector('[data-salvar]'),close=m.querySelector('[data-fechar]');
+  close.onclick=()=>{if(!salvando&&(gravado||!realizados.length||confirm('Fechar sem confirmar a gravação?')))fechar();};
+  if(!realizados.length){status.textContent='Nenhuma etapa concluída para registrar.';btn.hidden=true;return;}
+  btn.onclick=async()=>{
+   if(salvando||gravado)return;salvando=true;btn.disabled=true;close.disabled=true;status.textContent='Salvando…';
+   try{const r=await fetchJSON('/sessoes',{method:'POST',body:JSON.stringify({...contexto,modalidade:'circuito',observacoes:'Treino em dupla: '+nomes.join(' e ')+'. Registro do participante 1; '+feitos.size+' etapas concluídas.',realizados})});
+    if(r.ok!==true||!r.id)throw Error('Gravação não confirmada.');
+    gravado=true;status.textContent='Sessão salva no histórico do usuário selecionado. Participante 2 identificado na observação.';btn.hidden=true;
+   }catch(e){status.textContent='Gravação não confirmada: '+e.message+'. Confira o histórico antes de tentar novamente.';btn.disabled=false;}
+   finally{salvando=false;close.disabled=false;}
+  };
+  status.textContent='Registre a sessão no histórico do usuário selecionado.';
+ }
+ m.showModal();falar('Prepare-se. ');if(!preparo){webSino(3);volta();}render();timer=setInterval(tick,150);
+}
+
 function webSerieTotal(item){return item?.circuito_tempo_seg?1:webNumero(item?.series,3,1,30);}
 function webRestante(item){return webNumero(item?.descanso_seg,0,0,3600);}
 function webChave(id){return 'avn_execucao_web_'+state.usuarioId+(id?'_'+id:'');}
@@ -371,6 +522,7 @@ async function buscarExecucaoWeb(){
  if(consulta!==webConsultaVersao||!start.isConnected||state.usuarioId!==currentUsuario||String(state.treino?.id||'')!==currentPlano||Number(state.treinoDia)!==currentDia||($('selectPlano')&&$('selectPlano').value!==currentPlano))return false;
  webExecPendente=sessoes.find(x=>x.status!=='finalizada'&&String(x.plano_id)===currentPlano&&Number(x.dia_semana)===currentDia)||null;
  start.hidden=!!webExecPendente;resume.hidden=!webExecPendente;
+ if($('iniciarDuplaWeb'))$('iniciarDuplaWeb').disabled=!!webExecPendente||$('selectDia').disabled;
  try{start.disabled=!webItensPlano().length;}catch(e){start.disabled=false;start.title=e.message;}
  resume.textContent=webExecPendente?'↻ Retomar treino em andamento · '+webExecPendente.series_concluidas+' séries':'↻ Retomar treino';
  return true;
@@ -402,7 +554,9 @@ async function iniciarExecucaoWeb(){
   }
   webCriacoesPendentes.delete(chave);try{localStorage.removeItem(chave);}catch(_){}
   webMontarExecucao(criacao.execucao_id,criacao.snapshot_itens.map(x=>({...x})));webExec.comeco=new Date(criacao.iniciada_em).getTime();webEvento('TREINO_INICIADO');
-  webTrocarIndice(0,{render:false});webAbrirModal();await buscarExecucaoWeb();
+  const preparo=webGravarPreparo($('webPreparoInicial')?.value??webPreparoInicial());
+ if(preparo>0){webExec.etapa='preparo';webExec.faseAte=Date.now()+preparo*1000;webSalvarPosicao();webFalar('Prepare-se. Primeiro exercício: '+webExec.itens[0].exercicio_nome);}
+ else webTrocarIndice(0,{render:false});webAbrirModal();await buscarExecucaoWeb();
  }finally{webIniciando=false;}
 }
 function webItensRetomada(d,local){
@@ -452,7 +606,7 @@ async function retomarExecucaoWeb(){
   if(w.finalizadaLocal){w.etapa='finalizado';w.finalizadaEm=Number(local?.finalizadaEm)||w.finalizadaEm||Date.now();}
   else if(localValido){
    w.temposRestantes=local.temposRestantes||{};w.etapa=local.etapa;
-   w.pausaManual=local.pausaManual===true&&['exercicio','descanso','serie'].includes(w.etapa);
+   w.pausaManual=local.pausaManual===true&&['preparo','exercicio','descanso','serie'].includes(w.etapa);
    w.ultimoBip=[1,2,3].includes(local.ultimoBip)?local.ultimoBip:null;
    w.faseAte=Number(local.faseAte)||0;w.descansoInicio=Number(local.descansoInicio)||0;
    w.descansoSeg=Number(local.descansoSeg)||0;w.descansoDestino=Number(local.descansoDestino);
@@ -462,7 +616,7 @@ async function retomarExecucaoWeb(){
     if(w.etapa==='descanso')w.descansoInicio=w.faseAte-w.descansoSeg*1000;
    }
    if(w.etapa==='exercicio'&&webTerminado(w.indice,w))webDepoisExercicio(false);
-   else if(!['exercicio','descanso','serie','proximo'].includes(w.etapa))webTrocarIndice(w.indice,{render:false,som:false});
+   else if(!['preparo','exercicio','descanso','serie','proximo'].includes(w.etapa))webTrocarIndice(w.indice,{render:false,som:false});
   }else if(descanso){
    w.indice=Number(descanso.posicao_exercicio)-1;w.etapa='descanso';w.descansoSeg=Number(descanso.descanso_seg)||0;
    w.descansoInicio=new Date(descanso.ocorrido_em).getTime();w.faseAte=w.descansoInicio+w.descansoSeg*1000;
@@ -483,7 +637,7 @@ function webAbrirModal(){
 }
 function webFecharModal(){
  const w=webExec;if(w?.ocupado){toast('Aguarde a operação antes de fechar.');return;}
- if(w){if(['exercicio','descanso'].includes(w.etapa))w.pausadoRestante=webTempoRestante(w);webSalvarPosicao(w);}
+ if(w){if(['preparo','exercicio','descanso'].includes(w.etapa))w.pausadoRestante=webTempoRestante(w);webSalvarPosicao(w);}
  webSilenciarAudio();
  if(webTimer)clearInterval(webTimer);webTimer=null;
  const modal=$('avn-modal-execucao');if(modal?.open)modal.close();webExec=null;
@@ -529,17 +683,17 @@ function webTempoRestante(w=webExec){
 }
 function webMostrarPausa(w=webExec){
  if(!w||webExec!==w)return;
- const pausado=w.pausaManual===true,pausavel=['exercicio','descanso','serie'].includes(w.etapa),botao=$('webPausar');
+ const pausado=w.pausaManual===true,pausavel=['preparo','exercicio','descanso','serie'].includes(w.etapa),botao=$('webPausar');
  if(botao){botao.textContent=pausado?'Retomar exercício':'Pausar exercício';botao.disabled=w.ocupado||!pausavel;botao.setAttribute('aria-pressed',String(pausado));}
  const fase=$('webFaseNome');if(fase)fase.textContent=pausado?'PAUSADO':fase.dataset.fase||'';
- const relogio=$('webTempoFase');if(relogio&&['exercicio','descanso'].includes(w.etapa))relogio.textContent=webFormato(Math.ceil(webTempoRestante(w)/1000));
- const bloqueios={webAnterior:w.indice===0,webAvancar:webProximoIndice(1)<0,webProximo:webProximoIndice(1)<0,
-  webPular:webTerminado(w.indice,w),webConcluirSerie:w.etapa!=='serie'||webTerminado(w.indice,w),webEncerrarDescanso:w.etapa!=='descanso'};
+ const relogio=$('webTempoFase');if(relogio&&['preparo','exercicio','descanso'].includes(w.etapa))relogio.textContent=webFormato(Math.ceil(webTempoRestante(w)/1000));
+ const bloqueios={webAnterior:w.etapa==='preparo'||w.indice===0,webAvancar:w.etapa==='preparo'||webProximoIndice(1)<0,webProximo:w.etapa==='preparo'||webProximoIndice(1)<0,
+  webPular:w.etapa==='preparo'||webTerminado(w.indice,w),webConcluirSerie:w.etapa!=='serie'||webTerminado(w.indice,w),webEncerrarDescanso:w.etapa!=='descanso'};
  for(const [id,bloqueado] of Object.entries(bloqueios)){const el=$(id);if(el)el.disabled=w.ocupado||pausado||bloqueado;}
 }
 function webAlternarPausa(){
- const w=webExec;if(!w||w.ocupado||!['exercicio','descanso','serie'].includes(w.etapa))return;
- const temporizado=['exercicio','descanso'].includes(w.etapa);
+ const w=webExec;if(!w||w.ocupado||!['preparo','exercicio','descanso','serie'].includes(w.etapa))return;
+ const temporizado=['preparo','exercicio','descanso'].includes(w.etapa);
  if(w.pausaManual){
   if(temporizado){w.faseAte=Date.now()+webTempoRestante(w);if(w.etapa==='descanso')w.descansoInicio=w.faseAte-w.descansoSeg*1000;}
   w.pausadoRestante=null;w.pausaManual=false;webIniciarAudio();
@@ -566,27 +720,30 @@ function webTrocarIndice(indice,{render=true,som=true}={}){
  else if(item.circuito_tempo_seg){
   w.etapa='exercicio';w.faseAte=Date.now()+(w.temposRestantes[indice]??item.circuito_tempo_seg*1000);
   delete w.temposRestantes[indice];if(som)webSino(3);
- }else w.etapa='serie';
+ }else {w.etapa='serie';if(som&&indice===0)webSino(3);}
+ if(som&&item.circuito_tempo_seg&&item.circuito_posicao===0&&!webTerminado(indice,w))webFalar('Iniciando a volta '+item.circuito_volta+' de '+item.circuito_voltas+' do circuito '+item.circuito_nome+'.',false);
  webSalvarPosicao(w);if(render)webRender();
 }
-function webIniciarDescanso(segundos,destino){
+function webIniciarDescanso(segundos,destino,prefixo=''){
  const w=webExec,item=w.itens[w.indice];w.etapa='descanso';w.descansoSeg=segundos;w.descansoInicio=Date.now();
  w.pausadoRestante=null;w.pausaManual=false;
  w.faseAte=w.descansoInicio+segundos*1000;w.descansoDestino=destino;w.ultimoBip=null;
  webEvento('DESCANSO_INICIADO',{exercicio_id:item.exercicio_id,posicao_exercicio:w.indice+1,descanso_seg:segundos});
  webSalvarPosicao(w);webRender();
- webAnunciarDescanso(destino);
+ webAnunciarDescanso(destino,prefixo);
 }
-function webAnunciarDescanso(destino){
- const item=webExec?.itens[destino];if(!item)return;
+function webFalar(texto,cancelar=true){
  try{
-  const synth=window.speechSynthesis,Utterance=window.SpeechSynthesisUtterance;
-  if(!synth||!Utterance)return;
-  const nome=item.exercicio_nome||buscarNome(item.exercicio_id);if(!nome)return;
-  const fala=new Utterance('Próximo exercício: '+nome);fala.lang='pt-BR';fala.volume=1;
+  const synth=window.speechSynthesis,U=window.SpeechSynthesisUtterance;
+  if(!synth||!U||!texto)return;
+  const fala=new U(texto);fala.lang='pt-BR';fala.volume=1;fala.rate=.9;
   const voz=synth.getVoices().find(v=>v.lang.toLowerCase()==='pt-br');if(voz)fala.voice=voz;
-  synth.cancel();synth.speak(fala);
+  if(cancelar)synth.cancel();synth.speak(fala);
  }catch(_){}
+}
+function webAnunciarDescanso(destino,prefixo=''){
+ const item=webExec?.itens[destino];
+ webFalar(prefixo+(item?'Próximo exercício: '+(item.exercicio_nome||buscarNome(item.exercicio_id)):''));
 }
 function webContinuar(indice){
  const w=webExec;if(indice>=0){webTrocarIndice(indice);return;}
@@ -597,7 +754,9 @@ function webContinuar(indice){
 function webDepoisExercicio(som=true){
  const w=webExec,item=w.itens[w.indice],next=webProximoIndice(1);if(som)webSino(2);
  const descanso=webRestante(item);
- if(descanso>0&&next>=0)webIniciarDescanso(descanso,next);else webContinuar(next);
+ const fim=item.circuito_tempo_seg&&item.circuito_descanso_tipo==='circuitos'&&w.itens.every((x,i)=>x.circuito_bloco!==item.circuito_bloco||(w.concluidas[i]||0)>0);
+ const aviso=fim?'Circuito '+item.circuito_nome+' concluído. ':'';
+ if(descanso>0&&next>=0)webIniciarDescanso(descanso,next,aviso);else{if(aviso)webFalar(aviso);if(next>=0)webFalar('Próximo exercício: '+w.itens[next].exercicio_nome,false);webContinuar(next);}
 }
 function webConcluirTempo(){
  const w=webExec;if(!w||w.pausaManual||w.pausadoRestante!==null||w.etapa!=='exercicio'||webTerminado(w.indice,w))return;
@@ -608,15 +767,14 @@ function webConcluirTempo(){
 function webAtualizarRelogios(){
  const w=webExec;if(!w)return;
  const rel=$('webTempoTotal');if(rel)rel.textContent=webFormato(Math.max(0,Math.floor(((w.finalizadaEm??Date.now())-w.comeco)/1000)));
- if(!['exercicio','descanso'].includes(w.etapa))return;
+ if(!['preparo','exercicio','descanso'].includes(w.etapa))return;
  const faltam=Math.ceil(webTempoRestante(w)/1000),r=$('webTempoFase');if(r)r.textContent=webFormato(faltam);
  if(w.pausaManual||w.pausadoRestante!==null||w.ocupado)return;
  if(faltam>=1&&faltam<=3&&w.ultimoBip!==faltam){w.ultimoBip=faltam;webBip();}
- if(faltam===0){if(w.etapa==='exercicio')webConcluirTempo();else webEncerrarDescanso();}
+ if(faltam===0){if(w.etapa==='preparo')webTrocarIndice(w.indice);else if(w.etapa==='exercicio')webConcluirTempo();else webEncerrarDescanso();}
 }
 function webEncerrarDescanso({avancar=true}={}){
  const w=webExec;if(!w||w.etapa!=='descanso'||(w.pausaManual&&avancar))return;
- try{window.speechSynthesis?.cancel();}catch(_){}
  const item=w.itens[w.indice],destino=w.descansoDestino;
  const decorrido=Math.min(w.descansoSeg,Math.max(0,Math.round(w.descansoSeg-webTempoRestante(w)/1000)));
  w.etapa=webTerminado(w.indice,w)?'proximo':'serie';w.faseAte=0;w.descansoDestino=-1;w.pausadoRestante=null;w.pausaManual=false;
@@ -765,17 +923,18 @@ function webRender(){
  const w=webExec,m=webModal();if(!w)return;
  const item=w.itens[w.indice],feitas=w.concluidas[w.indice]||0,total=webSerieTotal(item),terminado=webTerminado(w.indice,w);
  const todas=w.itens.reduce((a,x,i)=>a+Math.min(webSerieTotal(x),w.concluidas[i]||0),0),alvo=w.itens.reduce((a,x)=>a+webSerieTotal(x),0);
- const ex={...(state.exercicios.find(x=>Number(x.id)===Number(item.exercicio_id))||{}),...item,nome:item.exercicio_nome};
- const nome=item.exercicio_nome||buscarNome(item.exercicio_id),unidade=item.carga_unidade==='placas'?'placas':'kg';
+ const visualIndice=w.etapa==='descanso'&&w.itens[w.descansoDestino]?w.descansoDestino:w.indice,visualItem=w.itens[visualIndice];
+ const ex={...(state.exercicios.find(x=>Number(x.id)===Number(visualItem.exercicio_id))||{}),...visualItem,nome:visualItem.exercicio_nome};
+ const nome=visualItem.exercicio_nome||buscarNome(visualItem.exercicio_id),unidade=item.carga_unidade==='placas'?'placas':'kg';
  const valor=unidade==='placas'?(item.carga_placas??''):(item.carga_kg??''),reps=/\d+/.exec(String(item.repeticoes||''))?.[0]||'10';
  const temPendentes=w.itens.some((x,i)=>!webTerminado(i,w)),finalizado=w.etapa==='finalizado';
  const descansoNome={exercicios:'Intervalo entre exercícios',voltas:'Intervalo entre voltas',circuitos:'Intervalo entre circuitos'};
- const faseNome=w.etapa==='exercicio'?'EXERCÍCIO':item.circuito_tempo_seg?(descansoNome[item.circuito_descanso_tipo]||'DESCANSO'):'DESCANSO ENTRE SÉRIES';
- const duracao=['exercicio','descanso'].includes(w.etapa)?'<div class="web-rest '+(w.etapa==='exercicio'?'web-timed-exercise':'')+'"><div class="web-clock"><span id="webFaseNome" data-fase="'+esc(faseNome)+'">'+esc(faseNome)+'</span><strong id="webTempoFase" role="timer" aria-label="Tempo restante">'+webFormato(Math.ceil(webTempoRestante(w)/1000))+'</strong></div>'+webPreviaProximo()+(w.etapa==='descanso'?'<button type="button" class="btn primary" id="webEncerrarDescanso">Encerrar descanso</button>':'')+'</div>':'';
+ const faseNome=w.etapa==='preparo'?'PREPARAÇÃO INICIAL':w.etapa==='exercicio'?'EXERCÍCIO':item.circuito_tempo_seg?(descansoNome[item.circuito_descanso_tipo]||'DESCANSO'):'DESCANSO ENTRE SÉRIES';
+ const duracao=['preparo','exercicio','descanso'].includes(w.etapa)?'<div class="web-rest '+(w.etapa==='exercicio'?'web-timed-exercise':'')+'"><div class="web-clock"><span id="webFaseNome" data-fase="'+esc(faseNome)+'">'+esc(faseNome)+'</span><strong id="webTempoFase" role="timer" aria-label="Tempo restante">'+webFormato(Math.ceil(webTempoRestante(w)/1000))+'</strong></div>'+webPreviaProximo()+(w.etapa==='descanso'?'<button type="button" class="btn primary" id="webEncerrarDescanso">Encerrar descanso</button>':'')+'</div>':'';
  const form=w.etapa==='serie'&&!terminado?'<div class="web-fields"><label>Repetições<input id="webRepeticoes" type="number" min="0" max="1000" value="'+esc(reps)+'"></label><label>Unidade<select id="webUnidade"><option value="kg" '+(unidade==='kg'?'selected':'')+'>kg</option><option value="placas" '+(unidade==='placas'?'selected':'')+'>Placas</option></select></label><label>Carga<input id="webCarga" type="number" step="'+(unidade==='kg'?'0.5':'1')+'" min="0" max="'+(unidade==='kg'?'2000':'200')+'" value="'+esc(valor)+'"></label><label>RIR<input id="webRir" type="number" min="0" max="10" placeholder="Opcional"></label></div><button type="button" class="btn primary web-main-action" id="webConcluirSerie">Concluir série '+(feitas+1)+' de '+total+'</button>':'';
  const proximo=w.etapa==='proximo'?'<div class="web-next"><strong>'+(temPendentes?'Exercício concluído ou pulado.':'Todas as etapas foram concluídas ou puladas.')+'</strong><p>'+(temPendentes?'Use Anterior ou Próximo para continuar o treino.':'Finalize o treino para salvar a sessão.')+'</p></div>':'';
- const previsto=item.circuito_tempo_seg?esc(item.circuito_nome)+' · Volta '+item.circuito_volta+' de '+item.circuito_voltas+' · Exercício '+(item.circuito_posicao+1)+' de '+item.circuito_exercicios+'<br>'+item.circuito_tempo_seg+' s de exercício · '+webRestante(item)+' s de '+esc((descansoNome[item.circuito_descanso_tipo]||'intervalo').toLowerCase()):'Série '+Math.min(feitas+1,total)+' de '+total+' · Previsto: '+esc(item.repeticoes)+' repetições · '+webRestante(item)+' s de descanso';
- m.innerHTML='<div class="web-modal-header"><div><small>EXECUÇÃO DE TREINO · '+esc(NOMES[state.treinoDia])+'</small><h2>'+esc(state.treino.nome)+'</h2><span>Tempo total: <b id="webTempoTotal">00:00</b> · Etapas: '+todas+'/'+alvo+'</span></div><button class="btn web-close" type="button" id="webFechar" aria-label="Fechar e continuar depois">×</button></div><div class="web-progress"><div style="width:'+Math.min(100,Math.round(100*todas/Math.max(1,alvo)))+'%"></div></div>'+(finalizado?'<section class="web-finish-review"><div class="web-finish-status"><h3 id="webConclusaoTitulo">Salvando treino…</h3><p id="webConclusaoStatus" role="status">Aguarde a confirmação do servidor.</p></div><div id="webCargas" class="web-load-editor"></div><button class="btn" id="webVerHistorico" type="button">Ver histórico</button></section>':'<section class="web-focus"><div class="web-media">'+media(ex,true)+'</div><div class="web-details"><div class="web-instructions"><small>Exercício '+(w.indice+1)+' de '+w.itens.length+'</small><h3>'+esc(nome)+'</h3><p>'+previsto+'</p></div>'+duracao+form+proximo+'</div></section><div class="web-footer"><button type="button" class="btn" id="webAnterior" '+(w.indice===0?'disabled':'')+'>← Anterior</button><button type="button" class="btn" id="webAvancar" '+(webProximoIndice(1)<0?'disabled':'')+'>Próximo →</button><button type="button" class="btn" id="webPausar" aria-pressed="false" '+(terminado&&w.etapa!=='descanso'?'disabled':'')+'>Pausar exercício</button><button type="button" class="btn" id="webPular" '+(terminado?'disabled':'')+'>Pular exercício</button><button type="button" class="btn" id="webFinalizar">Finalizar treino</button><button type="button" class="btn danger" id="webCancelar">Cancelar treino</button></div>')+'<div class="web-sync-row"><p class="web-sync" id="webSyncStatus" role="status" hidden></p><button type="button" class="btn" id="webTentarSalvar" hidden>Tentar salvar novamente</button></div>';
+ const previsto=w.etapa==='preparo'?'Prepare-se para o primeiro exercício':w.etapa==='descanso'?'Próximo: '+(visualItem.circuito_tempo_seg?esc(visualItem.circuito_nome)+' · Volta '+visualItem.circuito_volta+' de '+visualItem.circuito_voltas:esc(visualItem.repeticoes)+' repetições'):item.circuito_tempo_seg?esc(item.circuito_nome)+' · Volta '+item.circuito_volta+' de '+item.circuito_voltas+' · Exercício '+(item.circuito_posicao+1)+' de '+item.circuito_exercicios+'<br>'+item.circuito_tempo_seg+' s de exercício · '+webRestante(item)+' s de '+esc((descansoNome[item.circuito_descanso_tipo]||'intervalo').toLowerCase()):'Série '+Math.min(feitas+1,total)+' de '+total+' · Previsto: '+esc(item.repeticoes)+' repetições · '+webRestante(item)+' s de descanso';
+ m.innerHTML='<div class="web-modal-header"><div><small>EXECUÇÃO DE TREINO · '+esc(NOMES[state.treinoDia])+'</small><h2>'+esc(state.treino.nome)+'</h2><span>Tempo total: <b id="webTempoTotal">00:00</b> · Etapas: '+todas+'/'+alvo+'</span></div><button class="btn web-close" type="button" id="webFechar" aria-label="Fechar e continuar depois">×</button></div><div class="web-progress"><div style="width:'+Math.min(100,Math.round(100*todas/Math.max(1,alvo)))+'%"></div></div>'+(finalizado?'<section class="web-finish-review"><div class="web-finish-status"><h3 id="webConclusaoTitulo">Salvando treino…</h3><p id="webConclusaoStatus" role="status">Aguarde a confirmação do servidor.</p></div><div id="webCargas" class="web-load-editor"></div><button class="btn" id="webVerHistorico" type="button">Ver histórico</button></section>':'<section class="web-focus"><div class="web-media">'+media(ex,true)+'</div><div class="web-details"><div class="web-instructions"><small>Exercício '+(visualIndice+1)+' de '+w.itens.length+'</small><h3>'+esc(nome)+'</h3><p>'+previsto+'</p></div>'+duracao+form+proximo+'</div></section><div class="web-footer"><button type="button" class="btn" id="webAnterior" '+(w.indice===0?'disabled':'')+'>← Anterior</button><button type="button" class="btn" id="webAvancar" '+(webProximoIndice(1)<0?'disabled':'')+'>Próximo →</button><button type="button" class="btn" id="webPausar" aria-pressed="false" '+(terminado&&w.etapa!=='descanso'?'disabled':'')+'>Pausar exercício</button><button type="button" class="btn" id="webPular" '+(terminado?'disabled':'')+'>Pular exercício</button><button type="button" class="btn" id="webFinalizar">Finalizar treino</button><button type="button" class="btn danger" id="webCancelar">Cancelar treino</button></div>')+'<div class="web-sync-row"><p class="web-sync" id="webSyncStatus" role="status" hidden></p><button type="button" class="btn" id="webTentarSalvar" hidden>Tentar salvar novamente</button></div>';
  m.querySelector('#webFechar').onclick=()=>webFecharModal();
  m.querySelector('#webTentarSalvar').onclick=()=>webSincronizar(w);
  if(finalizado){m.querySelector('#webVerHistorico').onclick=()=>{webFecharModal();abrirHistoricoTreinos();};webMostrarSync(w);webAtualizarRelogios();return;}
@@ -797,7 +956,7 @@ async function webAcao(fn){
  try{await fn();}catch(e){toast(e.message,true);}
  finally{if(webExec===w){w.ocupado=false;webRender();}}
 }
-function webMover(direcao){if(webExec?.pausaManual)return;return webAcao(()=>{
+function webMover(direcao){if(webExec?.pausaManual||webExec?.etapa==='preparo')return;return webAcao(()=>{
  const w=webExec,indice=webProximoIndice(direcao);if(indice<0)return;
  if(w.etapa==='descanso')webEncerrarDescanso({avancar:false});webTrocarIndice(indice);
 });}
@@ -813,7 +972,7 @@ function webConcluirSerie(){
  else{w.etapa=num>=webSerieTotal(item)?'proximo':'serie';webSalvarPosicao(w);webRender();}
 }
 function webPular(){
- const w=webExec,item=w.itens[w.indice];if(w.pausaManual||webTerminado(w.indice,w))return;
+ const w=webExec,item=w.itens[w.indice];if(w.pausaManual||w.etapa==='preparo'||webTerminado(w.indice,w))return;
  if(!confirm('Pular este exercício? Ele será marcado como pulado nesta execução.'))return;
  if(w.etapa==='descanso')webEncerrarDescanso({avancar:false});
  w.pulados.add(w.indice);delete w.temposRestantes[w.indice];
@@ -838,7 +997,7 @@ async function webCancelar(){
 }
 window.addEventListener('online',()=>{if(webExec)webSincronizar(webExec);});
 window.addEventListener('pagehide',()=>{
- if(webExec){if(['exercicio','descanso'].includes(webExec.etapa))webExec.pausadoRestante=webTempoRestante(webExec);webSalvarPosicao(webExec);}
+ if(webExec){if(['preparo','exercicio','descanso'].includes(webExec.etapa))webExec.pausadoRestante=webTempoRestante(webExec);webSalvarPosicao(webExec);}
  webSilenciarAudio();
 });
 window.addEventListener('pageshow',ev=>{
@@ -879,7 +1038,7 @@ async function configurarAndroidNoRegistro(){
 let carregamentoTreino=0,selecaoTreinoVersao=0;
 function bloquearSelecaoTreino(){
  webConsultaVersao++;
- for(const id of ['selectDia','iniciarExecucaoWeb','retomarExecucaoWeb','iniciarCircuitoWeb','salvarSessao'])if($(id))$(id).disabled=true;
+ for(const id of ['selectDia','iniciarExecucaoWeb','iniciarDuplaWeb','retomarExecucaoWeb','iniciarCircuitoWeb','salvarSessao'])if($(id))$(id).disabled=true;
  if($('retomarExecucaoWeb'))$('retomarExecucaoWeb').hidden=true;
 }
 function liberarSelecaoTreino(statusPronto){
@@ -890,6 +1049,7 @@ function liberarSelecaoTreino(statusPronto){
  if($('salvarSessao'))$('salvarSessao').disabled=!itens.length;
  if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').disabled=!statusPronto||!possuiExercicios;
  if($('iniciarCircuitoWeb'))$('iniciarCircuitoWeb').disabled=!statusPronto||!possuiExercicios;
+ if($('iniciarDuplaWeb'))$('iniciarDuplaWeb').disabled=!statusPronto||!possuiExercicios||!!webExecPendente;
  if($('retomarExecucaoWeb')){
   $('retomarExecucaoWeb').disabled=!statusPronto;
   $('retomarExecucaoWeb').hidden=!statusPronto||!webExecPendente;
@@ -1081,7 +1241,7 @@ async function renderHistorico(){
  const registros=resultados.flatMap((r,i)=>r.status==='fulfilled'?r.value.map(x=>({...x,execucao:i===1,data_historico:i?x.iniciada_em:x.realizado_em})):[])
   .sort((a,b)=>new Date(b.data_historico)-new Date(a.data_historico));
  area.innerHTML=erros.map(e=>'<p class="web-load-error" role="alert">'+esc(e)+'</p>').join('')+(registros.length?registros.map(x=>{
-  const execucao=x.execucao,finalizada=x.status==='finalizada',tipo=execucao?'Treino executado':String(x.observacoes||'').startsWith('Circuito cronometrado:')?'Circuito':'Registro manual';
+  const execucao=x.execucao,finalizada=x.status==='finalizada',tipo=execucao?'Treino executado':String(x.observacoes||'').startsWith('Circuito cronometrado:')?'Circuito':String(x.observacoes||'').startsWith('Treino em dupla:')?'Treino em dupla':'Registro manual';
   const status=execucao?' · '+(finalizada?'Finalizado':'Em andamento'):'',contagem=execucao?x.series_concluidas+' etapas concluídas':x.total_exercicios+' exercícios';
   return '<div class="plan"><div><strong>'+esc(x.plano_nome)+'</strong><small>'+esc(tipo+' · '+NOMES[x.dia_semana]+' · '+new Date(x.data_historico).toLocaleString('pt-BR')+' · '+contagem+status)+'</small></div><div class="row">'+
    '<button class="btn small" type="button" data-historico-ver="'+esc(x.id)+'" data-execucao="'+execucao+'">Detalhes</button>'+
