@@ -451,6 +451,7 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
    finally{salvando=false;close.disabled=false;}
   };
   status.textContent='Registre a sessão no histórico do usuário selecionado.';
+  btn.click();
  }
  m.showModal();falar('Prepare-se. ');if(!preparo){webSino(3);volta();}render();timer=setInterval(tick,150);
 }
@@ -522,8 +523,8 @@ async function buscarExecucaoWeb(){
  if(consulta!==webConsultaVersao||!start.isConnected||state.usuarioId!==currentUsuario||String(state.treino?.id||'')!==currentPlano||Number(state.treinoDia)!==currentDia||($('selectPlano')&&$('selectPlano').value!==currentPlano))return false;
  webExecPendente=sessoes.find(x=>x.status!=='finalizada'&&String(x.plano_id)===currentPlano&&Number(x.dia_semana)===currentDia)||null;
  start.hidden=!!webExecPendente;resume.hidden=!webExecPendente;
- if($('iniciarDuplaWeb'))$('iniciarDuplaWeb').disabled=!!webExecPendente||$('selectDia').disabled;
  try{start.disabled=!webItensPlano().length;}catch(e){start.disabled=false;start.title=e.message;}
+ if($('iniciarDuplaWeb'))$('iniciarDuplaWeb').disabled=!!webExecPendente||$('selectDia').disabled||start.disabled;
  resume.textContent=webExecPendente?'↻ Retomar treino em andamento · '+webExecPendente.series_concluidas+' séries':'↻ Retomar treino';
  return true;
 }
@@ -930,7 +931,7 @@ function webRender(){
  const temPendentes=w.itens.some((x,i)=>!webTerminado(i,w)),finalizado=w.etapa==='finalizado';
  const descansoNome={exercicios:'Intervalo entre exercícios',voltas:'Intervalo entre voltas',circuitos:'Intervalo entre circuitos'};
  const faseNome=w.etapa==='preparo'?'PREPARAÇÃO INICIAL':w.etapa==='exercicio'?'EXERCÍCIO':item.circuito_tempo_seg?(descansoNome[item.circuito_descanso_tipo]||'DESCANSO'):'DESCANSO ENTRE SÉRIES';
- const duracao=['preparo','exercicio','descanso'].includes(w.etapa)?'<div class="web-rest '+(w.etapa==='exercicio'?'web-timed-exercise':'')+'"><div class="web-clock"><span id="webFaseNome" data-fase="'+esc(faseNome)+'">'+esc(faseNome)+'</span><strong id="webTempoFase" role="timer" aria-label="Tempo restante">'+webFormato(Math.ceil(webTempoRestante(w)/1000))+'</strong></div>'+webPreviaProximo()+(w.etapa==='descanso'?'<button type="button" class="btn primary" id="webEncerrarDescanso">Encerrar descanso</button>':'')+'</div>':'';
+ const duracao=['preparo','exercicio','descanso'].includes(w.etapa)?'<div class="web-rest '+(w.etapa==='exercicio'?'web-timed-exercise':'')+'"><div class="web-clock"><span id="webFaseNome" data-fase="'+esc(faseNome)+'">'+esc(faseNome)+'</span><strong id="webTempoFase" role="timer" aria-label="Tempo restante">'+webFormato(Math.ceil(webTempoRestante(w)/1000))+'</strong></div>'+(w.etapa==='exercicio'?webPreviaProximo():'')+(w.etapa==='descanso'?'<button type="button" class="btn primary" id="webEncerrarDescanso">Encerrar descanso</button>':'')+'</div>':'';
  const form=w.etapa==='serie'&&!terminado?'<div class="web-fields"><label>Repetições<input id="webRepeticoes" type="number" min="0" max="1000" value="'+esc(reps)+'"></label><label>Unidade<select id="webUnidade"><option value="kg" '+(unidade==='kg'?'selected':'')+'>kg</option><option value="placas" '+(unidade==='placas'?'selected':'')+'>Placas</option></select></label><label>Carga<input id="webCarga" type="number" step="'+(unidade==='kg'?'0.5':'1')+'" min="0" max="'+(unidade==='kg'?'2000':'200')+'" value="'+esc(valor)+'"></label><label>RIR<input id="webRir" type="number" min="0" max="10" placeholder="Opcional"></label></div><button type="button" class="btn primary web-main-action" id="webConcluirSerie">Concluir série '+(feitas+1)+' de '+total+'</button>':'';
  const proximo=w.etapa==='proximo'?'<div class="web-next"><strong>'+(temPendentes?'Exercício concluído ou pulado.':'Todas as etapas foram concluídas ou puladas.')+'</strong><p>'+(temPendentes?'Use Anterior ou Próximo para continuar o treino.':'Finalize o treino para salvar a sessão.')+'</p></div>':'';
  const previsto=w.etapa==='preparo'?'Prepare-se para o primeiro exercício':w.etapa==='descanso'?'Próximo: '+(visualItem.circuito_tempo_seg?esc(visualItem.circuito_nome)+' · Volta '+visualItem.circuito_volta+' de '+visualItem.circuito_voltas:esc(visualItem.repeticoes)+' repetições'):item.circuito_tempo_seg?esc(item.circuito_nome)+' · Volta '+item.circuito_volta+' de '+item.circuito_voltas+' · Exercício '+(item.circuito_posicao+1)+' de '+item.circuito_exercicios+'<br>'+item.circuito_tempo_seg+' s de exercício · '+webRestante(item)+' s de '+esc((descansoNome[item.circuito_descanso_tipo]||'intervalo').toLowerCase()):'Série '+Math.min(feitas+1,total)+' de '+total+' · Previsto: '+esc(item.repeticoes)+' repetições · '+webRestante(item)+' s de descanso';
@@ -1255,7 +1256,7 @@ async function renderHistorico(){
    const item=d.snapshot_itens?.[Number(e.posicao_exercicio)-1],nome=item?.exercicio_nome||buscarNome(e.exercicio_id);
    return nome+(item?.circuito_volta?' · '+item.circuito_nome+' · Volta '+item.circuito_volta:' · Série '+e.numero_serie)+' · '+formatCarga(e);
   }):d.exercicios.map(x=>x.nome+': '+x.series_realizadas+' séries, '+x.repeticoes_realizadas+' reps, '+formatCarga(x));
-  alert((d.plano_nome||'Treino')+' · '+NOMES[d.dia_semana]+'\n'+linhas.join('\n'));
+  alert((d.plano_nome||'Treino')+' · '+NOMES[d.dia_semana]+'\n'+(!execucao&&String(d.observacoes||'').startsWith('Treino em dupla:')?d.observacoes+'\n':'')+linhas.join('\n'));
  }catch(e){toast(e.message,true);}});
  area.querySelectorAll('[data-historico-cargas]').forEach(b=>b.onclick=()=>webAbrirCargasHistorico(b.dataset.historicoCargas,usuarioId).catch(e=>toast(e.message,true)));
  area.querySelectorAll('[data-historico-excluir]').forEach(b=>b.onclick=async()=>{
