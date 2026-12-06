@@ -8,6 +8,7 @@ const {aplicarUltimasCargas}=require('../../services/avn/avn-treinos-ultimas-car
 const router=express.Router();
 const catalogo = require('../../services/avn/avn-treinos-catalogo.service');
 const compat = require('../../services/avn/avn-treinos-equipamentos.service');
+const midiaWeb = require('../../services/avn/avn-exercicios-midia-web.service');
 router.use('/config',require('./avn-treino-config.routes'));
 router.use('/mobile',require('./avn-treino-mobile.routes').admin);
 const grupos=async()=> (await pool.query('SELECT id,slug,nome,ordem FROM public.avn_exercicio_grupos ORDER BY ordem,nome')).rows;
@@ -129,6 +130,11 @@ router.get('/exercicios',route(async(req,res)=>{
     AND ($2='' OR g.slug=$2) ORDER BY g.ordem,e.nome LIMIT 500`,params);
   res.set('Cache-Control','no-store').json(r.rows.map(row=>({...row,midia_url:catalogo.normalizarMidia(row.midia_url)})));
 }));
+router.post('/exercicios/midias-ausentes',route(async(req,res)=>{
+ const ids=req.body?.ids;
+ if(!Array.isArray(ids)||ids.length>800||ids.some(id=>!V.id(id)))throw V.erro('Lista de exercícios inválida.');
+ res.set('Cache-Control','no-store').json({midias:await midiaWeb.preencher(ids)});
+}));
 router.post('/exercicios',route(async(req,res)=>{
   const v=V.exercicio(req.body||{});
   // Criado manualmente: slug reservado evita colisão com o catálogo inicial.
@@ -196,7 +202,7 @@ async function salvarPlano(req,res,atualizar=false){
   const blocosMontador=req.body?.blocos_montador?validarBlocosMontador(req.body.blocos_montador):null;
   const v=V.plano(req.body||{});
   if(atualizar&&!V.id(req.params.id))throw V.erro('Plano inválido.');
-  const client=await pool.connect();let committed=false;
+  const client=await pool.connect();let committed=false;let planoId,idsParaMidia=[];
   try{
     await client.query('BEGIN');
     if(blocosMontador)await garantirBlocosMontador(client);
@@ -204,7 +210,7 @@ async function salvarPlano(req,res,atualizar=false){
     if(!u.rowCount)throw V.erro('Usuário inexistente.',404);
     const ids=[...new Set(v.dias.flatMap(d=>d.itens.map(i=>i.exercicio_id)))];
     if(ids.length){const e=await client.query('SELECT id FROM public.avn_exercicios WHERE id = ANY($1::bigint[]) AND ativo=TRUE',[ids]);if(e.rowCount!==ids.length)throw V.erro('Há exercícios inexistentes ou desativados.');}
-    let planoId;
+    idsParaMidia=ids;
     if(atualizar){
       const r=await client.query('UPDATE public.avn_planos_treino SET nome=$2,descricao=$3,atualizado_em=NOW() WHERE id=$1 AND usuario_id=$4 AND ativo=TRUE RETURNING id',[req.params.id,v.nome,v.descricao,v.usuario_id]);
       if(!r.rowCount)throw V.erro('Plano não encontrado para este usuário.',404);
@@ -221,12 +227,15 @@ async function salvarPlano(req,res,atualizar=false){
     }
     if(blocosMontador){
       const allIds=[...new Set(blocosMontador.flatMap(d=>d.blocos.flatMap(b=>b.tipo==='circuito'?b.exercicios:[b.exercicio_id])))];
+      idsParaMidia=[...new Set([...idsParaMidia,...allIds])];
       if(allIds.length){const found=await client.query('SELECT id FROM public.avn_exercicios WHERE id=ANY($1::bigint[]) AND ativo=TRUE',[allIds]);if(found.rowCount!==allIds.length)throw V.erro('Circuito contém exercício inexistente.');}
       await client.query(`INSERT INTO public.avn_plano_blocos_montador(plano_id,usuario_id,dias)
         VALUES($1,$2,$3::jsonb) ON CONFLICT(plano_id) DO UPDATE SET dias=EXCLUDED.dias,atualizado_em=NOW()`,[planoId,v.usuario_id,JSON.stringify(blocosMontador)]);
     }else if(atualizar){await garantirBlocosMontador(client);await client.query('DELETE FROM public.avn_plano_blocos_montador WHERE plano_id=$1',[planoId]);}
-    await client.query('COMMIT');committed=true;res.status(atualizar?200:201).json({ok:true,id:planoId});
+    await client.query('COMMIT');committed=true;
   }catch(e){if(!committed)await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  let midias=[];try{midias=await midiaWeb.preencher(idsParaMidia);}catch(e){console.warn('[AVN] busca de mídia indisponível:',e.message);}
+  res.status(atualizar?200:201).json({ok:true,id:planoId,midias});
 }
 // Mantém a sequência híbrida na mesma transação das alterações dos itens tradicionais.
 async function alterarBlocosDiaMontador(client,planoId,diaSemana,itens,alterar){
