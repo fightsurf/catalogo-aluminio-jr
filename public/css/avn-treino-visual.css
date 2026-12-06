@@ -661,3 +661,7 @@ body[data-page="treinar"] .avn-dupla-config .avn-dupla-escolha.tem-par{padding-r
  body[data-page="treinar"] .avn-dupla-campos{gap:3px;margin-bottom:2px}
  body[data-page="treinar"] .avn-dupla-grade{grid-auto-rows:88px;gap:5px}
 }
+
+/* Associação temporária de exercícios do próprio circuito. */
+body[data-page="treinar"] .avn-dupla-config .avn-dupla-vinculo.btn{margin-left:auto;min-height:20px;height:20px;padding:2px 7px;border-radius:5px;font-size:11px;line-height:1;white-space:nowrap;background:#e7bf43!important;border-color:#b99a3b!important;color:#1c180d!important}
+body[data-page="treinar"] .avn-dupla-config .avn-dupla-desvincular.btn{background:#f5b4b4!important;border-color:#dc8989!important;color:#481919!important}
