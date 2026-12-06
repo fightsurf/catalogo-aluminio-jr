@@ -258,14 +258,13 @@ async function treinoPlanos(){
  const r=$('conteudo');
  if(!planId){r.innerHTML='<div class="avn-registrar-centered card"><h2>Nenhum programa ativo</h2><button class="btn" id="verHistoricoSemPlano">Ver histórico recente</button></div>';$('verHistoricoSemPlano').onclick=abrirHistoricoTreinos;return;}
  if(await carregarTreino(planId)===false)return;
- r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary" data-execucao-unificada="true">▶ Iniciar treino</button><button type="button" id="iniciarDuplaWeb" class="btn primary" disabled>Iniciar treino em dupla</button><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Musculação e circuitos seguem automaticamente a sequência e as configurações do plano selecionado.</small></div><div id="treinoItens"></div><label class="label">Observações da sessão<textarea id="sessaoObs" maxlength="1000"></textarea></label><button id="salvarSessao" class="btn primary">Registrar sessão realizada</button></section></div>`;
+ r.innerHTML=`<div class="avn-registrar-centered"><section class="card stack"><div class="avn-action-header"><h2>Selecionar treino</h2><button type="button" class="btn" id="verHistoricoTreinos">Ver histórico recente</button></div><label class="label">Plano<select id="selectPlano">${state.planos.map(p=>`<option value="${p.id}" ${String(p.id)===String(planId)?'selected':''}>${esc(p.nome)}</option>`).join('')}</select></label><label class="label">Dia<select id="selectDia">${NOMES.map((n,i)=>`<option value="${i}">${n}</option>`).join('')}</select></label><div class="avn-exec-launch"><button type="button" id="iniciarExecucaoWeb" class="btn primary" data-execucao-unificada="true">▶ Iniciar treino</button><button type="button" id="iniciarDuplaWeb" class="btn primary" disabled>Iniciar treino em dupla</button><button type="button" id="retomarExecucaoWeb" class="btn primary" hidden>↻ Retomar treino em andamento</button><small>Musculação e circuitos seguem automaticamente a sequência e as configurações do plano selecionado.</small></div><div id="treinoItens"></div></section></div>`;
  $('verHistoricoTreinos').onclick=abrirHistoricoTreinos;
  $('iniciarExecucaoWeb').onclick=()=>iniciarExecucaoWeb().catch(e=>toast(e.message,true));
  $('retomarExecucaoWeb').onclick=()=>retomarExecucaoWeb().catch(e=>toast(e.message,true));
  $('iniciarDuplaWeb').onclick=()=>{try{duplaPreparar();}catch(e){toast(e.message,true);}};
  $('selectPlano').onchange=()=>alterarSelecaoTreino(true);
  $('selectDia').onchange=()=>alterarSelecaoTreino(false);
- $('salvarSessao').onclick=salvarSessao;
  $('selectDia').value=String(state.treinoDia);renderTreinoItens();bloquearSelecaoTreino();
  const statusPronto=await buscarExecucaoWeb();
  if(usuarioAtual===state.usuarioId&&versao===selecaoTreinoVersao)liberarSelecaoTreino(statusPronto===true);
@@ -353,7 +352,7 @@ function duplaPreparar(){
  const contexto={usuario_id:Number(state.usuarioId),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia)};
  const usuario=state.usuarios.find(u=>String(u.id)===String(state.usuarioId))?.nome||'';
  const m=document.createElement('dialog');m.className='avn-dialog avn-dupla-config';m.setAttribute('aria-label','Preparar treino em dupla');
- m.innerHTML='<form class="avn-dupla-form"><header class="avn-dupla-config-head"><h2>Preparar treino em dupla</h2><div class="avn-dupla-config-acoes"><button type="button" class="btn" data-config-anterior>← Anterior</button><button type="button" class="btn" data-config-proximo>Avançar →</button><button type="submit" class="btn primary">Iniciar treino em dupla</button><button type="button" class="btn" data-fechar>Fechar ×</button></div></header><div class="avn-dupla-campos"><label><span>Participante 1</span><input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label><span>Participante 2</span><input id="duplaNomeB" required maxlength="80"></label><label><span>Preparação inicial (s)</span><input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label></div><div class="avn-dupla-config-status"><strong id="duplaGrupo" aria-live="polite"></strong><span id="duplaErro" role="alert"></span></div><div id="duplaPares" class="avn-dupla-grade"></div></form>';
+ m.innerHTML='<form class="avn-dupla-form"><header class="avn-dupla-config-head"><h2>Preparar treino em dupla</h2><div class="avn-dupla-config-acoes"><button type="button" class="btn" data-config-anterior>← Anterior</button><button type="button" class="btn" data-config-proximo>Avançar →</button><button type="submit" class="btn primary" aria-label="Iniciar treino em dupla">Iniciar</button><button type="button" class="btn" data-fechar>Fechar ×</button></div></header><div class="avn-dupla-campos"><label><span>Participante 1</span><input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label><span>Participante 2</span><input id="duplaNomeB" required maxlength="80"></label><label><span>Preparação inicial (s)</span><input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label></div><div class="avn-dupla-config-status"><strong id="duplaGrupo" aria-live="polite"></strong><span id="duplaErro" role="alert"></span></div><div id="duplaPares" class="avn-dupla-grade"></div></form>';
  document.body.appendChild(m);
  const remover=()=>{observador?.disconnect();window.removeEventListener('resize',ajustarGrade);m.close();m.remove();};
  m.querySelector('[data-fechar]').onclick=remover;
@@ -1105,7 +1104,7 @@ async function configurarAndroidNoRegistro(){
 let carregamentoTreino=0,selecaoTreinoVersao=0;
 function bloquearSelecaoTreino(){
  webConsultaVersao++;
- for(const id of ['selectDia','iniciarExecucaoWeb','iniciarDuplaWeb','retomarExecucaoWeb','iniciarCircuitoWeb','salvarSessao'])if($(id))$(id).disabled=true;
+ for(const id of ['selectDia','iniciarExecucaoWeb','iniciarDuplaWeb','retomarExecucaoWeb','iniciarCircuitoWeb'])if($(id))$(id).disabled=true;
  if($('retomarExecucaoWeb'))$('retomarExecucaoWeb').hidden=true;
 }
 function liberarSelecaoTreino(statusPronto){
@@ -1113,7 +1112,6 @@ function liberarSelecaoTreino(statusPronto){
  let possuiExercicios=false;
  try{possuiExercicios=!!webItensPlano().length;}catch(_){}
  if($('selectDia'))$('selectDia').disabled=false;
- if($('salvarSessao'))$('salvarSessao').disabled=!itens.length;
  if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').disabled=!statusPronto||!possuiExercicios;
  if($('iniciarCircuitoWeb'))$('iniciarCircuitoWeb').disabled=!statusPronto||!possuiExercicios;
  if($('iniciarDuplaWeb'))$('iniciarDuplaWeb').disabled=!statusPronto||!possuiExercicios||!!webExecPendente;
@@ -1177,7 +1175,6 @@ function renderTreinoItens(){
  root.querySelectorAll('[data-inserir]').forEach(b=>b.addEventListener('click',()=>abrirAdicionarRegistro(Number(b.dataset.inserir))));
  root.querySelectorAll('[data-mover-sessao]').forEach(b=>b.addEventListener('click',()=>moverExercicioSessao(Number(b.dataset.moverSessao),Number(b.dataset.direcao))));
  root.querySelectorAll('.ses-unidade').forEach(sel=>sel.addEventListener('change',()=>{const input=sel.closest('[data-realizado]').querySelector('.ses-carga');input.value='';input.max=sel.value==='placas'?'200':'2000';input.step=sel.value==='placas'?'1':'0.5';}));
- $('salvarSessao').disabled=!itens.length;
  if($('iniciarExecucaoWeb'))$('iniciarExecucaoWeb').disabled=!partes.length;
 }
 
@@ -1330,11 +1327,6 @@ async function renderHistorico(){
   try{const execucao=b.dataset.execucao==='true';await fetchJSON((execucao?'/mobile/execucoes/':'/sessoes/')+b.dataset.historicoExcluir,{method:'DELETE',body:JSON.stringify({usuario_id:usuarioId})});await renderHistorico();toast('Registro excluído.');}catch(e){toast(e.message,true);}
  });
 }
-async function salvarSessao(){const d=state.treino.dias.find(x=>Number(x.dia_semana)===state.treinoDia),itens=d?.exercicios||[];
- const cards=[...document.querySelectorAll('[data-realizado]')];if(cards.length!==itens.length||!cards.length)return toast('Dia sem exercícios.',true);
- const realizados=cards.map((c,index)=>{const unidade=c.querySelector('.ses-unidade').value,raw=c.querySelector('.ses-carga').value,valor=raw===''?null:Number(raw);return {exercicio_id:itens[Number(c.dataset.realizado)].exercicio_id,series_realizadas:Number(c.querySelector('.ses-series').value),repeticoes_realizadas:c.querySelector('.ses-reps').value,carga_unidade:unidade,carga_kg:unidade==='kg'?valor:null,carga_placas:unidade==='placas'?valor:null,observacoes:c.querySelector('.ses-obs').value};});
- if(!confirm('Confirmar o registro desta sessão como realizada?'))return;
- try{await fetchJSON('/sessoes',{method:'POST',body:JSON.stringify({usuario_id:state.usuarioId,plano_id:state.treino.id,dia_semana:state.treinoDia,realizados,observacoes:$('sessaoObs').value})});$('sessaoObs').value='';toast('Sessão registrada.');await carregarTreino(state.treino.id);renderTreinoItens();await renderHistorico();}catch(e){toast(e.message,true);}}
 function debounce(fn,ms){let handle;return(...args)=>{clearTimeout(handle);handle=setTimeout(()=>Promise.resolve(fn(...args)).catch(e=>toast(e.message,true)),ms);};}
 async function show(){if(page==='exercicios'){htmlExercicios();return;}if(usuarioGuard())return;if(page==='montador'){
  state.plano=novoPlano();const from=new URLSearchParams(location.search).get('plano');if(isId(from))await carregarPlano(from);htmlMontador();
