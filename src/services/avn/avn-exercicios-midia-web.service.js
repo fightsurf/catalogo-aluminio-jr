@@ -14,6 +14,7 @@ const aliases={
  'burpee':'burpee exercise','bom dia com barra':'barbell good morning exercise'
 };
 const inflight=new Map();
+const ultimasTentativas=new Map();
 function candidato(p,names){
  const title=normalize(String(p.title||'').replace(/^File:/i,'').replace(/\.(?:jpe?g|png|webp)$/i,''));
  const i=p.imageinfo?.[0], m=i?.extmetadata||{};
@@ -38,6 +39,7 @@ async function pesquisar(nome,timeout,fetcher=globalThis.fetch){
 async function preencherUm(e,timeout){
  const k=String(e.id);
  if(inflight.has(k))return inflight.get(k);
+ ultimasTentativas.set(k,Date.now());
  const tarefa=(async()=>{
   try{
    const url=await pesquisar(e.nome,timeout);if(!url)return null;
@@ -55,7 +57,8 @@ async function preencher(ids){
  const r=await pool.query("SELECT id,nome,midia_url,midia_tipo FROM public.avn_exercicios WHERE id=ANY($1::bigint[]) AND ativo=TRUE ORDER BY id",[unique]);
  const result=r.rows.filter(e=>String(e.midia_url||'').trim()).map(({id,midia_url,midia_tipo})=>({id,midia_url,midia_tipo}));
  const deadline=Date.now()+9000;
- for(const e of r.rows.filter(e=>!String(e.midia_url||'').trim())){
+ const faltantes=r.rows.filter(e=>!String(e.midia_url||'').trim()).sort((a,b)=>(ultimasTentativas.get(String(a.id))||0)-(ultimasTentativas.get(String(b.id))||0));
+ for(const e of faltantes){
   const remaining=deadline-Date.now();if(remaining<500)break;
   const found=await preencherUm(e,Math.min(2500,remaining));
   if(found)result.push(found);
