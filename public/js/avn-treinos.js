@@ -405,8 +405,8 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
  let indice=0,fase=preparo?'preparo':'exercicio',ate=Date.now()+(preparo||etapas[0].tempo)*1000,pausa=null,ultimoBip=null,timer=null,salvando=false,encerrado=false,gravado=false;
  const feitos=new Set();
  const nome=x=>x.exercicio_nome||buscarNome(x.exercicio_id);
- const falar=(prefixo='',cancelar=true)=>{const e=etapas[indice];webFalar(prefixo+nomes[0]+': '+nome(e.a)+'. '+nomes[1]+': '+nome(e.b)+'.',cancelar);};
- const volta=()=>{const e=etapas[indice];if(e.inicioVolta)webFalar('Iniciando a volta '+e.original.circuito_volta+' de '+e.original.circuito_voltas+' do circuito '+e.original.circuito_nome+'.',false);};
+ const falar=(prefixo='',cancelar=true)=>{const e=etapas[indice];webFalar(prefixo+(String(e.a.exercicio_id)===String(e.b.exercicio_id)?'Ambos: '+nome(e.a)+'.':nomes[0]+': '+nome(e.a)+'. '+nomes[1]+': '+nome(e.b)+'.'),cancelar);};
+ const volta=()=>{const e=etapas[indice];if(e.inicioVolta)webFalar('Volta '+e.original.circuito_volta+' de '+e.original.circuito_voltas+' voltas.',false);};
  const restante=()=>Math.max(0,pausa??(ate-Date.now()));
  const fechar=()=>{clearInterval(timer);webSilenciarAudio();if(m.open)m.close();m.remove();};
  const cancelar=()=>{if(salvando)return;if(confirm('Encerrar sem registrar esta sessão?'))fechar();};
@@ -426,7 +426,7 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
   if(fase!=='exercicio'){iniciarEtapa();return;}
   const e=etapas[indice];feitos.add(indice);webSino(2);
   const fim=e.fimCircuito&&etapas.every((v,i)=>v.original.circuito_bloco!==e.original.circuito_bloco||feitos.has(i));
-  const aviso=fim?'Circuito '+e.original.circuito_nome+' concluído. ':'';
+  const aviso=fim?'Circuito concluído. ':'';
   if(indice===etapas.length-1){if(aviso)webFalar(aviso);finalizar();return;}
   indice++;ultimoBip=null;
   falar(aviso+'Próximos exercícios. ');
@@ -435,7 +435,7 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
  function tick(){
   if(encerrado||pausa!==null)return;
   const n=Math.ceil(restante()/1000),el=m.querySelector('#duplaRelogio');if(el)el.textContent=webFormato(n);
-  if(n>0&&n<=3&&n!==ultimoBip){ultimoBip=n;webBip();}
+  if(n>0&&n<=3&&n!==ultimoBip){ultimoBip=n;if(fase!=='exercicio')try{window.speechSynthesis?.cancel();}catch(_){}webBip();}
   if(n===0)avancar();
  }
  async function finalizar(){
@@ -729,7 +729,7 @@ function webTrocarIndice(indice,{render=true,som=true}={}){
   w.etapa='exercicio';w.faseAte=Date.now()+(w.temposRestantes[indice]??item.circuito_tempo_seg*1000);
   delete w.temposRestantes[indice];if(som)webSino(3);
  }else {w.etapa='serie';if(som&&indice===0)webSino(3);}
- if(som&&item.circuito_tempo_seg&&item.circuito_posicao===0&&!webTerminado(indice,w))webFalar('Iniciando a volta '+item.circuito_volta+' de '+item.circuito_voltas+' do circuito '+item.circuito_nome+'.',false);
+ if(som&&item.circuito_tempo_seg&&item.circuito_posicao===0&&!webTerminado(indice,w))webFalar('Volta '+item.circuito_volta+' de '+item.circuito_voltas+' voltas.',false);
  webSalvarPosicao(w);if(render)webRender();
 }
 function webIniciarDescanso(segundos,destino,prefixo=''){
@@ -763,7 +763,7 @@ function webDepoisExercicio(som=true){
  const w=webExec,item=w.itens[w.indice],next=webProximoIndice(1);if(som)webSino(2);
  const descanso=webRestante(item);
  const fim=item.circuito_tempo_seg&&item.circuito_descanso_tipo==='circuitos'&&w.itens.every((x,i)=>x.circuito_bloco!==item.circuito_bloco||(w.concluidas[i]||0)>0);
- const aviso=fim?'Circuito '+item.circuito_nome+' concluído. ':'';
+ const aviso=fim?'Circuito concluído. ':'';
  if(descanso>0&&next>=0)webIniciarDescanso(descanso,next,aviso);else{if(aviso)webFalar(aviso);if(next>=0)webFalar('Próximo exercício: '+w.itens[next].exercicio_nome,false);webContinuar(next);}
 }
 function webConcluirTempo(){
@@ -778,7 +778,7 @@ function webAtualizarRelogios(){
  if(!['preparo','exercicio','descanso'].includes(w.etapa))return;
  const faltam=Math.ceil(webTempoRestante(w)/1000),r=$('webTempoFase');if(r)r.textContent=webFormato(faltam);
  if(w.pausaManual||w.pausadoRestante!==null||w.ocupado)return;
- if(faltam>=1&&faltam<=3&&w.ultimoBip!==faltam){w.ultimoBip=faltam;webBip();}
+ if(faltam>=1&&faltam<=3&&w.ultimoBip!==faltam){w.ultimoBip=faltam;if(w.etapa!=='exercicio')try{window.speechSynthesis?.cancel();}catch(_){}webBip();}
  if(faltam===0){if(w.etapa==='preparo')webTrocarIndice(w.indice);else if(w.etapa==='exercicio')webConcluirTempo();else webEncerrarDescanso();}
 }
 function webEncerrarDescanso({avancar=true}={}){
