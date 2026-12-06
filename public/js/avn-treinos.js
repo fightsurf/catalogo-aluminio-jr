@@ -324,23 +324,32 @@ function duplaPreparar(){
  // Uma associação por posição de exercício no circuito, reutilizada em todas as voltas.
  const chaves=itens.map((x,i)=>x.circuito_tempo_seg?'c'+x.circuito_bloco+'_'+x.circuito_posicao:'e'+i);
  const unicos=new Map();itens.forEach((x,i)=>{if(!unicos.has(chaves[i]))unicos.set(chaves[i],x);});
- const pares=new Map();
+ const pares=new Map(),tempos=new Map(),grupos=[];
+ let circuitoNumero=0;
+ for(const [k,x] of unicos){
+  if(x.circuito_tempo_seg){
+   let g=grupos[grupos.length-1];
+   if(!g||g.bloco!==x.circuito_bloco){g={bloco:x.circuito_bloco,numero:++circuitoNumero,itens:[]};grupos.push(g);}
+   g.itens.push([k,x]);
+  }else{tempos.set(k,'45');grupos.push({bloco:null,itens:[[k,x]]});}
+ }
+ let grupoAtual=0,offset=0,capacidade=1,observador=null;
  const contexto={usuario_id:Number(state.usuarioId),plano_id:Number(state.treino.id),dia_semana:Number(state.treinoDia)};
  const usuario=state.usuarios.find(u=>String(u.id)===String(state.usuarioId))?.nome||'';
  const m=document.createElement('dialog');m.className='avn-dialog avn-dupla-config';m.setAttribute('aria-label','Preparar treino em dupla');
- m.innerHTML='<div class="avn-dialog-header"><h2>Preparar treino em dupla</h2><button type="button" class="btn" data-fechar>Fechar ×</button></div><form class="stack"><div class="fields"><label>Participante 1 (usuário selecionado)<input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label>Participante 2<input id="duplaNomeB" required maxlength="80"></label><label>Preparação inicial (s)<input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label><label>Tempo por série avulsa (s)<input id="duplaTempo" type="number" min="1" max="3600" step="1" required value="45"></label></div><p>'+esc(state.treino.nome)+' · '+esc(NOMES[state.treinoDia])+'<br>Exercícios paralelos são opcionais. Sem paralelo, ambos fazem o exercício original uma vez por série. Com paralelo, a dupla troca de exercício.</p><div id="duplaPares" class="stack"></div><p id="duplaErro" role="alert"></p><button type="submit" class="btn primary">Iniciar treino em dupla</button></form>';
+ m.innerHTML='<form class="avn-dupla-form"><header class="avn-dupla-config-head"><h2>Preparar treino em dupla</h2><div class="avn-dupla-config-acoes"><button type="button" class="btn" data-config-anterior>← Anterior</button><button type="button" class="btn" data-config-proximo>Avançar →</button><button type="submit" class="btn primary">Iniciar treino em dupla</button><button type="button" class="btn" data-fechar>Fechar ×</button></div></header><div class="avn-dupla-campos"><label>Participante 1<input id="duplaNomeA" required maxlength="80" value="'+esc(usuario.slice(0,80))+'"></label><label>Participante 2<input id="duplaNomeB" required maxlength="80"></label><label>Preparação inicial (s)<input id="duplaPreparo" type="number" min="0" max="3600" step="1" required value="'+webPreparoInicial()+'"></label></div><div class="avn-dupla-config-status"><strong id="duplaGrupo" aria-live="polite"></strong><span id="duplaErro" role="alert"></span></div><div id="duplaPares" class="avn-dupla-grade"></div></form>';
  document.body.appendChild(m);
- const remover=()=>{m.close();m.remove();};
+ const remover=()=>{observador?.disconnect();window.removeEventListener('resize',ajustarGrade);m.close();m.remove();};
  m.querySelector('[data-fechar]').onclick=remover;
  m.addEventListener('cancel',e=>{e.preventDefault();remover();});
  const nome=x=>x.exercicio_nome||x.nome||buscarNome(x.exercicio_id||x.id);
  const imagem=x=>media({...x,nome:nome(x)},true);
  const card=(x,k)=>{
   const p=pares.get(k);
-  return '<div class="avn-workout-card item" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button class="btn" type="button" data-par="'+k+'" aria-label="'+esc('Escolher exercício paralelo para '+nome(x))+'">'+imagem(x)+'</button><div class="grow"><strong>'+esc(nome(x))+'</strong><small>'+(x.circuito_tempo_seg?x.circuito_tempo_seg+' s':webSerieTotal(x)+' × '+esc(x.repeticoes))+'</small></div><button type="button" class="btn" data-par="'+k+'">'+(p?imagem(p)+'<span>'+esc(nome(p))+'</span>':'+ Escolher paralelo')+'</button>'+(p?'<button type="button" class="btn danger small" data-remover="'+k+'">×</button>':'')+'</div>';
+  return '<article class="avn-dupla-card"><div class="avn-dupla-card-pares"><button class="btn avn-dupla-escolha" type="button" data-par="'+k+'" title="'+esc(nome(x))+'" aria-label="'+esc('Escolher exercício paralelo para '+nome(x))+'">'+imagem(x)+'<span>'+esc(nome(x))+'</span></button><button type="button" class="btn avn-dupla-escolha'+(p?' tem-par':'')+'" data-par="'+k+'" title="'+esc(p?nome(p):'Escolher paralelo')+'">'+(p?imagem(p)+'<span>'+esc(nome(p))+'</span>':'<span class="avn-dupla-mais">+</span><span>Paralelo</span>')+'</button>'+(p?'<button type="button" class="btn danger avn-dupla-remover" data-remover="'+k+'" aria-label="Remover paralelo">×</button>':'')+'</div><div class="avn-dupla-card-info">'+(x.circuito_tempo_seg?'<small>'+x.circuito_tempo_seg+' s</small>':'<small>'+webSerieTotal(x)+' × '+esc(x.repeticoes)+'</small><label>Tempo (s)<input data-tempo="'+k+'" type="number" min="1" max="3600" step="1" value="'+esc(tempos.get(k))+'"></label>')+'</div></article>';
  };
  function biblioteca(k){
-  const original=unicos.get(k),d=document.createElement('dialog');d.className='avn-dialog';d.setAttribute('aria-label','Escolher exercício paralelo');
+  const original=unicos.get(k),d=document.createElement('dialog');d.className='avn-dialog avn-dupla-biblioteca';d.setAttribute('aria-label','Escolher exercício paralelo');
   d.innerHTML='<div class="avn-dialog-header"><h2>Exercício paralelo</h2><button class="btn" type="button" data-fechar>Fechar ×</button></div><p>Para '+esc(nome(original))+'</p><label class="label">Buscar exercício<input type="search" placeholder="Nome ou grupo muscular"></label><div class="exercise-list" data-lista></div>';
   document.body.appendChild(d);
   const fechar=()=>{d.close();d.remove();};d.querySelector('[data-fechar]').onclick=fechar;d.addEventListener('cancel',e=>{e.preventDefault();fechar();});
@@ -353,34 +362,51 @@ function duplaPreparar(){
   };
   input.oninput=render;render();d.showModal();input.focus();
  }
+ const area=m.querySelector('#duplaPares'),form=m.querySelector('form');
+ const anterior=m.querySelector('[data-config-anterior]'),proximo=m.querySelector('[data-config-proximo]');
  function desenhar(){
-  let html='',grupo=null;
-  for(const [k,x] of unicos){
-   if(x.circuito_tempo_seg){
-    if(grupo!==x.circuito_bloco){if(grupo!==null)html+='</section>';grupo=x.circuito_bloco;html+='<section class="web-plan-circuit"><header><small>CIRCUITO · BLOCO '+(grupo+1)+'</small><h3>'+esc(x.circuito_nome)+'</h3></header><p>'+x.circuito_voltas+' voltas · '+x.circuito_tempo_seg+' s por exercício</p>';}
-   }else if(grupo!==null){html+='</section>';grupo=null;}
-   html+=card(x,k);
-  }
-  if(grupo!==null)html+='</section>';
-  const area=m.querySelector('#duplaPares');area.innerHTML=html;
+  const g=grupos[grupoAtual],inicio=Math.min(offset,Math.max(0,g.itens.length-1));
+  offset=inicio;
+  const fim=Math.min(inicio+capacidade,g.itens.length),x=g.itens[0][1];
+  m.querySelector('#duplaGrupo').textContent=(g.numero?'Circuito '+g.numero+' de '+circuitoNumero+' · '+x.circuito_voltas+' voltas':'Exercício avulso')+' · Bloco '+(grupoAtual+1)+' de '+grupos.length+(g.itens.length>capacidade?' · Exercícios '+(inicio+1)+'–'+fim+' de '+g.itens.length:'');
+  anterior.disabled=grupoAtual===0&&inicio===0;
+  proximo.disabled=grupoAtual===grupos.length-1&&fim===g.itens.length;
+  area.innerHTML=g.itens.slice(inicio,fim).map(([k,item])=>card(item,k)).join('');
   area.querySelectorAll('[data-par]').forEach(btn=>btn.onclick=()=>biblioteca(btn.dataset.par));
   area.querySelectorAll('[data-remover]').forEach(btn=>btn.onclick=()=>{pares.delete(btn.dataset.remover);desenhar();});
+  area.querySelectorAll('[data-tempo]').forEach(input=>input.oninput=()=>tempos.set(input.dataset.tempo,input.value));
  }
+ function ajustarGrade(){
+  if(!m.open)return;
+  const cols=Math.max(1,Math.min(5,Math.floor((area.clientWidth+6)/176)));
+  const rows=Math.max(1,Math.floor((area.clientHeight+6)/114));
+  const nova=cols*rows;
+  area.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';
+  if(nova!==capacidade){capacidade=nova;offset=Math.floor(offset/capacidade)*capacidade;desenhar();}
+ }
+ function navegar(d){
+  const g=grupos[grupoAtual];
+  if(d>0){if(offset+capacidade<g.itens.length)offset+=capacidade;else if(grupoAtual<grupos.length-1){grupoAtual++;offset=0;}}
+  else if(offset>0)offset=Math.max(0,offset-capacidade);
+  else if(grupoAtual>0){grupoAtual--;offset=Math.floor((grupos[grupoAtual].itens.length-1)/capacidade)*capacidade;}
+  desenhar();
+ }
+ anterior.onclick=()=>navegar(-1);proximo.onclick=()=>navegar(1);
  desenhar();
- const form=m.querySelector('form');
  form.noValidate=true;
  form.onsubmit=e=>{
   e.preventDefault();
   const erro=m.querySelector('#duplaErro');
-  const falha=msg=>{erro.textContent=msg;erro.style.color='#ff8585';erro.scrollIntoView({block:'nearest'});};
+  const falha=msg=>{erro.textContent=msg;};
   erro.textContent='';
   try{
   const nomes=[m.querySelector('#duplaNomeA').value.trim(),m.querySelector('#duplaNomeB').value.trim()];
   if(nomes.some(n=>!n))return falha('Informe os dois nomes.');
-  for(const id of ['duplaPreparo','duplaTempo']){const campo=m.querySelector('#'+id);if(!campo.checkValidity()){campo.focus();return falha('Informe um tempo válido em segundos.');}}
+  const campo=m.querySelector('#duplaPreparo');if(!campo.checkValidity()){campo.focus();return falha('Informe um tempo de preparação válido.');}
+  for(const [k,v] of tempos){if(v===''||!Number.isInteger(Number(v))||Number(v)<1||Number(v)>3600){grupoAtual=grupos.findIndex(g=>g.itens.some(([chave])=>chave===k));offset=0;desenhar();area.querySelector('[data-tempo]')?.focus();return falha('Informe um tempo válido para '+nome(unicos.get(k))+'.');}}
   const etapas=[];
   itens.forEach((x,i)=>{
-   const y=pares.get(chaves[i]),total=webSerieTotal(x),tempo=x.circuito_tempo_seg||Number(m.querySelector('#duplaTempo').value);
+   const y=pares.get(chaves[i]),total=webSerieTotal(x),tempo=x.circuito_tempo_seg||Number(tempos.get(chaves[i]));
    const bloco=blocosDiaTreino()?.[x.circuito_bloco],intervalo=x.circuito_tempo_seg?webNumero(bloco?.descanso,0,0,3600):webRestante(x);
    for(let serie=1;serie<=total;serie++){
     etapas.push({a:x,b:y||x,tempo,rest:y?intervalo:webRestante(x),original:x,serie,invertido:false,inicioVolta:!!x.circuito_tempo_seg&&x.circuito_posicao===0,fimCircuito:!y&&!!x.circuito_tempo_seg&&x.circuito_descanso_tipo==='circuitos'});
@@ -396,7 +422,9 @@ function duplaPreparar(){
   webIniciarAudio();duplaExecutar(etapas,nomes,preparo,contexto);remover();
   }catch(err){console.error('Falha ao iniciar treino em dupla',err);falha('Não foi possível iniciar: '+(err.message||String(err)));}
  };
- m.showModal();
+ m.showModal();ajustarGrade();
+ window.addEventListener('resize',ajustarGrade);
+ if(typeof ResizeObserver!=='undefined'){observador=new ResizeObserver(ajustarGrade);observador.observe(area);}
 }
 
 function duplaExecutar(etapas,nomes,preparo,contexto){
@@ -414,13 +442,21 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
  function render(){
   const e=etapas[indice],x=e.original;
   const painel=(p,i)=>'<div class="avn-dupla-painel"><strong>'+esc(nomes[i])+'</strong><div class="avn-dupla-foto">'+media({...p,nome:nome(p)},true)+'</div><b>'+esc(nome(p))+'</b></div>';
-  m.innerHTML='<header class="avn-dupla-top"><strong>Treino em dupla · '+(indice+1)+'/'+etapas.length+'</strong><span>'+esc(x.circuito_nome||'Exercício avulso')+(x.circuito_tempo_seg?' · Volta '+x.circuito_volta+' de '+x.circuito_voltas:' · Série '+e.serie+' de '+webSerieTotal(x))+' · '+(e.invertido?'Inversão':'Primeira posição')+'</span></header><div class="avn-dupla-paineis">'+painel(e.a,0)+painel(e.b,1)+'</div><div class="avn-dupla-clock"><span>'+(pausa!==null?'PAUSADO':fase==='preparo'?'PREPARAÇÃO INICIAL':fase==='descanso'?'DESCANSO · próximos exercícios':'EXERCÍCIO')+'</span><strong role="timer" id="duplaRelogio">'+webFormato(Math.ceil(restante()/1000))+'</strong></div><footer class="avn-dupla-acoes"><button class="btn" type="button" data-pausa>'+(pausa!==null?'Continuar':'Pausar')+'</button><button class="btn" type="button" data-avancar '+(pausa!==null?'disabled':'')+'>'+(fase==='exercicio'?'Concluir etapa':fase==='descanso'?'Encerrar descanso':'Iniciar agora')+'</button><button class="btn" type="button" data-finalizar>Finalizar e salvar</button><button class="btn danger" type="button" data-cancelar>Cancelar</button></footer>';
+  m.innerHTML='<header class="avn-dupla-top"><strong>Treino em dupla · '+(indice+1)+'/'+etapas.length+'</strong><span>'+esc(x.circuito_nome||'Exercício avulso')+(x.circuito_tempo_seg?' · Volta '+x.circuito_volta+' de '+x.circuito_voltas:' · Série '+e.serie+' de '+webSerieTotal(x))+' · '+(e.invertido?'Inversão':'Primeira posição')+'</span></header><div class="avn-dupla-paineis">'+painel(e.a,0)+painel(e.b,1)+'</div><div class="avn-dupla-clock"><span>'+(pausa!==null?'PAUSADO':fase==='preparo'?'PREPARAÇÃO INICIAL':fase==='descanso'?'DESCANSO · próximos exercícios':'EXERCÍCIO')+'</span><strong role="timer" id="duplaRelogio">'+webFormato(Math.ceil(restante()/1000))+'</strong></div><footer class="avn-dupla-acoes"><button class="btn" type="button" data-anterior '+(indice===0||fase==='preparo'||pausa!==null?'disabled':'')+'>← Anterior</button><button class="btn" type="button" data-proximo '+(indice===etapas.length-1||fase==='preparo'||pausa!==null?'disabled':'')+'>Próximo →</button><button class="btn" type="button" data-pausa>'+(pausa!==null?'Continuar':'Pausar')+'</button><button class="btn" type="button" data-avancar '+(pausa!==null?'disabled':'')+'>'+(fase==='exercicio'?'Concluir etapa':fase==='descanso'?'Encerrar descanso':'Iniciar agora')+'</button><button class="btn" type="button" data-finalizar>Finalizar e salvar</button><button class="btn danger" type="button" data-cancelar>Cancelar</button></footer>';
   m.querySelector('[data-pausa]').onclick=()=>{if(pausa!==null){ate=Date.now()+pausa;pausa=null;webIniciarAudio();}else{pausa=restante();webSilenciarAudio();}render();};
+  m.querySelector('[data-anterior]').onclick=()=>moverEtapa(-1);
+  m.querySelector('[data-proximo]').onclick=()=>moverEtapa(1);
   m.querySelector('[data-avancar]').onclick=()=>avancar();
   m.querySelector('[data-finalizar]').onclick=()=>{if(confirm('Finalizar e registrar somente as etapas concluídas?'))finalizar();};
   m.querySelector('[data-cancelar]').onclick=cancelar;
  }
  function iniciarEtapa(){fase='exercicio';ate=Date.now()+etapas[indice].tempo*1000;ultimoBip=null;webSino(3);volta();render();}
+ function moverEtapa(d){
+  if(encerrado||pausa!==null||fase==='preparo')return;
+  const destino=indice+d;if(destino<0||destino>=etapas.length)return;
+  // Navegar não conclui nem duplica etapas no histórico.
+  webSilenciarAudio();indice=destino;falar();iniciarEtapa();
+ }
  function avancar(){
   if(encerrado||pausa!==null)return;
   if(fase!=='exercicio'){iniciarEtapa();return;}
