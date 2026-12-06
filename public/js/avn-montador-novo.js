@@ -185,7 +185,10 @@ $('salvarPlano').onclick=async()=>{
  const blocos_montador=semana.map((d,dia_semana)=>({dia_semana,blocos:d.ordem.map(o=>o.tipo==='circuito'?{tipo:'circuito',...d.circuitos[o.index]}:{tipo:'exercicio',...d.itens[o.index]}).filter(Boolean)}));
  const body={usuario_id:Number(usuarioId),nome,descricao:$('descricaoPlano').value,dias,blocos_montador};
  const result=await json(API+'/planos'+(planoSalvoId?'/'+planoSalvoId:''),{method:planoSalvoId?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- planoSalvoId=result.id;estadoLimpo=snapshot();
+ planoSalvoId=result.id;
+ const novasMidias=new Map((result.midias||[]).map(m=>[Number(m.id),m]));
+ for(const ex of exercicios){const midia=novasMidias.get(Number(ex.id));if(midia&&!String(ex.midia_url||'').trim()){ex.midia_url=midia.midia_url;ex.midia_tipo=midia.midia_tipo;}}
+ estadoLimpo=snapshot();render();
  status('Plano salvo no PostgreSQL (ID '+result.id+').');atualizarPlanosSalvos().catch(()=>{});
  }catch(e){status('Não foi possível salvar: '+e.message,true);}
  finally{btn.disabled=false;}
