@@ -812,6 +812,7 @@ async function excluirAlimento(id,button){
  }catch(e){show(e.message,true);button.disabled=false;}
 }
 function fillFood(f){
+ if(has('avisoConsultaIA')){$('avisoConsultaIA').hidden=true;$('avisoConsultaIA').textContent='';}
  state.origemImportacao=null;
  $('formAlimento').reset();$('tituloAlimento').textContent=f?'Editar '+CATALOG_LABEL:'Novo '+CATALOG_LABEL;$('alimentoId').value=f?.id||'';
  $('alimentoNome').value=f?.nome||'';$('alimentoMarca').value=f?.marca||'';$('alimentoPreparo').value=f?.preparo||'';
@@ -1079,8 +1080,16 @@ function configurarIA(){
    state.origemImportacao={fonte,fonte_referencia:fonte==='ia_pesquisa'
     ?(Array.isArray(d.fontes)?d.fontes.find(x=>x.url&&x.url.length<=240)?.url:'')||''
     :String(d.fonteUrl||d.fonte_referencia||'')};
-   for(const [key] of MACROS)$('alim_'+key).value=d.macros?.[key]??'';
-   for(const [key] of MICRO)$('micro_'+key).value=d.micros?.[key]??'';
+   // Uma nova consulta não apaga dados já informados quando a IA não encontra um valor.
+   const preservar=editando&&fonte==='ia_pesquisa';
+   for(const [key] of MACROS){const n=d.macros?.[key];if(!preservar||n!=null)$('alim_'+key).value=n??'';}
+   for(const [key] of MICRO){const n=d.micros?.[key];if(!preservar||n!=null)$('micro_'+key).value=n??'';}
+   if(has('avisoConsultaIA')){
+    const aviso=$('avisoConsultaIA'),complemento=d.pesquisa_complementar;
+    const incompleta=complemento?.status==='falhou'||complemento?.status==='sem_fontes';
+    aviso.hidden=!incompleta;
+    aviso.textContent=incompleta?'Pesquisa complementar não concluída ou sem fontes. Os valores encontrados foram preenchidos; os demais dados já cadastrados foram preservados. Revise antes de salvar.':'';
+   }
    show('Dados de '+({taco:'TACO',usda_fdc:'USDA',ia_pesquisa:'IA'}[fonte]||fonte)+' preenchidos. '+(editando?'O alimento original continuará em edição. Confira os nutrientes e salve para atualizá-lo.':'Confira nome, preparo e nutrientes, depois clique em Salvar alimento.'));
    $('formAlimento').scrollIntoView({behavior:'smooth',block:'start'});
   }

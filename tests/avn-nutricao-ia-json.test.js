@@ -41,7 +41,7 @@ test('fluxo IA com pesquisa complementar obrigatória e preservação de zero',a
   global.fetch=async(_url,options)=>{
    chamadas++;
    const req=JSON.parse(options.body);
-   const content=chamadas===3?{output:[{type:'web_search_call',action:{sources:[{title:'Outra tabela',url:'https://example.org/alternativa'}]}},{type:'message',content:[{type:'output_text',text:'Iodo 2 µg/100 g; ômega 3 não informado.'}]}]}:chamadas===4?{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({iodo_ug:{valor:2,url:'https://example.org/alternativa'},omega3_g:{valor:0,url:'https://inventada.example.org/dado'}})}]}]}:chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte: https://example.org/alimento. Valores pesquisados por 100 g.'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(structured)}]}]};
+   const content=chamadas===3?{output:[{type:'web_search_call',action:{sources:[{title:'Outra tabela',url:'https://example.org/alternativa'}]}},{type:'message',content:[{type:'output_text',text:'Iodo 2 µg/100 g; ômega 3 não informado.'}]}]}:chamadas===4?{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({iodo_ug:{valor:2,url:'https://example.org/alternativa'},omega3_g:{valor:0,url:'https://inventada.example.org/dado'}})}]}]}:chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence.map(f=>({title:f.titulo,url:f.url}))}},{type:'message',content:[{type:'output_text',text:'Fonte: https://example.org/alimento. Valores pesquisados por 100 g.'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(structured)}]}]};
    if(chamadas===1){assert.equal(req.tools[0].type,'web_search');assert.equal(req.tool_choice.type,'web_search');assert.match(req.instructions,/biotina/);assert.match(req.instructions,/FSANZ/);assert.match(req.instructions,/MEXT/);}
    if(chamadas===2){assert.equal(req.text.format.strict,true);assert.deepEqual(JSON.parse(req.input).fontesConsultadas,evidence);assert.match(JSON.parse(req.input).notasPesquisa,/Valores pesquisados/);}
    if(chamadas===3){assert.equal(req.tool_choice.type,'web_search');assert.deepEqual(JSON.parse(req.input).nutrientesFaltantes.map(n=>n.codigo),['iodo_ug','omega3_g']);}
@@ -56,7 +56,7 @@ test('fluxo IA com pesquisa complementar obrigatória e preservação de zero',a
 test('rejeita fontes inventadas pela etapa de estruturação',async()=>{
  const orig=global.fetch;const key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';let chamadas=0;
  try{
-  global.fetch=async()=>({ok:true,json:async()=>++chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,fontes:[{titulo:'Inventada',url:'https://example.net/inexistente'}]})}]}]}});
+  global.fetch=async()=>({ok:true,json:async()=>++chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence.map(f=>({title:f.titulo,url:f.url}))}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,fontes:[{titulo:'Inventada',url:'https://example.net/inexistente'}]})}]}]}});
   await assert.rejects(service.gerar({nome:'Exemplo'},catalog),/fonte consultada/);
  }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
 });
@@ -64,8 +64,32 @@ test('rejeita fontes inventadas pela etapa de estruturação',async()=>{
 test('não faz pesquisa adicional quando todos os micronutrientes já têm dados, inclusive zeros',async()=>{
  const orig=global.fetch;const key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';let chamadas=0;
  try{
-  global.fetch=async()=>({ok:true,json:async()=>++chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,micros:{vitamina_c_mg:0,iodo_ug:0,omega3_g:0}})}]}]}});
+  global.fetch=async()=>({ok:true,json:async()=>++chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence.map(f=>({title:f.titulo,url:f.url}))}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,micros:{vitamina_c_mg:0,iodo_ug:0,omega3_g:0}})}]}]}});
   const r=await service.gerar({nome:'Exemplo'},catalog);
   assert.equal(chamadas,2);assert.equal(r.micros.iodo_ug,0);
+ }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});
+
+test('timeout na busca complementar conserva os valores iniciais e informa a falha',async()=>{
+ const orig=global.fetch;const key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';let chamadas=0;
+ try{
+  global.fetch=async(_url,options)=>{
+   chamadas++;
+   if(chamadas===3)throw Object.assign(new Error('The operation was aborted due to timeout'),{name:'TimeoutError'});
+   const content=chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence.map(f=>({title:f.titulo,url:f.url}))}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(structured)}]}]};
+   return {ok:true,json:async()=>content};
+  };
+  const r=await service.gerar({nome:'Exemplo'},catalog);
+  assert.equal(chamadas,3);assert.equal(r.macros.kcal,115);
+  assert.equal(r.micros.vitamina_c_mg,0);assert.equal(r.micros.iodo_ug,null);
+  assert.equal(r.pesquisa_complementar.status,'falhou');
+  assert.match(r.observacoes,/não concluída/);
+ }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});
+test('timeout inicial informa a etapa em português sem fabricar dados',async()=>{
+ const orig=global.fetch;const key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';
+ try{
+  global.fetch=async()=>{throw Object.assign(new Error('The operation was aborted due to timeout'),{name:'TimeoutError'});};
+  await assert.rejects(service.gerar({nome:'Exemplo'},catalog),e=>e.status===504&&/pesquisa nutricional inicial/.test(e.message));
  }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
 });
