@@ -35,6 +35,27 @@ function parseNight(value) {
  }).sort((a,b)=>a.inicio-b.inicio || a.fim-b.fim);
  return {id:value.external_id,start,end,duration,score,sessions,stages};
 }
+// Intervalos adjacentes (fim == início) não são sobrepostos.
+const overlaps = (a,b) => a.start < a.end && b.start < b.end && a.start < b.end && b.start < a.end;
+async function saveNight(c, userId, n) {
+ const result=await c.query(
+  "INSERT INTO public.avn_sono_sessoes(usuario_id,origem,registro_externo_id,inicio,fim,duracao_min,pontuacao,sessoes_quantidade) VALUES($1,'samsung_health',$2,$3,$4,$5,$6,$7) ON CONFLICT(usuario_id,origem,registro_externo_id) DO UPDATE SET inicio=EXCLUDED.inicio,fim=EXCLUDED.fim,duracao_min=EXCLUDED.duracao_min,pontuacao=EXCLUDED.pontuacao,sessoes_quantidade=EXCLUDED.sessoes_quantidade,atualizado_em=NOW() RETURNING id,(xmax=0) AS inserido",
+  [userId,n.id,n.start,n.end,n.duration,n.score,n.sessions]
+ );
+ const savedId=result.rows[0].id;
+ // O registro recém-recebido é a versão de referência, mesmo com outro ID.
+ // ON DELETE CASCADE remove também as fases dos registros substituídos.
+ const replaced=await c.query(
+  "DELETE FROM public.avn_sono_sessoes WHERE usuario_id=$1 AND origem='samsung_health' AND id<>$2 AND inicio<$4 AND fim>$3 AND inicio<fim AND $3::timestamptz<$4::timestamptz",
+  [userId,savedId,n.start,n.end]
+ );
+ await c.query('DELETE FROM public.avn_sono_estagios WHERE sessao_id=$1',[savedId]);
+ for (let j=0;j<n.stages.length;j++) {
+  const x=n.stages[j];
+  await c.query('INSERT INTO public.avn_sono_estagios(sessao_id,posicao,tipo,inicio,fim) VALUES($1,$2,$3,$4,$5)',[savedId,j+1,x.tipo,x.inicio,x.fim]);
+ }
+ return {inserted:result.rows[0].inserido && replaced.rowCount===0,replaced:replaced.rowCount};
+}
 const handler = fn => async(req,res)=>{
  try {
   if (!req.avnm || req.avnm.watchOnly) throw bad('Dispositivo não autorizado.',403);
@@ -50,25 +71,25 @@ router.post('/sincronizar', handler(async(req,res)=>{
  if (!Array.isArray(values) || values.length<1 || values.length>30) throw bad('Envie de 1 a 30 noites por lote.');
  const nights=values.map(parseNight);
  if (new Set(nights.map(n=>n.id)).size!==nights.length) throw bad('Identificadores repetidos no mesmo lote.');
- const c=await pool.connect(); let inserted=0, updated=0;
+ // Sem ordem de revisão informada, um lote com noites sobrepostas é ambíguo.
+ for (let i=0;i<nights.length;i++) {
+  for (let j=i+1;j<nights.length;j++) {
+   if (overlaps(nights[i],nights[j])) throw bad('Períodos de sono sobrepostos no mesmo lote. Releia o Samsung Health.');
+  }
+ }
+ const c=await pool.connect(); let inserted=0, updated=0, replaced=0;
  try {
   await c.query('BEGIN');
+  // Serializa sincronizações concorrentes do mesmo usuário, inclusive novos IDs.
+  await c.query('SELECT id FROM public.avn_usuario WHERE id=$1 FOR UPDATE',[req.avnm.usuario_id]);
   for (const n of nights) {
-   const result=await c.query(
-    "INSERT INTO public.avn_sono_sessoes(usuario_id,origem,registro_externo_id,inicio,fim,duracao_min,pontuacao,sessoes_quantidade) VALUES($1,'samsung_health',$2,$3,$4,$5,$6,$7) ON CONFLICT(usuario_id,origem,registro_externo_id) DO UPDATE SET inicio=EXCLUDED.inicio,fim=EXCLUDED.fim,duracao_min=EXCLUDED.duracao_min,pontuacao=EXCLUDED.pontuacao,sessoes_quantidade=EXCLUDED.sessoes_quantidade,atualizado_em=NOW() RETURNING id,(xmax=0) AS inserido",
-    [req.avnm.usuario_id,n.id,n.start,n.end,n.duration,n.score,n.sessions]
-   );
-   const savedId=result.rows[0].id;
-   if (result.rows[0].inserido) inserted++; else updated++;
-   await c.query('DELETE FROM public.avn_sono_estagios WHERE sessao_id=$1',[savedId]);
-   for (let j=0;j<n.stages.length;j++) {
-    const x=n.stages[j];
-    await c.query('INSERT INTO public.avn_sono_estagios(sessao_id,posicao,tipo,inicio,fim) VALUES($1,$2,$3,$4,$5)',[savedId,j+1,x.tipo,x.inicio,x.fim]);
-   }
+   const saved=await saveNight(c,req.avnm.usuario_id,n);
+   if (saved.inserted) inserted++; else updated++;
+   replaced+=saved.replaced;
   }
   await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
- return res.set('Cache-Control','no-store').json({ok:true,recebidos:nights.length,inseridos:inserted,atualizados:updated});
+ return res.set('Cache-Control','no-store').json({ok:true,recebidos:nights.length,inseridos:inserted,atualizados:updated,substituidos:replaced});
 }));
 router.get('/', handler(async(req,res)=>{
  const limit=Math.max(1,Math.min(90,Number(req.query.limite)||30));
@@ -82,4 +103,6 @@ router.get('/', handler(async(req,res)=>{
 }));
 // Exportado apenas para testes unitários sem acesso ao banco. Não é rota HTTP.
 router._parseNight = parseNight;
+router._saveNight = saveNight;
+router._overlaps = overlaps;
 module.exports=router;
