@@ -117,3 +117,23 @@ test('lista vazia de referências não impede complementação de biotina',async
   assert.equal(r.vinculo_fontes,'nao_vinculado');assert.equal(r.fontes[0].url,'https://example.org/tabela');
  }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
 });
+
+test('referência AFCD recupera biotina faltante no peito de frango cozido, sem repetir busca',async()=>{
+ const orig=global.fetch,key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';
+ const cat=[{codigo:'vitamina_b7_ug',nome:'Biotina',unidade:'µg',categoria:'Vitaminas'}];
+ let chamadas=0;
+ try{
+  global.fetch=async()=>{chamadas++;if(chamadas>2)throw Error('busca adicional desnecessária');return {ok:true,json:async()=>chamadas===1?{output:[{type:'web_search_call',action:{sources:[{title:'Tabela',url:'https://example.org/alimento'}]}},{type:'message',content:[{type:'output_text',text:'Notas nutricionais'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,micros:{vitamina_b7_ug:null}})}]}]}};};
+  const r=await service.gerar({nome:'Peito de frango cozido'},cat);
+  assert.equal(chamadas,2);assert.equal(r.micros.vitamina_b7_ug,3.1);assert.equal(r.referencias_micronutrientes[0].codigo,'vitamina_b7_ug');assert.match(r.observacoes,/F002591/);
+ }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});
+test('referência não substitui valor existente nem extrapola preparo ou marca',()=>{
+ const {aplicarReferencias}=require('../src/services/avn/avn-nutricao-referencias.service');
+ const cat=[{codigo:'vitamina_b7_ug',unidade:'µg'}];
+ const aplicar=(food,valor=null)=>aplicarReferencias({micros:{vitamina_b7_ug:valor},fontes:[],observacoes:''},food,cat).micros.vitamina_b7_ug;
+ assert.equal(aplicar({nome:'Frango, peito, sem pele, cozido'}),3.1);
+ assert.equal(aplicar({nome:'Peito de frango',preparo:'cozido em água'}),3.1);
+ assert.equal(aplicar({nome:'Peito de frango cozido'},0),0);
+ for(const food of [{nome:'Peito de frango cru'},{nome:'Peito de frango'},{nome:'Peito de frango assado'},{nome:'Peito de frango cozido com pele'},{nome:'Peito de frango cozido',preparo:'air fryer'},{nome:'Peito de frango cozido',marca:'Marca'}])assert.equal(aplicar(food),null);
+});

@@ -1088,8 +1088,9 @@ function configurarIA(){
     const aviso=$('avisoConsultaIA'),complemento=d.pesquisa_complementar;
     const incompleta=complemento?.status==='falhou'||complemento?.status==='sem_fontes';
     const semVinculo=d.vinculo_fontes==='nao_vinculado';
-    aviso.hidden=!incompleta&&!semVinculo;
-    aviso.textContent=[semVinculo?'A composição inicial não está vinculada a uma fonte específica. Confira os valores estimados antes de salvar.':'',incompleta?'Pesquisa complementar não concluída ou sem fontes. Os dados já cadastrados sem novos valores foram preservados.':''].filter(Boolean).join(' ');
+    const referencias=(d.referencias_micronutrientes||[]).map(r=>r.descricao).filter(Boolean);
+    aviso.hidden=!incompleta&&!semVinculo&&!referencias.length;
+    aviso.textContent=[semVinculo?'A composição inicial não está vinculada a uma fonte específica. Confira os valores estimados antes de salvar.':'',incompleta?'Pesquisa complementar não concluída ou sem fontes. Os dados já cadastrados sem novos valores foram preservados.':'',...referencias].filter(Boolean).join(' ');
    }
    show('Dados de '+({taco:'TACO',usda_fdc:'USDA',ia_pesquisa:'IA'}[fonte]||fonte)+' preenchidos. '+(editando?'O alimento original continuará em edição. Confira os nutrientes e salve para atualizá-lo.':'Confira nome, preparo e nutrientes, depois clique em Salvar alimento.'));
    $('formAlimento').scrollIntoView({behavior:'smooth',block:'start'});

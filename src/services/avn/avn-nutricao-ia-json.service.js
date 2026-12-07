@@ -2,6 +2,7 @@
 // JSON nutricional dinamico. Fontes sao opcionais; valores sem fonte sao estimativas,
 // nunca evidencias laboratoriais. Nenhum dado e gravado sem confirmacao no frontend.
 const {auditar} = require('./avn-nutricao-auditoria.service');
+const {aplicarReferencias}=require('./avn-nutricao-referencias.service');
 const sharp = require('sharp');
 const OPENAI_URL = 'https://api.openai.com/v1/responses';
 const MACROS = [
@@ -262,6 +263,9 @@ async function gerar(foodInput,catalogue) {
  const inicial=normalize(parsed,food,catalogue,fontesPesquisa);
  inicial.vinculo_fontes=vinculadas?'vinculado':'nao_vinculado';
  if(!vinculadas)inicial.qualidade='Estimativas iniciais sem fonte específica vinculada; confirme os valores antes de salvar. A pesquisa complementar pode recuperar nutrientes com referência.';
+ // Recupera referências locais revisadas antes de consultar novamente a IA.
+ aplicarReferencias(inicial,food,catalogue);
+ if(inicial.referencias_micronutrientes?.length)inicial.alertas_validacao=auditar({nome:food.nome,macros:inicial.macros,micros:inicial.micros,fontes:inicial.fontes},{alegaFonte:true});
  // Uma falha externa na complementação não deve invalidar a pesquisa inicial.
  try{return await complementarMicros(inicial,food,catalogue,model);}
  catch(e){
