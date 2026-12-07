@@ -133,6 +133,7 @@ async function gerar(foodInput,catalogue) {
    'Forneça valores estimados somente quando houver base nutricional razoável para o alimento específico.',
    'Nunca preencha valores com falsa precisão nem invente nutrientes ou composição de marcas desconhecidas.',
    'Quando não souber com razoável segurança, preencha null, NÃO zero.',
+   'Quando a ausência do nutriente for conhecida com razoável segurança, retorne o número 0 (não null). Por exemplo, retinol preformado em uva-passa simples, sem fortificação, é zero; não confunda retinol com carotenoides ou vitamina A total. Não generalize zero para ingredientes adicionados ou alimentos fortificados.',
    'Números sem referência verificável são ESTIMATIVAS, não medições; descreva incertezas em observacoes.',
    'Se conhecer URLs reais de fontes aplicáveis, inclua-as em fontes; caso contrário, fontes deve ser [].',
    'Não invente URLs ou atribua a uma fonte valores que ela não apresenta.',

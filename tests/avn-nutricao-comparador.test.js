@@ -20,8 +20,8 @@ test('desconhecido não vira zero e zero verdadeiro permanece zero',()=>{
  assert.deepEqual(mod.celula(0,'mg'),{texto:'0 mg',desconhecido:false});
  assert.deepEqual(mod.celula(0.75,'g'),{texto:'0,75 g',desconhecido:false});
 });
-test('HTML apresenta três pesquisas e uma única tabela com quatro colunas',()=>{
- const html=fs.readFileSync(path.join(root,'views/avn/nutricao-alimentos.html'),'utf8');
+test('HTML de suplementos preserva três pesquisas e tabela comparativa',()=>{
+ const html=fs.readFileSync(path.join(root,'views/avn/nutricao-suplementos.html'),'utf8');
  for(const source of ['TACO','USDA','IA'])for(const prefix of ['usar','selecao'])assert.ok(html.includes('id="'+prefix+source+'"'));
  for(const id of ['resultadosTACO','resultadosUSDA','carregarIA','nutrientesComparacao'])assert.ok(html.includes('id="'+id+'"'));
  assert.equal((html.match(/id="nutrientesComparacao"/g)||[]).length,1);
@@ -93,4 +93,46 @@ test('importacao da IA em novo alimento continua sem ID e preenche o nome',()=>{
  assert.equal(field('alimentoNome').value,'Alimento novo');
  assert.equal(field('alimentoMarca').value,'Exemplo');
  assert.equal(field('alim_kcal').value,120);
+});
+
+test('alimentos usam consulta direta sem os três painéis',()=>{
+ const html=fs.readFileSync(path.join(root,'views/avn/nutricao-alimentos.html'),'utf8');
+ assert.ok(html.includes('data-consulta-direta="true"'));
+ for(const id of ['resultadosTACO','resultadosUSDA','carregarIA','usarIA','nutrientesComparacao'])assert.ok(!html.includes('id="'+id+'"'));
+});
+function consultaDiretaMock(send){
+ const nodes=new Map(),calls=[];
+ const field=id=>{
+  if(!nodes.has(id))nodes.set(id,{value:'',hidden:false,disabled:false,open:false,handlers:{},dataset:{},addEventListener(k,fn){this.handlers[k]=fn;},showModal(){this.open=true;},close(){this.open=false;},focus(){}});
+  return nodes.get(id);
+ };
+ field('modalConsultaIA').dataset.consultaDireta='true';
+ field('alimentoNome').value='Uva-passa';
+ const old=global.document;global.document={getElementById:field};
+ try{mod.iniciar({send,aplicar:(...args)=>calls.push(args)});}finally{global.document=old;}
+ return {field,calls};
+}
+test('IA inicia automaticamente, aplica zero e fecha sem selecionar fonte',async()=>{
+ const requests=[];
+ const data={macros:{kcal:299},micros:{retinol_ug:0}};
+ const {field,calls}=consultaDiretaMock(async(...args)=>{requests.push(args);return data;});
+ await field('consultarIA').handlers.click();
+ assert.deepEqual(requests,[['/consulta-ia/gerar-json','POST',{nome:'Uva-passa',marca:'',preparo:''}]]);
+ assert.deepEqual(calls,[[data,'ia_pesquisa']]);
+ assert.equal(field('modalConsultaIA').open,false);
+});
+test('consulta cancelada ignora resposta tardia',async()=>{
+ let resolve;const {field,calls}=consultaDiretaMock(()=>new Promise(r=>{resolve=r;}));
+ const request=field('consultarIA').handlers.click();
+ field('cancelarIA').handlers.click();
+ resolve({macros:{},micros:{}});await request;
+ assert.equal(calls.length,0);
+});
+test('erro de IA fica no modal e oferece nova tentativa',async()=>{
+ const {field,calls}=consultaDiretaMock(async()=>{throw Error('falhou');});
+ await field('consultarIA').handlers.click();
+ assert.equal(field('modalConsultaIA').open,true);
+ assert.match(field('statusIA').textContent,/falhou/);
+ assert.equal(field('pesquisarIA').hidden,false);
+ assert.equal(calls.length,0);
 });

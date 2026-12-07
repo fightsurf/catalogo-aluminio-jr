@@ -30,9 +30,50 @@
   return result;
  }
  function descricao(d){return String(d?.nome||d?.descricao||'').trim();}
+ function iniciarConsultaDireta({send,aplicar}){
+  const doc=document;
+  const $=id=>doc.getElementById(id);
+  const modal=$('modalConsultaIA'),status=$('statusIA'),retry=$('pesquisarIA');
+  let revision=0;
+  function fechar(){++revision;if(modal.open)modal.close();}
+  async function consultar(){
+   const nome=normalizarTermo($('alimentoNome').value);
+   if(nome.length<2){status.textContent='Informe o nome do alimento.';return;}
+   const marca=$('alimentoMarca').value.trim(),preparo=$('alimentoPreparo').value.trim();
+   const r=++revision;
+   retry.hidden=true;retry.disabled=true;
+   status.textContent='Pesquisando composição nutricional pela IA…';
+   try{
+    const result=await send('/consulta-ia/gerar-json','POST',{nome,marca,preparo});
+    if(r!==revision||!modal.open)return;
+    if(!result||!result.macros||!result.micros)throw Error('Resposta nutricional incompleta.');
+    aplicar(result,'ia_pesquisa');
+    fechar();
+   }catch(e){
+    if(r!==revision||!modal.open)return;
+    status.textContent='Erro na consulta: '+e.message;
+    retry.hidden=false;retry.disabled=false;
+   }
+  }
+  function abrir(){
+   const nomeField=$('alimentoNome');
+   if(normalizarTermo(nomeField.value).length<2){
+    nomeField.focus();if(typeof nomeField.reportValidity==='function')nomeField.reportValidity();return;
+   }
+   if(modal.open)return;
+   modal.showModal();return consultar();
+  }
+  $('consultarIA').addEventListener('click',abrir);
+  $('fecharIA').addEventListener('click',fechar);
+  $('cancelarIA').addEventListener('click',fechar);
+  retry.addEventListener('click',consultar);
+  modal.addEventListener('cancel',()=>{++revision;});
+  return {consultar,abrir,fechar};
+ }
  function iniciar({api,send,esc,MACROS,getMicros,aplicar}){
   const $=id=>document.getElementById(id);
   const modal=$('modalConsultaIA');if(!modal)throw Error('Modal comparativo não encontrado.');
+  if(modal.dataset?.consultaDireta==='true')return iniciarConsultaDireta({send,aplicar});
   const selected={taco:null,usda:null,ia:null};
   let revision=0,searchTimer=null,iaBusy=false,generated=null;
   let options={taco:[],usda:[]};
