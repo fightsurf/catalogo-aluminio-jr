@@ -700,6 +700,7 @@
         <div class="particao-resumo-item"><span>Pago no novo</span><strong id="particaoPagoNovo">R$ 0,00</strong></div>
       </div>
 
+      <div id="particaoErro" class="particao-aviso oculto" style="border-color:#fecaca; background:#fef2f2; color:#991b1b; overflow-wrap:anywhere;" role="alert" aria-atomic="true"></div>
       <div class="particao-acoes">
         <button id="btnCancelarParticao" class="btn btn-secondary" type="button">Cancelar</button>
         <button id="btnConfirmarParticao" class="btn btn-primary" type="button">Criar novo pedido</button>
@@ -812,6 +813,7 @@
     const btnFecharParticao = document.getElementById('btnFecharParticao');
     const btnCancelarParticao = document.getElementById('btnCancelarParticao');
     const btnConfirmarParticao = document.getElementById('btnConfirmarParticao');
+    const particaoErro = document.getElementById('particaoErro');
     const selectCarradaParticao = document.getElementById('selectCarradaParticao');
     const tbodyParticaoItens = document.getElementById('tbodyParticaoItens');
     const particaoIdentificacao = document.getElementById('particaoIdentificacao');
@@ -2608,6 +2610,12 @@
       ].join('');
     }
 
+    function mostrarErroParticao(texto = '') {
+      particaoErro.textContent = texto;
+      particaoErro.classList.toggle('oculto', !texto);
+      if (texto) particaoErro.scrollIntoView({ block: 'nearest' });
+    }
+
     async function abrirModalParticao() {
       if (!pedidoCarregado?.idMestre || particaoEmAndamento) {
         return;
@@ -2645,6 +2653,7 @@
         });
 
         atualizarResumoParticao();
+        mostrarErroParticao();
         modalParticao.classList.remove('oculto');
         document.body.style.overflow = 'hidden';
         setMensagem('Escolha os itens e a carrada do novo pedido.');
@@ -2659,14 +2668,20 @@
       document.body.style.overflow = '';
       tbodyParticaoItens.innerHTML = '';
       selectCarradaParticao.innerHTML = '';
+      mostrarErroParticao();
     }
 
     async function confirmarParticaoPedido() {
-      if (!pedidoCarregado?.idMestre || particaoEmAndamento) return;
+      if (particaoEmAndamento) return;
+      mostrarErroParticao();
+      if (!pedidoCarregado?.idMestre) {
+        mostrarErroParticao('Não foi possível identificar o pedido original.');
+        return;
+      }
 
       const codigoCarrada = Number(selectCarradaParticao.value || 0);
       if (!Number.isInteger(codigoCarrada) || codigoCarrada <= 0) {
-        setMensagem('Selecione a carrada do novo pedido.', true);
+        mostrarErroParticao('Selecione a carrada do novo pedido.');
         return;
       }
 
@@ -2675,7 +2690,7 @@
         linha.quantidade < 0 || linha.quantidade > linha.quantidadeDisponivel + 0.000001
       ));
       if (invalidas.length) {
-        setMensagem('Existe uma quantidade inválida na divisão.', true);
+        mostrarErroParticao('Existe uma quantidade inválida na divisão.');
         return;
       }
 
@@ -2687,14 +2702,14 @@
         }));
 
       if (!itens.length) {
-        setMensagem('Informe ao menos uma quantidade para o novo pedido.', true);
+        mostrarErroParticao('Informe ao menos uma quantidade para o novo pedido.');
         return;
       }
 
       const quantidadeTotalAtual = linhas.reduce((acc, linha) => acc + linha.quantidadeDisponivel, 0);
       const quantidadeTotalMovida = linhas.reduce((acc, linha) => acc + Math.max(linha.quantidade, 0), 0);
       if (quantidadeTotalMovida >= quantidadeTotalAtual - 0.000001) {
-        setMensagem('O pedido original precisa permanecer com ao menos um item.', true);
+        mostrarErroParticao('O pedido original precisa permanecer com ao menos um item.');
         return;
       }
 
@@ -2737,7 +2752,11 @@
           avisos.length > 0
         );
       } catch (error) {
-        setMensagem(error.message || 'Erro ao dividir o pedido.', true);
+        if (modalParticao.classList.contains('oculto')) {
+          setMensagem('Pedido dividido, mas não foi possível atualizar a tela: ' + (error.message || 'Erro desconhecido.'), true);
+        } else {
+          mostrarErroParticao(error.message || 'Erro ao dividir o pedido.');
+        }
       } finally {
         particaoEmAndamento = false;
         btnConfirmarParticao.disabled = false;
