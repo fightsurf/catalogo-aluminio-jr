@@ -34,20 +34,22 @@ test('não envia dados pessoais na validação da consulta',()=>{
  const food=service.validateInput({nome:'Arroz branco',preparo:'cozido',marca:'Marca',usuarioId:123,sexo:'masculino'},catalog);
  assert.deepEqual(food,{nome:'Arroz branco',preparo:'cozido',marca:'Marca'});
 });
-test('fluxo IA com simulação das duas chamadas externas',async()=>{
+test('fluxo IA com pesquisa complementar obrigatória e preservação de zero',async()=>{
  const orig=global.fetch;const key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';
  let chamadas=0;
  try{
   global.fetch=async(_url,options)=>{
    chamadas++;
    const req=JSON.parse(options.body);
-   const content=chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte: https://example.org/alimento. Valores pesquisados por 100 g.'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(structured)}]}]};
+   const content=chamadas===3?{output:[{type:'web_search_call',action:{sources:[{title:'Outra tabela',url:'https://example.org/alternativa'}]}},{type:'message',content:[{type:'output_text',text:'Iodo 2 µg/100 g; ômega 3 não informado.'}]}]}:chamadas===4?{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({iodo_ug:{valor:2,url:'https://example.org/alternativa'},omega3_g:{valor:0,url:'https://inventada.example.org/dado'}})}]}]}:chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte: https://example.org/alimento. Valores pesquisados por 100 g.'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(structured)}]}]};
    if(chamadas===1){assert.equal(req.tools[0].type,'web_search');assert.equal(req.tool_choice.type,'web_search');assert.match(req.instructions,/biotina/);assert.match(req.instructions,/FSANZ/);assert.match(req.instructions,/MEXT/);}
    if(chamadas===2){assert.equal(req.text.format.strict,true);assert.deepEqual(JSON.parse(req.input).fontesConsultadas,evidence);assert.match(JSON.parse(req.input).notasPesquisa,/Valores pesquisados/);}
+   if(chamadas===3){assert.equal(req.tool_choice.type,'web_search');assert.deepEqual(JSON.parse(req.input).nutrientesFaltantes.map(n=>n.codigo),['iodo_ug','omega3_g']);}
+   if(chamadas===4){assert.deepEqual(req.text.format.schema.required,['iodo_ug','omega3_g']);}
    return {ok:true,json:async()=>content};
   };
   const r=await service.gerar({nome:'Exemplo',preparo:'cozido'},catalog);
-  assert.equal(chamadas,2);assert.equal(r.macros.kcal,115);assert.equal(r.micros.iodo_ug,null);
+  assert.equal(chamadas,4);assert.equal(r.macros.kcal,115);assert.equal(r.micros.iodo_ug,2);assert.equal(r.micros.omega3_g,null);assert.equal(r.micros.vitamina_c_mg,0);assert.equal(r.fontes[0].url,'https://example.org/alternativa');
  }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
 });
 
@@ -56,5 +58,14 @@ test('rejeita fontes inventadas pela etapa de estruturação',async()=>{
  try{
   global.fetch=async()=>({ok:true,json:async()=>++chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,fontes:[{titulo:'Inventada',url:'https://example.net/inexistente'}]})}]}]}});
   await assert.rejects(service.gerar({nome:'Exemplo'},catalog),/fonte consultada/);
+ }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});
+
+test('não faz pesquisa adicional quando todos os micronutrientes já têm dados, inclusive zeros',async()=>{
+ const orig=global.fetch;const key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';let chamadas=0;
+ try{
+  global.fetch=async()=>({ok:true,json:async()=>++chamadas===1?{output:[{type:'web_search_call',action:{sources:evidence}},{type:'message',content:[{type:'output_text',text:'Fonte consultada'}]}]}:{output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,micros:{vitamina_c_mg:0,iodo_ug:0,omega3_g:0}})}]}]}});
+  const r=await service.gerar({nome:'Exemplo'},catalog);
+  assert.equal(chamadas,2);assert.equal(r.micros.iodo_ug,0);
  }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
 });
