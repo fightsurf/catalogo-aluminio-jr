@@ -17,6 +17,10 @@ function cargaParaSessao(item) {
   carga_kg:unidade==='kg'?item.ultima_carga_kg:null,
   carga_placas:unidade==='placas'?item.ultima_carga_placas:null};
 }
+function nomeComCarga(nome,item){
+ const x=cargaParaSessao(item||{}),placas=x.carga_unidade==='placas',valor=placas?x.carga_placas:x.carga_kg;
+ return valor===null||valor===undefined||valor===''?nome:nome+' ('+valor+' '+(placas?'placas':'kg')+')';
+}
 const isAnimated = url => typeof url==='string' && /^\/avn\/sistema\/midias\/[a-z0-9-]+\/frame-1\.svg$/.test(url);
 const isPngAnimated = url => typeof url==='string' && /^\/avn\/sistema\/midias\/[a-z0-9-]+\/frame-1\.png$/.test(url);
 let frame=1;
@@ -411,7 +415,7 @@ function duplaPreparar(){
  const card=(x,k)=>{
   const p=pares.get(k),interno=vinculados.has(k);
   const acao=interno?'<button type="button" class="btn avn-dupla-vinculo avn-dupla-desvincular" data-desvincular="'+k+'">Desvincular</button>':x.circuito_tempo_seg?'<button type="button" class="btn avn-dupla-vinculo" data-tornar="'+k+'" '+(destinos(k).length?'':'disabled title="Remova o paralelo existente ou escolha um circuito com outro exercício livre"')+'>Tornar paralelo</button>':'';
-  return '<article class="avn-dupla-card"><div class="avn-dupla-card-pares"><button class="btn avn-dupla-escolha" type="button" data-par="'+k+'" title="'+esc(nome(x))+'" aria-label="'+esc('Escolher exercício paralelo para '+nome(x))+'">'+imagem(x)+'<span>'+esc(nome(x))+'</span></button><button type="button" class="btn avn-dupla-escolha'+(p?' tem-par':'')+'" data-par="'+k+'" title="'+esc(p?nome(p):'Escolher paralelo')+'">'+(p?imagem(p)+'<span>'+esc(nome(p))+'</span>':'<span class="avn-dupla-mais">+</span><span>Paralelo</span>')+'</button>'+ (p&&!interno?'<button type="button" class="btn danger avn-dupla-remover" data-remover="'+k+'" aria-label="Remover paralelo">×</button>':'')+'</div><div class="avn-dupla-card-info">'+(x.circuito_tempo_seg?'<small>'+x.circuito_tempo_seg+' s</small>':'<small>'+webSerieTotal(x)+' × '+esc(x.repeticoes)+'</small><label>Tempo (s)<input data-tempo="'+k+'" type="number" min="1" max="3600" step="1" value="'+esc(tempos.get(k))+'"></label>')+acao+'</div></article>';
+  return '<article class="avn-dupla-card"><div class="avn-dupla-card-pares"><button class="btn avn-dupla-escolha" type="button" data-par="'+k+'" title="'+esc(nome(x))+'" aria-label="'+esc('Escolher exercício paralelo para '+nome(x))+'">'+imagem(x)+'<span>'+esc(nomeComCarga(nome(x),x))+'</span></button><button type="button" class="btn avn-dupla-escolha'+(p?' tem-par':'')+'" data-par="'+k+'" title="'+esc(p?nome(p):'Escolher paralelo')+'">'+(p?imagem(p)+'<span>'+esc(nomeComCarga(nome(p),p))+'</span>':'<span class="avn-dupla-mais">+</span><span>Paralelo</span>')+'</button>'+ (p&&!interno?'<button type="button" class="btn danger avn-dupla-remover" data-remover="'+k+'" aria-label="Remover paralelo">×</button>':'')+'</div><div class="avn-dupla-card-info">'+(x.circuito_tempo_seg?'<small>'+x.circuito_tempo_seg+' s</small>':'<small>'+webSerieTotal(x)+' × '+esc(x.repeticoes)+'</small><label>Tempo (s)<input data-tempo="'+k+'" type="number" min="1" max="3600" step="1" value="'+esc(tempos.get(k))+'"></label>')+acao+'</div></article>';
  };
  function biblioteca(k){
   if(preparando||vinculados.has(k))return;
@@ -515,7 +519,7 @@ function duplaExecutar(etapas,nomes,preparo,contexto){
  m.addEventListener('cancel',e=>{e.preventDefault();cancelar();});
  function render(){
   const e=etapas[indice],x=e.original;
-  const painel=(p,i)=>'<div class="avn-dupla-painel"><strong>'+esc(nomes[i])+'</strong><div class="avn-dupla-foto">'+media({...p,nome:nome(p)},true)+'</div><b>'+esc(nome(p))+'</b></div>';
+  const painel=(p,i)=>'<div class="avn-dupla-painel"><strong>'+esc(nomes[i])+'</strong><div class="avn-dupla-foto">'+media({...p,nome:nome(p)},true)+'</div><b>'+esc(nomeComCarga(nome(p),p))+'</b></div>';
   m.innerHTML='<header class="avn-dupla-top"><strong>Treino em dupla · '+(indice+1)+'/'+etapas.length+'</strong><span>'+esc(x.circuito_nome||'Exercício avulso')+(x.circuito_tempo_seg?' · Volta '+x.circuito_volta+' de '+x.circuito_voltas:' · Série '+e.serie+' de '+webSerieTotal(x))+' · '+(e.invertido?'Inversão':'Primeira posição')+'</span></header><div class="avn-dupla-paineis">'+painel(e.a,0)+painel(e.b,1)+'</div><div class="avn-dupla-clock"><span>'+(pausa!==null?'PAUSADO':fase==='preparo'?'PREPARAÇÃO INICIAL':fase==='descanso'?'DESCANSO · próximos exercícios':'EXERCÍCIO')+'</span><strong role="timer" id="duplaRelogio">'+webFormato(Math.ceil(restante()/1000))+'</strong></div><footer class="avn-dupla-acoes"><button class="btn" type="button" data-anterior '+(indice===0||fase==='preparo'||pausa!==null?'disabled':'')+'>← Anterior</button><button class="btn" type="button" data-proximo '+(indice===etapas.length-1||fase==='preparo'||pausa!==null?'disabled':'')+'>Próximo →</button><button class="btn" type="button" data-pausa>'+(pausa!==null?'Continuar':'Pausar')+'</button><button class="btn" type="button" data-avancar '+(pausa!==null?'disabled':'')+'>'+(fase==='exercicio'?'Concluir etapa':fase==='descanso'?'Encerrar descanso':'Iniciar agora')+'</button><button class="btn" type="button" data-finalizar>Finalizar e salvar</button><button class="btn danger" type="button" data-cancelar>Cancelar</button></footer>';
   m.querySelector('[data-pausa]').onclick=()=>{if(pausa!==null){ate=Date.now()+pausa;pausa=null;webIniciarAudio();}else{pausa=restante();webSilenciarAudio();}render();};
   m.querySelector('[data-anterior]').onclick=()=>moverEtapa(-1);
@@ -1207,7 +1211,7 @@ async function carregarTreino(id){
 function webCircuitoPreview(bloco,ordem){
  const ids=webIdsCircuito(bloco),voltas=webNumero(bloco.voltas,1,1,999),tempo=webNumero(bloco.tempo,45,1,999);
  const imagens=ids.map((id,pos)=>{const ex=state.exercicios.find(x=>Number(x.id)===id)||{nome:buscarNome(id)};
-  return '<figure class="web-plan-circuit-exercise" title="'+esc(ex.nome)+'"><div class="web-plan-circuit-image">'+media(ex,true)+'</div><figcaption><span>'+(pos+1)+'.</span> '+esc(ex.nome)+'</figcaption></figure>';}).join('');
+  return '<figure class="web-plan-circuit-exercise" title="'+esc(ex.nome)+'"><div class="web-plan-circuit-image">'+media(ex,true)+'</div><figcaption><span>'+(pos+1)+'.</span> '+esc(nomeComCarga(ex.nome,state.treino?.dias?.find(d=>Number(d.dia_semana)===Number(state.treinoDia))?.exercicios?.find(x=>Number(x.exercicio_id)===id)))+'</figcaption></figure>';}).join('');
  return '<section class="web-plan-circuit" data-circuito-preview="'+ordem+'"><header><small>CIRCUITO · BLOCO '+(ordem+1)+'</small><h3>'+esc(bloco.nome||'Circuito')+'</h3></header><p class="web-plan-circuit-summary">'+voltas+' volta'+(voltas===1?'':'s')+' · '+ids.length+' exercício'+(ids.length===1?'':'s')+' · '+tempo+' s por exercício</p><dl class="web-plan-circuit-times"><div><dt>Entre exercícios</dt><dd>'+webNumero(bloco.descanso,0,0,3600)+' s</dd></div><div><dt>Entre voltas</dt><dd>'+webNumero(bloco.entreVoltas,0,0,3600)+' s</dd></div><div><dt>Entre circuitos</dt><dd>'+webNumero(bloco.apos,0,0,3600)+' s</dd></div></dl><div class="web-plan-circuit-exercises">'+imagens+'</div></section>';
 }
 function renderTreinoItens(){
