@@ -2593,8 +2593,12 @@
     }
 
     function montarOpcoesCarradaParticao() {
-      const codigoAtual = String(pedidoCarregado?.carradaAtual?.codigo || '');
-      const disponiveis = carradasCache.filter((carrada) => String(carrada?.codigo || '') !== codigoAtual);
+      const atual = pedidoCarregado?.carradaAtual;
+      const codigoAtual = String(atual?.codigo || '');
+      const disponiveis = [...carradasCache];
+      if (codigoAtual && !disponiveis.some((carrada) => String(carrada?.codigo || '') === codigoAtual)) {
+        disponiveis.unshift(atual);
+      }
 
       return [
         '<option value="">Selecione a nova carrada...</option>',

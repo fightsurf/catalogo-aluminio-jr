@@ -1350,11 +1350,6 @@ async function particionarPedido(idMestre, payload = {}) {
       throw new Error('Carrada selecionada não encontrada.');
     }
 
-    const carradaAtual = await buscarCarradaAtualDoPedido(original.numero, tx);
-    if (Number(carradaAtual?.codigo || 0) === Number(codigoCarrada)) {
-      throw new Error('Selecione uma carrada diferente da carrada atual.');
-    }
-
     const itensOriginais = await buscarItensPedido(id, tx);
     const porSaidaItem = new Map(
       itensOriginais.map((item) => [Number(item.saidaItem), item])
