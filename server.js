@@ -239,6 +239,8 @@ app.use('/api/admin/migracao-fornecedores', requireAuth, require('./src/routes/f
 app.get('/admin-fornecedores/migracao', requireAuth, (_req,res)=>res.sendFile(path.join(__dirname,'views/fornecedor/migracao.html')));
 // Compras de insumos: APIs privadas, incluindo upload efêmero de fotos.
 app.use('/api/compras', requireAuth, require('./src/routes/compras/compras.routes'));
+// Prévia fiscal: sessão antes do upload, sem gravação ou transmissão de NF-e.
+app.use('/api/fiscal/nfe', requireAuth, require('./src/routes/fiscal/nfe.routes'));
 app.use('/api/volume', volumeRoutes);
 app.use('/api/admin-volume', adminVolumeRoutes);
 app.use('/api/prestacoes', prestacaoContasRoutes);
@@ -447,6 +449,11 @@ app.get('/admin-funcionarios', (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'funcionario', 'admin-funcionario.html'));
 });
 
+// NF-e: leitura de XML para preparação do emissor próprio.
+app.get('/fiscal/nfe', requireAuth, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'views', 'fiscal', 'nfe.html'));
+});
 // 🔥 COMPRAS DE INSUMOS
 app.get('/compras', requireAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'compras', 'index.html'));

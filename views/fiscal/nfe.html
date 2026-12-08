@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Conferir XML de NF-e | Alumínio JR</title>
+  <link rel="stylesheet" href="/css/fiscal-nfe.css">
+  <script src="/js/fiscal-nfe.js" defer></script>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div>
+        <span class="eyebrow">ALUMÍNIO JR / FISCAL</span>
+        <h1>Conferir XML de NF-e</h1>
+        <p>Dados e impostos de notas já emitidas para preparar o emissor próprio.</p>
+      </div>
+      <a class="back" href="/sistema">Voltar ao sistema</a>
+    </header>
+
+    <section class="card upload-card" aria-labelledby="upload-title">
+      <div>
+        <h2 id="upload-title">Selecione uma nota de venda</h2>
+        <p>Envie o XML da NF-e. Esta etapa apenas analisa o arquivo: não salva, altera ou emite notas.</p>
+      </div>
+      <form id="formXml">
+        <label for="arquivo">Arquivo XML <span class="muted">(até 5 MB)</span></label>
+        <input id="arquivo" name="arquivo" type="file" accept=".xml,application/xml,text/xml" required aria-describedby="file-help">
+        <p class="hint" id="file-help">Escolha o arquivo XML original. O PDF do DANFE não contém todos os dados fiscais.</p>
+        <div class="actions">
+          <button id="analisar" class="button primary" type="submit">Analisar XML</button>
+          <button id="limpar" class="button secondary" type="button">Limpar análise</button>
+        </div>
+      </form>
+    </section>
+    <div id="mensagem" class="message" role="status" aria-live="polite" hidden></div>
+
+    <div id="resultado" hidden>
+      <section class="card" aria-labelledby="note-title">
+        <div class="section-heading">
+          <div><span class="eyebrow">DADOS DO ARQUIVO</span><h2 id="note-title">Nota fiscal</h2></div>
+          <span class="pill" id="ambiente"></span>
+        </div>
+        <div id="resumoNota" class="summary-grid"></div>
+        <dl id="identificacao" class="data-grid"></dl>
+        <div class="protocol-box"><strong id="protocoloTitulo"></strong><p id="protocoloDetalhe"></p></div>
+        <p class="hint">O protocolo é o que está registrado no arquivo. A situação atual na SEFAZ e a assinatura digital não foram verificadas.</p>
+      </section>
+
+      <section class="card" aria-labelledby="checks-title">
+        <div class="section-heading"><h2 id="checks-title">Conferências e pontos para revisar</h2><span class="muted" id="resumoVerificacoes"></span></div>
+        <ul id="verificacoesPendentes" class="checks"></ul>
+        <details id="conferenciasConcluidas" class="details-block">
+          <summary id="tituloConferencias">Conferências concluídas</summary>
+          <ul id="verificacoesConferem" class="checks"></ul>
+        </details>
+      </section>
+
+      <section class="parties-grid" aria-label="Emitente e destinatário">
+        <article class="card"><h2>Emitente</h2><dl id="emitente" class="data-grid"></dl></article>
+        <article class="card"><h2>Destinatário</h2><dl id="destinatario" class="data-grid"></dl></article>
+      </section>
+
+      <section aria-labelledby="items-title">
+        <div class="section-heading"><h2 id="items-title">Produtos e impostos informados</h2><span class="muted" id="quantidadeItens"></span></div>
+        <p class="section-note">Os códigos e valores abaixo foram lidos desta nota. Eles não configuram automaticamente os impostos das próximas vendas.</p>
+        <div id="itens"></div>
+      </section>
+
+      <section class="card" aria-labelledby="totals-title">
+        <h2 id="totals-title">Totais informados no XML</h2>
+        <dl id="totais" class="data-grid"></dl>
+        <p class="hint">O valor aproximado dos tributos é uma informação da nota; não é somado novamente ao total a pagar.</p>
+      </section>
+
+      <section class="card" aria-labelledby="extra-title">
+        <h2 id="extra-title">Pagamento, transporte e observações</h2>
+        <div id="complementos"></div>
+      </section>
+
+      <section class="card" aria-labelledby="limits-title">
+        <h2 id="limits-title">Alcance desta análise</h2>
+        <p>Esta prévia extrai os dados e faz conferências locais. Não valida o enquadramento tributário, o schema oficial ou a assinatura digital e não consulta a SEFAZ. A emissão de notas continua indisponível nesta etapa.</p>
+        <details class="details-block">
+          <summary>Ver todos os campos extraídos</summary>
+          <pre id="dadosExtraidos" class="raw-data"></pre>
+        </details>
+      </section>
+    </div>
+    <noscript><p class="message error">Ative o JavaScript do navegador para analisar o XML.</p></noscript>
+  </main>
+</body>
+</html>
