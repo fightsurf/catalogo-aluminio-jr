@@ -80,6 +80,7 @@
     form.setAttribute('aria-busy', String(active));
   }
   function limparResultado() {
+    window.dispatchEvent(new CustomEvent('fiscal:xml-limpo'));
     resultado.hidden = true;
     for (const id of ['resumoNota', 'identificacao', 'emitente', 'destinatario', 'verificacoesPendentes',
       'verificacoesConferem', 'itens', 'totais', 'complementos', 'dadosExtraidos']) byId(id).replaceChildren();
@@ -275,6 +276,7 @@
     mostrarComplementos(a);
     byId('dadosExtraidos').textContent = JSON.stringify(a, null, 2);
     resultado.hidden = false;
+    window.dispatchEvent(new CustomEvent('fiscal:xml-analisado', { detail: a }));
   }
 
   arquivo.addEventListener('change', () => { limparResultado(); informar(''); });

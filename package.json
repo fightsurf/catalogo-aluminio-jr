@@ -20,5 +20,9 @@
     "@bryllim/workout-guide": "1.0.0",
     "cheerio": "1.0.0",
     "sax": "1.6.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "jsdom": "26.1.0"
   }
 }

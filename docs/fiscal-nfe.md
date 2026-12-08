@@ -1,6 +1,12 @@
-# NF-e: primeira etapa do emissor próprio
+# NF-e: análise de XML e preparação do emissor próprio
 
 ## Entrega atual
+
+A página permite analisar uma NF-e de referência, salvar o cadastro fiscal
+da empresa e vincular explicitamente os itens do XML aos produtos do catálogo.
+A preparação é persistente e autenticada. A emissão continua indisponível.
+
+### Análise do XML em memória
 
 A página autenticada `/fiscal/nfe` recebe uma NF-e modelo 55, leiaute 4.00,
 em XML UTF-8 (`NFe` ou `nfeProc`). O endpoint é
@@ -25,6 +31,89 @@ Essas conferências são diagnósticas. Uma diferença exata de centavos não
 equivale, por si só, à rejeição do documento pela SEFAZ. Campos ausentes não
 são apresentados como valores zero.
 
+### Cadastro do emitente e vínculos dos produtos
+
+O emitente pode ser preenchido manualmente ou pelo botão que copia os dados
+da referência. Analisar o XML ou preencher o formulário não salva o cadastro;
+a gravação exige a ação de salvar. O CNPJ é obrigatório e deve ter formato e
+DV válidos, numérico ou alfanumérico. Essa validação não consulta a situação
+cadastral ou o credenciamento da empresa. Os demais campos podem permanecer
+incompletos no rascunho, com as pendências visíveis.
+
+O servidor fixa `ambiente = '2'` e `status = 'rascunho'`. Série, número inicial
+de homologação, regime de IBS/CBS e início de vigência são informações
+explícitas do cadastro. O preenchimento a partir do XML preserva esses campos
+e não infere seus valores pela nota de referência.
+
+Cada `cProd` é associado por seleção explícita a um produto existente e ativo.
+A pesquisa aceita nome ou ID e mostra `item_legado` quando disponível. O código
+externo preserva zeros e maiúsculas/minúsculas; não é interpretado como ID do
+banco nem convertido automaticamente em código do legado. A gravação revalida
+o produto, o CNPJ e a versão do emitente. Na tela, o CNPJ do XML deve coincidir
+com o cadastro salvo, e a empresa não pode ter edição pendente no formulário.
+
+O vínculo guarda apenas um perfil **observado**: descrição, NCM, CEST, origem,
+unidades, GTIN, CFOP, CSOSN/CST, enquadramento do IPI, classificação e percentuais
+de IBS/CBS, contexto de CRT, UFs, data e SHA-256 da fonte. O estado permanece
+`pendente_revisao`; guardar esses dados não aprova sua aplicação em outra venda.
+Preços, quantidades, destinatários, pagamentos e o XML completo não são gravados
+no vínculo. Limpar ou trocar o XML preserva os cadastros já salvos.
+
+## Persistência e controle de edição
+
+O SQL `db/sql/20261208_fiscal_preparacao.sql` cria três tabelas próprias:
+
+| Tabela | Conteúdo |
+| --- | --- |
+| `fiscal_preparacao_emitente` | Um emitente (`id = 1`), seus dados, ambiente, estado, versão e autoria. |
+| `fiscal_preparacao_vinculos` | Associação única por emitente e código externo, CNPJ, produto e perfil observado. |
+| `fiscal_preparacao_historico` | Cópia de cada versão salva, com tipo, entidade, autor da sessão e data. |
+
+A estrutura é criada sob demanda no primeiro acesso à preparação ou gravação,
+com DDL em transação e bloqueio consultivo. Importar o router não abre conexão
+nem executa a migração. A busca de produtos consulta diretamente o catálogo,
+sem executar migrações de outro módulo.
+
+Cadastro e histórico são gravados na mesma transação: uma falha no histórico
+desfaz a alteração. A autoria vem da sessão administrativa. Cada gravação exige
+`versao`: `0` para criar e a versão lida para atualizar. O servidor incrementa
+a versão salva; versões antigas retornam HTTP `409`, sem sobrescrever o registro.
+O vínculo também exige `emitenteVersao` e `emitenteCnpj` atuais. A troca de CNPJ
+é bloqueada enquanto houver vínculos. Em conflito, a tela preserva a edição e
+mostra as mudanças salvas ao recarregar, para comparação antes de salvar novamente.
+
+A referência ao produto usa `ON DELETE SET NULL`. Excluir um produto preserva
+o vínculo e seu perfil, com `produtoId = null` e `produtoDisponivel = false`.
+Produtos inativos também ficam indisponíveis e geram pendência de nova seleção.
+As cópias históricas conservam o ID existente no momento de cada gravação.
+A preparação não modifica produtos, pedidos, estoque, financeiro ou a ponte
+do legado, nem impede a exclusão de um produto no catálogo.
+
+## Contrato resumido da API
+
+Base: `/api/fiscal/nfe/preparacao`. Todas as rotas exigem sessão administrativa.
+As respostas do módulo usam `Cache-Control: no-store`.
+
+| Método e caminho | Entrada | Resposta de sucesso |
+| --- | --- | --- |
+| `GET /` | Sem corpo. | `{ ok, emitente, vinculos, limites, pendencias }`; o emitente pode ser `null`. |
+| `PUT /emitente` | `{ versao, dados }`, com `dados.cnpj` obrigatório. | `{ ok: true, emitente }`, com nova versão, ambiente `2` e estado `rascunho`. |
+| `GET /produtos?busca=...` | Nome com ao menos dois caracteres ou ID; máximo de 80 caracteres. | `{ ok: true, produtos }`, até 30 produtos ativos com `id`, `nome` e `itemLegado`. |
+| `PUT /vinculos/:codigoExterno` | `{ versao, emitenteVersao, emitenteCnpj, produtoId, perfil }`; codificar o código da URL com `encodeURIComponent`. | `{ ok: true, vinculo }`, com nova versão, perfil observado, disponibilidade do produto e estado `pendente_revisao`. |
+
+As gravações exigem JSON e `X-Fiscal-Request: 1`. Quando `Origin` está presente,
+deve corresponder à origem do aplicativo; `Sec-Fetch-Site: cross-site` é
+rejeitado. Clientes API autenticados podem omitir `Origin`, mantendo JSON e
+o cabeçalho próprio. Campos desconhecidos são rejeitados, inclusive em objetos
+aninhados: certificado, senha, token, ambiente, status e autor não são aceitos.
+Códigos e percentuais são texto; versões e `produtoId` são inteiros.
+
+Validação retorna `400`; ausência de sessão, `401`; origem/cabeçalho incorreto,
+`403`; formato diferente de JSON, `415`. Conflitos de versão ou emitente retornam
+`409`, com código e orientação. Erros internos retornam `500` com mensagem
+genérica, sem SQL ou stack. O erro controlado do módulo tem o formato
+`{ ok: false, erro, codigo }`; a autenticação usa o middleware compartilhado.
+
 ## Limites desta etapa
 
 - A presença de `cStat=100` é informação do arquivo, sem consulta da situação
@@ -35,8 +124,9 @@ são apresentados como valores zero.
   a próxima numeração ou a ligação com um pedido interno.
 - Os valores não são uma apuração de DAS nem autorização para repetir a
   classificação tributária em outras operações.
-- Não há gravação de notas, produtos, impostos, estoque, financeiro ou pedidos;
-  também não há transmissão, cancelamento, assinatura ou emissão.
+- A persistência abrange a preparação e seu histórico. O XML original não é
+  armazenado. Não há nota gerada, upload de certificado, assinatura, transmissão,
+  consulta à SEFAZ, cancelamento, DANFE ou emissão.
 - XMLs, chaves, certificados e dados de clientes reais não fazem parte dos
   testes nem devem ser adicionados ao repositório.
 
@@ -52,8 +142,9 @@ datadas de 2026. Ele solicita revisão porque a LC 214/2025, art. 348, III, c,
 exclui operações dos optantes pelo Simples das alíquotas de transição de 2026.
 O aviso não altera o XML nem declara a nota inválida.
 
-O indicador de intermediador e o responsável técnico são preservados como
-dados do emissor de origem, sem assumir que devam ser usados no novo emissor.
+O indicador de intermediador e o responsável técnico são preservados na análise
+como dados do emissor de origem. Eles não são copiados automaticamente para
+o cadastro da empresa ou o perfil dos produtos.
 
 Referências oficiais consultadas em 08/12/2026:
 
@@ -62,35 +153,52 @@ Referências oficiais consultadas em 08/12/2026:
 - [LC 214/2025 atualizada](https://www2.camara.leg.br/legin/fed/leicom/2025/leicomplementar-214-16-janeiro-2025-796905-normaatualizada-pl.html).
 - [Ajuste SINIEF 7/05](https://www.confaz.fazenda.gov.br/legislacao/ajustes/2005/AJ007_05), cláusula quarta, § 3º.
 - [Notas técnicas e schemas na SVRS](https://dfe-portal.svrs.rs.gov.br/NFe/Documentos).
+- [Requisitos de emissão na Paraíba](https://sefaz.pb.gov.br/e-fisco/97-nf-e/1428-requisitos-basicos-para-emissao-de-nf-e-na-pb).
+- [Serviços oficiais da SVRS](https://dfe-portal.svrs.rs.gov.br/NFE/Servicos).
 
 O portal SVRS informa NT 2025.002 v1.60, NT 2026.005 v1.01 e pacote de schemas
 010i v1.02. As etapas seguintes devem fixar a versão e as datas de vigência
 aplicáveis, inclusive o regime de IBS/CBS do Simples, antes de gerar XML.
 
-## Continuação da adaptação
+## Próximos passos
 
-1. Vincular os códigos `cProd` do emissor aos produtos locais por associação
-   explícita, usando a ponte `item_legado` quando aplicável. Não presumir que
-   códigos externos sejam IDs do banco. Pedidos ainda têm dependências da
-   ponte do legado e não devem ser alterados por esta prévia.
-2. Criar cadastro fiscal versionado de emitente, produtos e operações,
-   revisado pela contabilidade. Importar exemplos de outras operações sem
-   substituir regras silenciosamente.
-3. Implementar rascunho por pedido, cálculo, schema da data, certificado,
-   assinatura e transmissão em homologação. Identificar o estado de cada
-   tentativa para consultar uma transmissão incerta antes de tentar novamente.
-4. Implementar armazenamento durável do XML original/protocolo/eventos,
-   DANFE, numeração transacional e conciliação com o emissor anterior antes
-   da entrada em produção. A numeração da amostra não define a próxima nota.
+1. Montar a prévia fiscal por pedido, com destinatário, itens, unidades, valores,
+   descontos, frete e pagamento, usando os vínculos explícitos do catálogo.
+2. Definir e revisar com a contabilidade regras por operação, regime, origem,
+   destino e data de emissão. Os perfis observados são referências para essa
+   revisão. Uma venda não aprova automaticamente devoluções, remessas ou outras
+   operações. Salvar o campo de regime não implementa as regras de IBS/CBS.
+3. Implementar geração do XML, cálculo e validação pelo schema vigente; integrar
+   armazenamento protegido do certificado, assinatura e comunicação com a
+   SEFAZ em homologação (`tpAmb = 2`), com configuração e credenciamento verificados.
+4. Implementar controle de tentativas e consulta do resultado incerto antes
+   de repetir o envio, numeração transacional, armazenamento durável de XML,
+   protocolo e eventos, DANFE e operações necessárias ao ciclo da nota.
+5. Entrar em produção após os testes em homologação, revisão contábil e
+   conciliação de série e numeração com o emissor anterior. Esta entrega
+   mantém emissão e certificado indisponíveis.
 
 ## Testes
 
-Após instalar as dependências do projeto:
+Com as dependências de desenvolvimento do projeto instaladas:
 
 ```sh
 npm run test:fiscal
 ```
 
-As fixtures são inteiramente fictícias, com CNPJs marcadores, sem valor fiscal.
-Os testes cobrem precisão, campos ausentes, integridade estrutural, proteção de
-upload, sessão administrativa real e a distinção entre análise e autorização.
+As fixtures são inteiramente fictícias. Testes de cadastro usam CNPJs com DV
+válido, gerados para teste ou exemplos técnicos. Os testes de leitura e de
+interface também podem usar marcadores para exercitar dados não aprovados.
+
+| Testes | Cobertura |
+| --- | --- |
+| `fiscal-nfe-xml` e `fiscal-nfe-routes` | Precisão, estrutura XML, upload autenticado e distinção entre análise e autorização. |
+| `fiscal-nfe-preparacao-validator` e `fiscal-nfe-preparacao-routes` | CNPJ, rascunho parcial, versões, códigos/decimais, campos proibidos, autenticação, origem, limites da busca e erros HTTP. |
+| `fiscal-nfe-preparacao-db` | SQL e serviço em PGlite: tabelas, persistência, histórico, disputa de versão, rollback, produto ativo, limite da busca e exclusão com `SET NULL`. |
+| `fiscal-nfe-preparacao-ui` | DOM em jsdom: ações explícitas, seleção de produto, conflito, troca de XML, respostas antigas e conteúdo tratado como texto. |
+
+`@electric-sql/pglite` e `jsdom` são `devDependencies`. O PGlite executa
+PostgreSQL em memória com catálogo fictício e pool serializado para os testes,
+sem `DATABASE_URL` e sem conexão ao banco do aplicativo. O jsdom usa respostas
+HTTP simuladas. Não há XML real, certificado ou transmissão externa nos testes;
+essa suíte não substitui a validação futura na homologação da SEFAZ.
