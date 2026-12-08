@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preparação da NF-e | Alumínio JR</title>
+  <link rel="stylesheet" href="/css/fiscal-nfe.css">
+  <script src="/js/fiscal-preparacao.js" defer></script>
+  <script src="/js/fiscal-nfe.js" defer></script>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div>
+        <span class="eyebrow">ALUMÍNIO JR / FISCAL</span>
+        <h1>Preparação da NF-e</h1>
+        <p>Confira notas já emitidas e prepare o cadastro fiscal da empresa e dos produtos.</p>
+      </div>
+      <a class="back" href="/sistema">Voltar ao sistema</a>
+    </header>
+    <nav class="fiscal-nav" aria-label="Etapas da preparação fiscal"><a href="#xmlUpload">Analisar XML</a><a href="#empresaTitulo">Empresa</a><a href="#vinculosTitulo">Produtos</a></nav>
+
+    <section class="card" aria-labelledby="preparacaoTitulo">
+      <div class="section-heading">
+        <div><span class="eyebrow">PREPARAÇÃO DO EMISSOR</span><h2 id="preparacaoTitulo">Cadastro fiscal</h2></div>
+        <span class="pill">Homologação · ambiente de testes</span>
+      </div>
+      <p>Cadastre a empresa e relacione os produtos das notas ao cadastro do sistema.</p>
+      <p class="hint">A emissão ainda está indisponível. O certificado digital será configurado em uma próxima etapa.</p>
+      <div id="preparacaoMensagem" class="message" role="status" aria-live="polite" hidden></div>
+      <ul id="preparacaoPendencias" class="checks preparation-checks"></ul>
+      <div class="actions"><button id="recarregarPreparacao" class="button secondary" type="button">Recarregar dados salvos</button></div>
+    </section>
+
+    <section id="xmlUpload" class="card upload-card" aria-labelledby="upload-title">
+      <div>
+        <h2 id="upload-title">Selecione uma nota de venda</h2>
+        <p>A análise exibe os dados do arquivo. Para guardar os cadastros de preparação, use os botões de salvar.</p>
+      </div>
+      <form id="formXml">
+        <label for="arquivo">Arquivo XML <span class="muted">(até 5 MB)</span></label>
+        <input id="arquivo" name="arquivo" type="file" accept=".xml,application/xml,text/xml" required aria-describedby="file-help">
+        <p class="hint" id="file-help">Escolha o arquivo XML original. O PDF do DANFE não contém todos os dados fiscais.</p>
+        <div class="actions">
+          <button id="analisar" class="button primary" type="submit">Analisar XML</button>
+          <button id="limpar" class="button secondary" type="button">Limpar análise</button>
+        </div>
+      </form>
+    </section>
+    <div id="mensagem" class="message" role="status" aria-live="polite" hidden></div>
+
+    <section class="card" aria-labelledby="empresaTitulo">
+      <div class="section-heading"><h2 id="empresaTitulo">1. Empresa emitente</h2><span id="empresaSituacao" class="muted">Carregando cadastro…</span></div>
+      <p class="hint">Depois de analisar um XML, use o botão para preencher os dados da empresa. Confira os campos antes de salvar.</p>
+      <div class="actions"><button id="preencherEmpresaXml" class="button secondary" type="button" disabled>Preencher com o emitente do XML</button></div>
+      <form id="empresaFiscalForm">
+        <fieldset id="empresaFiscalCampos" disabled>
+          <legend class="sr-only">Dados fiscais da empresa</legend>
+          <div class="fiscal-form-grid">
+            <label>CNPJ<input name="cnpj" maxlength="18" autocomplete="off" spellcheck="false"></label>
+            <label class="wide-two">Razão social<input name="razaoSocial" maxlength="60" autocomplete="organization"></label>
+            <label>Nome fantasia<input name="nomeFantasia" maxlength="60"></label>
+            <label>Inscrição estadual<input name="ie" maxlength="20" autocomplete="off"></label>
+            <label>Regime tributário<select name="crt"><option value="">Não informado</option><option value="1">Simples Nacional</option><option value="2">Simples com excesso do sublimite</option><option value="3">Regime normal</option><option value="4">MEI</option></select></label>
+            <label class="wide-two">Logradouro<input name="endereco.logradouro" maxlength="60" autocomplete="address-line1"></label>
+            <label>Número<input name="endereco.numero" maxlength="60"></label>
+            <label>Complemento<input name="endereco.complemento" maxlength="60" autocomplete="address-line2"></label>
+            <label>Bairro<input name="endereco.bairro" maxlength="60"></label>
+            <label>CEP<input name="endereco.cep" maxlength="9" autocomplete="postal-code" inputmode="numeric"></label>
+            <label>Município<input name="endereco.municipio" maxlength="60" autocomplete="address-level2"></label>
+            <label>Código IBGE do município<input name="endereco.codigoMunicipio" maxlength="7" inputmode="numeric"></label>
+            <label>UF<select name="endereco.uf"><option value="">Selecione</option><option>AC</option><option>AL</option><option>AP</option><option>AM</option><option>BA</option><option>CE</option><option>DF</option><option>ES</option><option>GO</option><option>MA</option><option>MT</option><option>MS</option><option>MG</option><option>PA</option><option>PB</option><option>PR</option><option>PE</option><option>PI</option><option>RJ</option><option>RN</option><option>RS</option><option>RO</option><option>RR</option><option>SC</option><option>SP</option><option>SE</option><option>TO</option></select></label>
+          </div>
+          <h3 class="form-subtitle">Configuração para os testes</h3>
+          <p class="hint">Série e número inicial devem ser definidos para homologação. Eles não são preenchidos a partir da nota analisada.</p>
+          <div class="fiscal-form-grid">
+            <label>Série para homologação<input name="serieHomologacao" maxlength="3" inputmode="numeric" autocomplete="off"></label>
+            <label>Número inicial para homologação<input name="numeroInicialHomologacao" maxlength="9" inputmode="numeric" autocomplete="off"></label>
+            <label>Início da vigência<input name="vigenciaInicio" type="date"></label>
+            <label class="wide-two">Enquadramento de IBS/CBS a revisar<select name="regimeIbsCbs"><option value="nao_definido">Ainda não definido</option><option value="simples">IBS/CBS no Simples Nacional</option><option value="regular">IBS/CBS no regime regular</option></select></label>
+          </div>
+          <div class="actions"><button id="salvarEmpresaFiscal" class="button primary" type="submit">Salvar cadastro da empresa</button></div>
+        </fieldset>
+      </form>
+      <div id="empresaFiscalMensagem" class="message" role="status" aria-live="polite" hidden></div>
+      <details id="empresaAlteracoesRecentes" class="details-block" hidden><summary>Alterações encontradas no cadastro salvo</summary><dl id="empresaAlteracoesLista" class="data-grid"></dl></details>
+    </section>
+
+    <section class="card" aria-labelledby="vinculosTitulo">
+      <div class="section-heading"><h2 id="vinculosTitulo">2. Produtos e dados fiscais observados</h2><span class="pill">Revisão tributária pendente</span></div>
+      <p>Analise um XML e escolha qual produto do sistema corresponde a cada código da nota.</p>
+      <p class="hint">Salvar o vínculo guarda a associação e os dados fiscais observados. Os impostos permanecem pendentes de revisão.</p>
+      <div id="vinculosFiscalMensagem" class="message" role="status" aria-live="polite" hidden></div>
+      <div id="produtosXmlPreparacao"><p class="hint">Os produtos aparecerão aqui depois da análise de um XML.</p></div>
+      <details class="details-block"><summary id="vinculosSalvosTitulo">Vínculos cadastrados</summary><div id="vinculosSalvosLista"></div></details>
+    </section>
+
+    <div id="resultado" hidden>
+      <section class="card" aria-labelledby="note-title">
+        <div class="section-heading">
+          <div><span class="eyebrow">DADOS DO ARQUIVO</span><h2 id="note-title">Nota fiscal</h2></div>
+          <span class="pill" id="ambiente"></span>
+        </div>
+        <div id="resumoNota" class="summary-grid"></div>
+        <dl id="identificacao" class="data-grid"></dl>
+        <div class="protocol-box"><strong id="protocoloTitulo"></strong><p id="protocoloDetalhe"></p></div>
+        <p class="hint">O protocolo é o que está registrado no arquivo. A situação atual na SEFAZ e a assinatura digital não foram verificadas.</p>
+        <div class="actions"><a class="button secondary" href="#empresaTitulo">Preparar cadastro da empresa</a><a class="button secondary" href="#vinculosTitulo">Vincular produtos</a></div>
+      </section>
+
+      <section class="card" aria-labelledby="checks-title">
+        <div class="section-heading"><h2 id="checks-title">Conferências e pontos para revisar</h2><span class="muted" id="resumoVerificacoes"></span></div>
+        <ul id="verificacoesPendentes" class="checks"></ul>
+        <details id="conferenciasConcluidas" class="details-block">
+          <summary id="tituloConferencias">Conferências concluídas</summary>
+          <ul id="verificacoesConferem" class="checks"></ul>
+        </details>
+      </section>
+
+      <section class="parties-grid" aria-label="Emitente e destinatário">
+        <article class="card"><h2>Emitente</h2><dl id="emitente" class="data-grid"></dl></article>
+        <article class="card"><h2>Destinatário</h2><dl id="destinatario" class="data-grid"></dl></article>
+      </section>
+
+      <section aria-labelledby="items-title">
+        <div class="section-heading"><h2 id="items-title">Produtos e impostos informados</h2><span class="muted" id="quantidadeItens"></span></div>
+        <p class="section-note">Os códigos e valores abaixo foram lidos desta nota. Eles não configuram automaticamente os impostos das próximas vendas.</p>
+        <div id="itens"></div>
+      </section>
+
+      <section class="card" aria-labelledby="totals-title">
+        <h2 id="totals-title">Totais informados no XML</h2>
+        <dl id="totais" class="data-grid"></dl>
+        <p class="hint">O valor aproximado dos tributos é uma informação da nota; não é somado novamente ao total a pagar.</p>
+      </section>
+
+      <section class="card" aria-labelledby="extra-title">
+        <h2 id="extra-title">Pagamento, transporte e observações</h2>
+        <div id="complementos"></div>
+      </section>
+
+      <section class="card" aria-labelledby="limits-title">
+        <h2 id="limits-title">Alcance desta análise</h2>
+        <p>Esta prévia extrai os dados e faz conferências locais. Não valida o enquadramento tributário, o schema oficial ou a assinatura digital e não consulta a SEFAZ. A emissão de notas continua indisponível nesta etapa.</p>
+        <details class="details-block">
+          <summary>Ver todos os campos extraídos</summary>
+          <pre id="dadosExtraidos" class="raw-data"></pre>
+        </details>
+      </section>
+    </div>
+    <noscript><p class="message error">Ative o JavaScript do navegador para analisar o XML.</p></noscript>
+  </main>
+</body>
+</html>
