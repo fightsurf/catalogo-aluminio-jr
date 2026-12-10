@@ -1,5 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id),API='/avn/sistema/api/nutricao';let alimentos=[],nutrientes=[],receitas=[],editId=null,usuarioId='';
+let mostrandoArquivadas=false,alterandoArquivo=false;
 let receitaEmDetalhe=null,alimentoMicrosEmEdicao=null,codigoMicroEmEdicao='',microSalvando=false;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,options={}){const r=await fetch(API+url,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...options});const x=await r.json().catch(()=>({}));if(!r.ok)throw Error(x.erro||'Falha no servidor.');return x;}
@@ -160,9 +161,30 @@ async function listar(){
  const usuario=usuarioId, dados=await api('/receitas?usuarioId='+usuario);
  if(usuario!==usuarioId)return;
  receitas=dados;
- $('listaReceitas').innerHTML=receitas.length?receitas.map(r=>`<div class="list-row receita-lista-linha"><div class="receita-lista-info"><button type="button" class="receita-nome" data-ver-id="${r.id}">${esc(r.nome)}</button><small class="receita-lista-meta">Versão ${Number(r.versao_numero)||1} · Rendimento ${fmt(r.rendimento_g)} g · Valores por 100 g</small><small class="receita-valores-nutricionais receita-lista-macros">${formatarNutrientesExibicao((chave,unidade)=>nutrientePor100g(r,chave,unidade))}</small></div><button type="button" class="secondary" data-id="${r.id}">Editar</button></div>`).join(''):'<p class="muted">Nenhuma receita cadastrada.</p>';
+ renderizarLista();
+}
+function renderizarLista(){
+ const visiveis=receitas.filter(r=>Boolean(r.arquivada)===mostrandoArquivadas);
+ $('tituloListaReceitas').textContent=mostrandoArquivadas?'Receitas arquivadas':'Minhas receitas';
+ $('alternarArquivadas').textContent=mostrandoArquivadas?'Voltar às receitas':'Itens arquivados';
+ $('alternarArquivadas').setAttribute('aria-pressed',String(mostrandoArquivadas));
+ $('nova').hidden=mostrandoArquivadas;
+ $('listaReceitas').innerHTML=visiveis.length?visiveis.map(r=>`<div class="list-row receita-lista-linha"><div class="receita-lista-info"><button type="button" class="receita-nome" data-ver-id="${r.id}">${esc(r.nome)}</button><small class="receita-lista-meta">Versão ${Number(r.versao_numero)||1} · Rendimento ${fmt(r.rendimento_g)} g · Valores por 100 g</small><small class="receita-valores-nutricionais receita-lista-macros">${formatarNutrientesExibicao((chave,unidade)=>nutrientePor100g(r,chave,unidade))}</small></div><div class="receita-lista-acoes">${mostrandoArquivadas?'':`<button type="button" class="secondary" data-id="${r.id}">Editar</button>`}<button type="button" class="secondary" data-arquivar-id="${r.id}" ${alterandoArquivo?'disabled':''}>${mostrandoArquivadas?'Desarquivar':'Arquivar'}</button></div></div>`).join(''):'<p class="muted">'+(mostrandoArquivadas?'Nenhuma receita arquivada.':'Nenhuma receita ativa.')+'</p>';
  $('listaReceitas').querySelectorAll('[data-ver-id]').forEach(b=>b.onclick=()=>ver(b.dataset.verId));
  $('listaReceitas').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>editar(b.dataset.id));
+ $('listaReceitas').querySelectorAll('[data-arquivar-id]').forEach(b=>b.onclick=()=>alterarArquivamento(b.dataset.arquivarId,!mostrandoArquivadas));
+}
+async function alterarArquivamento(id,arquivada){
+ if(alterandoArquivo)return;
+ const usuario=usuarioId;
+ alterandoArquivo=true;renderizarLista();
+ try{
+  const salvo=await api('/receitas/'+encodeURIComponent(id)+'/arquivamento',{method:'PATCH',body:JSON.stringify({usuarioId:usuario,arquivada})});
+  if(usuario!==usuarioId)return;
+  receitas=receitas.map(r=>String(r.id)===String(salvo.id)?{...r,arquivada:salvo.arquivada}:r);
+  alertar(arquivada?'Receita arquivada.':'Receita desarquivada.');
+ }catch(e){if(usuario===usuarioId)alertar(e.message,true);}
+ finally{alterandoArquivo=false;renderizarLista();}
 }
 function graficoMacros(dados,titulo,escopo){
  const campos=[
@@ -409,6 +431,7 @@ async function ver(id){
 function nova(){limparImportador();editId=null;$('titulo').textContent='Nova receita';$('salvarReceita').textContent='Salvar receita';$('nome').value='';$('preparo').value='';$('rendimento').value='';$('ingredientes').innerHTML='';$('resultado').innerHTML='';addRow();}
 async function editar(id){const usuario=usuarioId;try{const r=await api('/receitas/'+id+'?usuarioId='+usuario);if(usuario!==usuarioId)return;limparImportador();editId=id;$('titulo').textContent='Editar receita';$('salvarReceita').textContent='Salvar nova versão';$('nome').value=r.nome;$('preparo').value=r.preparo||'';$('rendimento').value=r.rendimento_g;$('ingredientes').innerHTML='';r.ingredientes.forEach(i=>addRow(i.alimento_id,i.quantidade_g));$('resultado').innerHTML='';if($('modalDetalheReceita').open)$('modalDetalheReceita').close();if(!$('modalReceita').open)$('modalReceita').showModal();}catch(e){alertar(e.message,true)}}
 async function init(){try{
+ $('alternarArquivadas').onclick=()=>{mostrandoArquivadas=!mostrandoArquivadas;renderizarLista();};
  $('fecharEditorIngredienteMicro').onclick=()=>$('modalEditarIngredienteMicro').close();
  $('cancelarEditorIngredienteMicro').onclick=()=>$('modalEditarIngredienteMicro').close();
  $('formEditarIngredienteMicro').onsubmit=salvarEditorMicronutriente;
@@ -443,5 +466,5 @@ areaImagem.addEventListener('drop',e=>{e.preventDefault();receberImagemReceita([
   else alertar('Receita não encontrada para o usuário selecionado.',true);
  }
  }catch(e){alertar(e.message,true)}}
-async function carregar(){usuarioId=$('usuario').value;if(!usuarioId)return;nova();alimentos=await api('/receitas/catalogo?usuarioId='+usuarioId);nutrientes=(await api('/nutrientes')).micros;await listar();}
+async function carregar(){const novoUsuario=$('usuario').value;if(novoUsuario!==usuarioId){mostrandoArquivadas=false;receitas=[];renderizarLista();}usuarioId=novoUsuario;if(!usuarioId)return;nova();alimentos=await api('/receitas/catalogo?usuarioId='+usuarioId);nutrientes=(await api('/nutrientes')).micros;await listar();}
 init();})();

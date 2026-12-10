@@ -192,3 +192,7 @@ dialog.receita-modal-micro-editar{width:min(740px,calc(100% - 24px));}
 .receita-micro-editor-acoes{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end;}
 .receita-micro-editor-acoes button:disabled{opacity:.55;cursor:wait;}
 @media(max-width:620px){.receita-micro-editor-lista{grid-template-columns:1fr}.receita-micro-item>strong{font-size:.8rem}.receita-micro-corrigir{font-size:.77rem;}}
+
+/* Ações de arquivamento da lista de receitas. */
+.receita-lista-acoes{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0}
+@media(max-width:620px){.receita-lista-linha{flex-wrap:wrap}.receita-lista-acoes{width:100%;justify-content:flex-start}.receitas-lista>.avn-row{flex-wrap:wrap}}

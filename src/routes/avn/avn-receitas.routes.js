@@ -219,6 +219,14 @@ router.get('/:id',route(async(req,res)=>{const u=uid(req.query.usuarioId);if(!id
  });}));
 router.post('/',route((req,res)=>salvar(req,res,false)));
 router.put('/:id',route((req,res)=>salvar(req,res,true)));
+router.patch('/:id/arquivamento',route(async(req,res)=>{
+ const u=uid(req.body?.usuarioId),recId=req.params.id,arquivada=req.body?.arquivada;
+ if(!id(recId)||typeof arquivada!=='boolean')throw bad('Receita ou status inválido.');
+ await usuarioExiste(pool,u);
+ const r=await pool.query('UPDATE public.avn_receitas SET arquivada=$1 WHERE id=$2 AND usuario_id=$3 RETURNING id,arquivada',[arquivada,recId,u]);
+ if(!r.rowCount)throw bad('Receita não encontrada.',404);
+ res.json(r.rows[0]);
+}));
 // Recalcula as receitas afetadas quando um alimento-ingrediente é corrigido.
 router.recalcularDependentes=recalcularDependentes;
 module.exports=router;
