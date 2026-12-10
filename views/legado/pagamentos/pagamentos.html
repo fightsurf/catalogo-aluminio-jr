@@ -992,7 +992,10 @@
             <form id="formPagamento">
               <div class="field">
                 <label for="valorPagamento">Valor</label>
-                <input type="text" id="valorPagamento" inputmode="numeric" autocomplete="off" placeholder="0,00" value="${escapeHtml(estado.pagamentoEmEdicao ? formatarValorPagamentoEdicao(estado.pagamentoEmEdicao.valor) : '0,00')}" />
+                <div style="position:relative;">
+                <input type="text" id="valorPagamento" style="width:100%; padding-right:44px; box-sizing:border-box;" inputmode="numeric" autocomplete="off" placeholder="0,00" value="${escapeHtml(estado.pagamentoEmEdicao ? formatarValorPagamentoEdicao(estado.pagamentoEmEdicao.valor) : '0,00')}" />
+                  <button type="button" id="zerarValorPagamento" aria-label="Zerar valor" title="Zerar valor" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); width:32px; height:32px; padding:0; border:0; background:transparent; color:inherit; font-size:24px; line-height:1; cursor:pointer;">&times;</button>
+                </div>
               </div>
 
               <div id="blocoDataPgto" ${estado.tipoPagamento === 'V' ? '' : 'style="display:none;"'}>
@@ -1172,6 +1175,21 @@
       }
 
       const valorPagamento = document.getElementById('valorPagamento');
+      let primeiroCliqueValor = !estado.pagamentoEmEdicao;
+      valorPagamento.addEventListener('click', () => {
+        if (!primeiroCliqueValor) return;
+        primeiroCliqueValor = false;
+        if (parseValorMonetario(valorPagamento.value) === 0) {
+          valorPagamento.value = formatarValorPagamentoEdicao(estado.resumo.totalVenda);
+          valorPagamento.setSelectionRange(valorPagamento.value.length, valorPagamento.value.length);
+        }
+      });
+      document.getElementById('zerarValorPagamento').addEventListener('click', () => {
+        primeiroCliqueValor = false;
+        valorPagamento.value = '0,00';
+        valorPagamento.focus();
+        valorPagamento.setSelectionRange(valorPagamento.value.length, valorPagamento.value.length);
+      });
       valorPagamento.addEventListener('input', () => {
         valorPagamento.value = formatarValorPagamentoEmCentavos(valorPagamento.value);
         valorPagamento.setSelectionRange(valorPagamento.value.length, valorPagamento.value.length);
