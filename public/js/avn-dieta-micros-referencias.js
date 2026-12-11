@@ -95,7 +95,12 @@
    (comp&&typeof comp==='object'?(comp.micros||comp.micronutrientes_100g):null);
   if(!micronutrients)micronutrients=item.micronutrientes_100g;
   if(typeof micronutrients==='string'){try{micronutrients=JSON.parse(micronutrients);}catch(_){micronutrients=null;}}
-  const value=micronutrients?.[key];
+  let value=micronutrients?.[key];
+  if(!receita&&(value===null||value===undefined||value==='')){
+   let live=item.micronutrientes_100g;
+   if(typeof live==='string'){try{live=JSON.parse(live);}catch(_){live=null;}}
+   value=live?.[key];
+  }
   return value===null||value===undefined||value===''||!Number.isFinite(Number(value))||Number(value)<0?null:Number(value);
  }
  function compute(items,key,diagnostico){
