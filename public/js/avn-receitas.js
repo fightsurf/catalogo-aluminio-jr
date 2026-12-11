@@ -156,8 +156,9 @@ function nutrientePor100g(r,chave,unidade){
  return fmt(valor,1)+' '+unidade;
 }
 function renderizarIngrediente(i){
+ const marca=String(i.marca??alimentos.find(a=>String(a.id)===String(i.alimento_id))?.marca??'').trim();
  const macros=formatarNutrientesExibicao((chave,unidade)=>nutrienteDoIngrediente(i,chave,unidade));
- return `<li><div class="receita-ingrediente-info"><span class="receita-ingrediente-nome">${esc(i.nome_snapshot||'Ingrediente')}</span><small class="receita-data-detalhe">${i.data_inclusao?'Inclusão: '+esc(dataExibida(i.data_inclusao)):''}</small><small class="receita-valores-nutricionais receita-ingrediente-macros">${macros}</small></div><strong class="receita-ingrediente-peso">${fmt(i.quantidade_g,3)} g</strong></li>`;
+ return `<li><div class="receita-ingrediente-info"><span class="receita-ingrediente-nome">${esc(i.nome_snapshot||'Ingrediente')}${marca?' ('+esc(marca)+')':''}</span><small class="receita-data-detalhe">${i.data_inclusao?'Inclusão: '+esc(dataExibida(i.data_inclusao)):''}</small><small class="receita-valores-nutricionais receita-ingrediente-macros">${macros}</small></div><strong class="receita-ingrediente-peso">${fmt(i.quantidade_g,3)} g</strong></li>`;
 }
 async function listar(){
  const usuario=usuarioId, dados=await api('/receitas?usuarioId='+usuario);
