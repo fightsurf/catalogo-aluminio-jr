@@ -35,7 +35,7 @@ function snapshotVersao(receita,itens,calc,micros){
   composicao_100g:{kcal:calc.kcal_100g,proteinas_g:calc.proteinas_g_100g,carboidratos_g:calc.carboidratos_g_100g,
    gorduras_g:calc.gorduras_g_100g,fibras_g:calc.fibras_g_100g,micros:micros.por100g},
   ingredientes:itens.map(i=>({alimento_id:i.alimento_id,nome_snapshot:i.nome_snapshot,
-   quantidade_g:Number(i.quantidade_g),ordem:Number(i.ordem),composicao_100g:i.composicao_100g}))};
+   quantidade_g:Number(i.quantidade_g),ordem:Number(i.ordem),composicao_100g:i.composicao_100g,...(i.data_inclusao?{data_inclusao:i.data_inclusao}:{})}))};
 }
 async function registrarVersao(db,receita,itens,calc,micros){
  // O banco arredonda macros para NUMERIC(12,4). Usar a composição
@@ -103,7 +103,7 @@ async function recalcularDependentes(db,origemId,origemAlimentoId,usuario,codigo
  for(const dep of dependentes.rows){
   const rr=await db.query('SELECT * FROM public.avn_receitas WHERE id=$1 AND usuario_id=$2',[dep.id,usuario]);
   if(!rr.rowCount)continue;
-  const ing=await db.query(`SELECT ri.id AS item_id,ri.quantidade_g,a.* FROM public.avn_receita_ingredientes ri
+  const ing=await db.query(`SELECT ri.id AS item_id,ri.quantidade_g,to_char(ri.data_inclusao,'YYYY-MM-DD') AS data_inclusao,a.* FROM public.avn_receita_ingredientes ri
     JOIN public.avn_alimentos a ON a.id=ri.alimento_id WHERE ri.receita_id=$1 ORDER BY ri.ordem,ri.id`,[dep.id]);
   const itens=[];
   for(const a of ing.rows)itens.push({quantidade_g:Number(a.quantidade_g),composicao_100g:await composicaoDeIngrediente(db,a,usuario,codigos)});
@@ -122,7 +122,7 @@ async function recalcularDependentes(db,origemId,origemAlimentoId,usuario,codigo
     calc.gorduras_g_100g,calc.fibras_g_100g,JSON.stringify(micros.por100g),rr.rows[0].alimento_id,usuario]);
   await registrarVersao(db,rr.rows[0],ing.rows.map((row,j)=>({
    alimento_id:row.id,nome_snapshot:row.nome,quantidade_g:row.quantidade_g,
-   ordem:j,composicao_100g:itens[j].composicao_100g
+   ordem:j,composicao_100g:itens[j].composicao_100g,data_inclusao:row.data_inclusao
   })),calc,micros);
  }
 }
@@ -148,11 +148,38 @@ async function montagem(db,u,b,receitaId){
  const micros=micronutrientesDisponiveis(itens,rendimento,codigos);
  return {nome,preparo,rendimento,itens,somaPesos,calc,micros};
 }
-async function salvar(req,res,editar){
+// A data é definida exclusivamente no servidor. IDs identificam linhas mantidas,
+ // inclusive quando o mesmo alimento aparece mais de uma vez na receita.
+ async function atribuirDatasInclusao(db,recId,entrada,itens){
+  const anteriores=recId?(await db.query("SELECT id,alimento_id,to_char(data_inclusao,'YYYY-MM-DD') AS data_inclusao FROM public.avn_receita_ingredientes WHERE receita_id=$1 ORDER BY ordem,id",[recId])).rows:[];
+  const hoje=(await db.query("SELECT to_char(NOW() AT TIME ZONE 'America/Fortaleza','YYYY-MM-DD') AS hoje")).rows[0].hoje;
+  const porId=new Map(anteriores.map(i=>[String(i.id),i]));
+  const usados=new Set();
+  // Reserve as linhas explicitamente identificadas antes de atender clientes antigos.
+  for(let n=0;n<itens.length;n++){
+   const chave=entrada[n].ingrediente_id;
+   if(chave==null||chave==='')continue;
+   const a=porId.get(String(chave));
+   if(!a||usados.has(String(chave))||String(a.alimento_id)!==String(itens[n].alimento_id))
+    throw bad('A lista de ingredientes mudou. Reabra a receita antes de salvar.',409);
+   usados.add(String(chave));itens[n].data_inclusao=a.data_inclusao;
+  }
+  for(let n=0;n<itens.length;n++){
+   const i=itens[n];
+   if(Object.prototype.hasOwnProperty.call(i,'data_inclusao'))continue;
+   // Compatibilidade com formulários antigos, que não enviavam identificador.
+   const a=!Object.prototype.hasOwnProperty.call(entrada[n],'ingrediente_id')
+    ?anteriores.find(a=>!usados.has(String(a.id))&&String(a.alimento_id)===String(i.alimento_id)):null;
+   if(a)usados.add(String(a.id));
+   i.data_inclusao=a?a.data_inclusao:hoje;
+  }
+ }
+ async function salvar(req,res,editar){
  const u=uid(req.body?.usuarioId),recId=req.params.id;const db=await pool.connect();
  try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[u]);await usuarioExiste(db,u);
   let antiga=null;if(editar){if(!id(recId))throw bad('Receita inválida.');const r=await db.query('SELECT * FROM public.avn_receitas WHERE id=$1 AND usuario_id=$2 FOR UPDATE',[recId,u]);if(!r.rowCount)throw bad('Receita não encontrada.',404);antiga=r.rows[0];}
   const data=await montagem(db,u,req.body||{},editar?recId:null);const c=data.calc;
+   await atribuirDatasInclusao(db,editar?recId:null,req.body.ingredientes,data.itens);
   const v=[data.nome,data.preparo,c.kcal_100g,c.proteinas_g_100g,c.carboidratos_g_100g,c.gorduras_g_100g,c.fibras_g_100g,JSON.stringify(data.micros.por100g)];
   let alimento;
   if(editar){const r=await db.query(`UPDATE public.avn_alimentos SET nome=$1,preparo=$2,kcal_100g=$3,proteinas_g_100g=$4,carboidratos_g_100g=$5,gorduras_g_100g=$6,fibras_g_100g=$7,micronutrientes_100g=$8::jsonb,atualizado_em=NOW() WHERE id=$9 AND usuario_id=$10 RETURNING id`,[...v,antiga.alimento_id,u]);alimento=r.rows[0];}
@@ -160,7 +187,7 @@ async function salvar(req,res,editar){
   let receita;
   if(editar){const r=await db.query('UPDATE public.avn_receitas SET nome=$1,preparo=$2,rendimento_g=$3,atualizado_em=NOW() WHERE id=$4 RETURNING *',[data.nome,data.preparo,data.rendimento,recId]);receita=r.rows[0];await db.query('DELETE FROM public.avn_receita_ingredientes WHERE receita_id=$1',[recId]);}
   else{const r=await db.query('INSERT INTO public.avn_receitas(usuario_id,alimento_id,nome,preparo,rendimento_g) VALUES($1,$2,$3,$4,$5) RETURNING *',[u,alimento.id,data.nome,data.preparo,data.rendimento]);receita=r.rows[0];}
-  for(const i of data.itens)await db.query('INSERT INTO public.avn_receita_ingredientes(receita_id,alimento_id,quantidade_g,ordem,composicao_100g,nome_snapshot) VALUES($1,$2,$3,$4,$5::jsonb,$6)',[receita.id,i.alimento_id,i.quantidade_g,i.ordem,JSON.stringify(i.composicao_100g),i.nome_snapshot]);
+  for(const i of data.itens)await db.query('INSERT INTO public.avn_receita_ingredientes(receita_id,alimento_id,quantidade_g,ordem,composicao_100g,nome_snapshot,data_inclusao) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::date)',[receita.id,i.alimento_id,i.quantidade_g,i.ordem,JSON.stringify(i.composicao_100g),i.nome_snapshot,i.data_inclusao]);
   const versao=await registrarVersao(db,receita,data.itens,c,data.micros);
   const codigos=(await db.query('SELECT codigo FROM public.avn_nutrientes')).rows.map(n=>n.codigo);
   await recalcularDependentes(db,receita.id,alimento.id,u,codigos);
@@ -202,7 +229,7 @@ router.post('/interpretar',receberImagemReceita,route(async(req,res)=>{
  const dados=await interpretar(req.body?.texto,catalogo,req.file);
  res.set('Cache-Control','no-store').json(dados);
 }));
-router.get('/:id',route(async(req,res)=>{const u=uid(req.query.usuarioId);if(!id(req.params.id))throw bad('Receita inválida.');const r=await pool.query('SELECT * FROM public.avn_receitas WHERE id=$1 AND usuario_id=$2',[req.params.id,u]);if(!r.rowCount)throw bad('Receita não encontrada.',404);const q=await pool.query('SELECT alimento_id,quantidade_g,nome_snapshot,ordem,composicao_100g FROM public.avn_receita_ingredientes WHERE receita_id=$1 ORDER BY ordem,id',[r.rows[0].id]);
+router.get('/:id',route(async(req,res)=>{const u=uid(req.query.usuarioId);if(!id(req.params.id))throw bad('Receita inválida.');const r=await pool.query('SELECT * FROM public.avn_receitas WHERE id=$1 AND usuario_id=$2',[req.params.id,u]);if(!r.rowCount)throw bad('Receita não encontrada.',404);const q=await pool.query("SELECT id AS ingrediente_id,alimento_id,quantidade_g,nome_snapshot,ordem,composicao_100g,to_char(data_inclusao,'YYYY-MM-DD') AS data_inclusao FROM public.avn_receita_ingredientes WHERE receita_id=$1 ORDER BY ordem,id",[r.rows[0].id]);
  const historico=await pool.query('SELECT id,numero,nome,preparo,rendimento_g,composicao_100g,ingredientes,criado_em FROM public.avn_receita_versoes WHERE receita_id=$1 ORDER BY numero DESC',[r.rows[0].id]);
  // Fonte única: calcular soma nutricional dos ingredientes salvos; depois normalizar por rendimento.
  const codigos=(await pool.query('SELECT codigo FROM public.avn_nutrientes')).rows.map(n=>n.codigo);
