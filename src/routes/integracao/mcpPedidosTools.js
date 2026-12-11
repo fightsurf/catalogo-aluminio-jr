@@ -48,6 +48,17 @@ const tools = [
     }, required: ['data'], additionalProperties: false }
   },
   {
+    name: 'consultar_producao_carrada',
+    title: 'Consultar quantidade de itens a produzir na carrada',
+    description: 'Consulta por data da carrada a quantidade de unidades a produzir, prontas e totais, pela mesma regra do resumo de produção. Somente leitura. Se houver várias carradas, solicite a descrição; não invente totais. Converta datas relativas para AAAA-MM-DD.',
+    securitySchemes: leitura,
+    annotations: readOnly,
+    inputSchema: { type: 'object', properties: {
+      data: { type: 'string', minLength: 10, maxLength: 10 },
+      descricao: { type: 'string', maxLength: 120 }
+    }, required: ['data'], additionalProperties: false }
+  },
+  {
     name: 'consultar_pedidos',
     title: 'Consultar pedidos gravados por número, cliente ou data',
     description: 'Consulta pedidos reais por número, cliente (nome ou código favorecido) ou data. Por cliente, pagina o histórico; ultimo=true retorna o último CADASTRADO por id_mestre/SAIDA, sem usar data de expedição. sem_data_expedicao=true filtra somente ausência verificada. Se houver homônimos, escolha o código entre candidatos. Leia resultado_completo, ultimo_pedido_confirmado e avisos; percorra proxima_pagina para obter todos. Use detalhar_pedido para itens. Somente leitura.',
@@ -142,6 +153,7 @@ async function executeTool(name, args = {}, contexto = {}) {
   switch (name) {
     case 'buscar_produtos': return pedidos.buscarProdutos(args);
     case 'buscar_vendedores': return pedidos.buscarVendedores(args);
+    case 'consultar_producao_carrada': return consultaPedidos.consultarProducaoCarrada(args);
     case 'buscar_carradas': return consultaPedidos.buscarCarradas(args);
     case 'consultar_pedidos': return consultaPedidos.consultarPedidos(args);
     case 'detalhar_pedido': return consultaPedidos.detalharPedido(args);
