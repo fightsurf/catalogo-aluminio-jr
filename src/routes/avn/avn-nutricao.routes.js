@@ -104,6 +104,40 @@ router.post('/consulta-ia/gerar-json',wrap(async(req,res)=>{
  const dados=await consultaJsonIA.gerar(req.body||{},rows);
  res.set('Cache-Control','no-store').json(dados);
 }));
+// Correção contextual: pesquisa sem gravar e confirmação em operação separada.
+async function contextoMicronutriente(req){
+ const uid=requiredId(req.body?.usuarioId),id=requiredId(req.params.id);
+ await user(uid);
+ const codigo=String(req.params.codigo||'');
+ const n=await pool.query('SELECT codigo,nome,unidade,categoria FROM public.avn_nutrientes WHERE codigo=$1',[codigo]);
+ if(!n.rowCount)throw bad('Nutriente não cadastrado.',404);
+ const a=await pool.query("SELECT * FROM public.avn_alimentos WHERE id=$1 AND usuario_id=$2 AND ativo AND tipo IN ('alimento','suplemento') AND fonte IS DISTINCT FROM 'receita'",[id,uid]);
+ if(!a.rowCount)throw bad('Cadastro não editável neste usuário.',404);
+ return {uid,id,codigo,nutriente:n.rows[0],alimento:a.rows[0]};
+}
+router.post('/alimentos/:id/micronutrientes/:codigo/pesquisar',wrap(async(req,res)=>{
+ const c=await contextoMicronutriente(req);
+ const atual=c.alimento.micronutrientes_100g?.[c.codigo];
+ if(atual!=null&&atual!==''&&Number.isFinite(Number(atual))&&Number(atual)>=0)
+  return res.set('Cache-Control','no-store').json({valor:Number(atual),unidade:c.nutriente.unidade,ja_cadastrado:true,fontes:[]});
+ const resultado=await consultaJsonIA.pesquisarMicronutriente(c.alimento,c.nutriente);
+ res.set('Cache-Control','no-store').json(resultado);
+}));
+router.patch('/alimentos/:id/micronutrientes/:codigo',wrap(async(req,res)=>{
+ const c=await contextoMicronutriente(req),valor=num(req.body?.valor,1000000);
+ if(valor===null)throw bad('Informe um valor encontrado.');
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN');
+  const r=await db.query(`UPDATE public.avn_alimentos SET micronutrientes_100g=jsonb_set(micronutrientes_100g,ARRAY[$3::text],to_jsonb($4::numeric),true),atualizado_em=NOW()
+   WHERE id=$1 AND usuario_id=$2 AND ativo AND tipo IN ('alimento','suplemento') AND fonte IS DISTINCT FROM 'receita'
+   AND micronutrientes_100g->>$3 IS NULL RETURNING *`,[c.id,c.uid,c.codigo,valor]);
+  if(!r.rowCount)throw bad('O nutriente já possui valor ou o cadastro mudou. Reabra a análise.',409);
+  const codigos=(await db.query('SELECT codigo FROM public.avn_nutrientes')).rows.map(n=>n.codigo);
+  await receitasRouter.recalcularDependentes(db,0,c.id,c.uid,codigos);
+  await db.query('COMMIT');res.json(r.rows[0]);
+ }catch(err){await db.query('ROLLBACK').catch(()=>{});throw err;}finally{db.release();}
+}));
 router.get('/consulta-ia/buscar',wrap(async(req,res)=>{
  const termo=String(req.query.termo||'').trim();if(termo.length<2||termo.length>180)throw bad('Informe um alimento com 2 a 180 caracteres.');
  const fonte=String(req.query.fonte||'taco');
