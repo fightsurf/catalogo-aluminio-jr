@@ -43,7 +43,7 @@ function formularioDeImportacaoParaTeste(){
  assert.notEqual(modified,source,'nao foi possivel isolar as funcoes de teste');
  const nodes=new Map();
  const field=id=>{
-  if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',hidden:false,reset(){},scrollIntoView(){}});
+  if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',hidden:false,reset(){},scrollIntoView(){},addEventListener(type,fn){this['on'+type]=fn;}});
   return nodes.get(id);
  };
  let aplicar;
@@ -74,9 +74,12 @@ test('importacao da IA preserva ID de alimento em edicao, evitando POST duplicad
  assert.equal(field('alimentoPreparo').value,'cru');
  assert.equal(field('porcaoNome').value,'2 colheres');
  assert.equal(field('porcaoGramas').value,30);
- assert.equal(field('alim_kcal').value,385);
- assert.equal(field('alim_proteinas_g').value,14);
- assert.equal(field('alim_carboidratos_g').value,61);
+ assert.equal(field('alim_kcal').value,390);
+ assert.equal(field('alim_proteinas_g').value,15);
+ assert.equal(field('alim_carboidratos_g').value,65);
+ assert.equal(field('alim_gorduras_g').value,7);
+ assert.match(field('divergenciasIALista').innerHTML,/Gorduras/);
+ field('divergenciasIALista').onclick({target:{closest:()=>({dataset:{iaUsar:'alim_gorduras_g'}})}});
  assert.equal(field('alim_gorduras_g').value,8);
  // O envio do formulario deve atualizar /alimentos/42 via PUT.
  assert.ok(source.includes("id?'PUT':'POST'"));
@@ -85,6 +88,7 @@ test('importacao da IA preserva ID de alimento em edicao, evitando POST duplicad
 test('importacao da IA em novo alimento continua sem ID e preenche o nome',()=>{
  const {field,fillFood,aplicar}=formularioDeImportacaoParaTeste();
  fillFood(null);
+ field('alimentoNome').value='Alimento novo';field('alimentoMarca').value='Exemplo';field('alimentoPreparo').value='cozido';
  aplicar({nome:'Alimento novo',marca:'Exemplo',preparo:'cozido',
   macros:{kcal:120,proteinas_g:5,carboidratos_g:20,gorduras_g:1,fibras_g:2},
   micros:{}},'ia_pesquisa');
@@ -135,4 +139,16 @@ test('erro de IA fica no modal e oferece nova tentativa',async()=>{
  assert.match(field('statusIA').textContent,/falhou/);
  assert.equal(field('pesquisarIA').hidden,false);
  assert.equal(calls.length,0);
+});
+
+test('tolerância configurável preserva valores manuais, inclusive zero, e não converte nulo em zero',()=>{
+ const {field,fillFood,aplicar}=formularioDeImportacaoParaTeste();
+ fillFood(null);field('alimentoNome').value='Farinha de aveia';field('alim_kcal').value=100;field('alim_proteinas_g').value=0;field('alim_fibras_g').value=20;
+ aplicar({macros:{kcal:110,proteinas_g:2,carboidratos_g:null,gorduras_g:0,fibras_g:25},micros:{}},'ia_pesquisa');
+ assert.equal(field('alim_kcal').value,100);assert.equal(field('alim_proteinas_g').value,0);assert.equal(field('alim_carboidratos_g').value,'');assert.equal(field('alim_gorduras_g').value,0);
+ assert.doesNotMatch(field('divergenciasIALista').innerHTML,/data-ia-usar="alim_kcal"/);
+ assert.match(field('divergenciasIALista').innerHTML,/data-ia-usar="alim_proteinas_g"/);assert.match(field('divergenciasIALista').innerHTML,/data-ia-usar="alim_fibras_g"/);
+ field('toleranciaIA').value='30';field('formAlimento').oninput({target:{id:'toleranciaIA'}});
+ assert.doesNotMatch(field('divergenciasIALista').innerHTML,/data-ia-usar="alim_fibras_g"/);
+ field('divergenciasIALista').onclick({target:{closest:()=>({dataset:{iaManter:'alim_proteinas_g'}})}});assert.equal(field('alim_proteinas_g').value,0);
 });

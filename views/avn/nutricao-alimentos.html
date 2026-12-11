@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AVN — Alimentos</title><link rel="stylesheet" href="/css/avn-nutricao.css?v=20261112-macros-alimentos"><script src="/js/avn-nutricao-comparador.js?v=20261207-ia-direta" defer></script><script src="/js/avn-nutricao.js?v=20261211-camera-tabela" defer></script><script src="/js/avn-nutricao-graficos.js" defer></script><link rel="stylesheet" href="/css/avn-alimentos-lote.css?v=20261117"><script src="/js/avn-alimentos-lote.js?v=20261117" defer></script></head>
+<title>AVN — Alimentos</title><link rel="stylesheet" href="/css/avn-nutricao.css?v=20261112-macros-alimentos"><script src="/js/avn-nutricao-comparador.js?v=20261207-ia-direta" defer></script><script src="/js/avn-nutricao.js?v=20261211-tolerancia-ia" defer></script><script src="/js/avn-nutricao-graficos.js" defer></script><link rel="stylesheet" href="/css/avn-alimentos-lote.css?v=20261117"><script src="/js/avn-alimentos-lote.js?v=20261117" defer></script></head>
 <body data-nutricao-pagina="alimentos"><main class="avn-wrap">
 <header class="avn-top"><a href="/avn">← Central AVN</a><span class="avn-brand">AVN <em>Nutrição</em></span></header>
 <section class="avn-hero"><div><span class="avn-caption">NUTRIÇÃO · AVN</span><h1>Alimentos</h1><p>Cadastre alimentos manualmente ou preencha a composição nutricional com IA.</p></div><label class="avn-field user-field">Usuário<select id="usuario"><option>Carregando…</option></select></label></section>
@@ -31,6 +31,8 @@
 <form id="formAlimento" class="alimento-editor stack">
 <input type="hidden" id="alimentoId">
 <p id="avisoConsultaIA" role="status" aria-live="polite" class="avn-alert" hidden></p>
+<label class="avn-field">Tolerância da IA (%)<input id="toleranciaIA" type="number" min="0" max="100" step="any" value="10"><small class="muted">Até este percentual, mantém o valor atual. Acima dele, você escolhe. Campos vazios são preenchidos quando houver dados.</small></label>
+<section id="divergenciasIA" class="card stack" hidden aria-labelledby="tituloDivergenciasIA"><h3 id="tituloDivergenciasIA">Divergências da pesquisa IA</h3><p class="muted">O valor atual é mantido até você escolher usar o valor da IA.</p><div id="divergenciasIALista" class="stack" aria-live="polite"></div></section>
 <section class="card"><h3 id="tituloAlimento">Novo alimento</h3>
 <div class="stack"><label class="avn-field">Nome do alimento <span class="nome-com-ia"><input id="alimentoNome" required maxlength="180" placeholder="Ex.: Arroz branco, cozido"><button type="button" id="consultarIA" class="secondary" title="Consultar dados nutricionais verificáveis">IA</button><button type="button" id="consultarTabelaNutricional" class="secondary" title="Interpretar foto do rótulo nutricional com IA">IA tabela nutricional</button></span></label>
 <label class="avn-field">Marca (opcional)<input id="alimentoMarca" maxlength="120"></label>

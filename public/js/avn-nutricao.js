@@ -812,9 +812,10 @@ async function excluirAlimento(id,button){
  }catch(e){show(e.message,true);button.disabled=false;}
 }
 function fillFood(f){
+ limparDivergenciasIA();
  if(has('avisoConsultaIA')){$('avisoConsultaIA').hidden=true;$('avisoConsultaIA').textContent='';}
  state.origemImportacao=null;
- $('formAlimento').reset();$('tituloAlimento').textContent=f?'Editar '+CATALOG_LABEL:'Novo '+CATALOG_LABEL;$('alimentoId').value=f?.id||'';
+ $('formAlimento').reset();if(PAGE==='alimentos'&&has('toleranciaIA'))$('toleranciaIA').value=iaTolerancia;$('tituloAlimento').textContent=f?'Editar '+CATALOG_LABEL:'Novo '+CATALOG_LABEL;$('alimentoId').value=f?.id||'';
  $('alimentoNome').value=f?.nome||'';$('alimentoMarca').value=f?.marca||'';$('alimentoPreparo').value=f?.preparo||'';
  $('porcaoNome').value=f?.porcao_nome||'';$('porcaoGramas').value=f?.porcao_gramas||'';
  for(const [key] of MACROS)$('alim_'+key).value=f?.[key+'_100g']??'';
@@ -1063,7 +1064,72 @@ async function startUsers(){
   }
  }
 }
+let iaTolerancia=10,iaDivergencias=[];
+function limparDivergenciasIA(){
+ iaDivergencias=[];
+ if(PAGE==='alimentos'&&has('divergenciasIA')){
+  $('divergenciasIA').hidden=true;
+  $('divergenciasIALista').innerHTML='';
+ }
+}
+function diferencaIA(atual,novo){
+ if(atual===novo)return 0;
+ if(atual===0)return Infinity;
+ return Math.abs(novo-atual)/Math.abs(atual)*100;
+}
+function toleranciaIA(){
+ const campo=$('toleranciaIA');
+ const raw=String(campo.value??'').trim(),n=Number(raw);
+ if(raw!==''&&Number.isFinite(n)&&n>=0&&n<=100)iaTolerancia=n;
+ return iaTolerancia;
+}
+function divergenciasVisiveisIA(){
+ const limite=toleranciaIA();
+ return iaDivergencias.flatMap(item=>{
+  const raw=String($(item.id).value??'').trim(),atual=Number(raw);
+  if(raw===''||!Number.isFinite(atual)||atual<0)return [];
+  const pct=diferencaIA(atual,item.novo);
+  return (pct>limite+1e-9)?[{...item,atual,pct}]:[];
+ });
+}
+function renderDivergenciasIA(){
+ const itens=divergenciasVisiveisIA();
+ $('divergenciasIA').hidden=!itens.length;
+ $('divergenciasIALista').innerHTML=itens.map(({id,label,unit,atual,novo,pct})=>
+  '<div class="card stack"><strong>'+esc(label)+'</strong><span>Atual: '+esc(fmt(atual,8))+' '+esc(unit)+' · IA: '+esc(fmt(novo,8))+' '+esc(unit)+'</span><span class="muted">'+(Number.isFinite(pct)?'Diferença: '+esc(fmt(pct,2))+'%':'Valor atual zero; diferença percentual não calculável.')+'</span><div class="avn-row"><button type="button" class="secondary" data-ia-manter="'+esc(id)+'">Manter atual</button><button type="button" class="secondary" data-ia-usar="'+esc(id)+'">Usar valor da IA</button></div></div>'
+ ).join('');
+}
+function compararNutrientesIA(d){
+ limparDivergenciasIA();
+ for(const [prefix,campos,valores] of [['alim',MACROS,d.macros],['micro',MICRO,d.micros]]){
+  for(const [key,label,unit] of campos){
+   const id=prefix+'_'+key,campo=$(id),novo=valores?.[key];
+   if(typeof novo!=='number'||!Number.isFinite(novo)||novo<0)continue;
+   if(String(campo.value??'').trim()===''){campo.value=novo;continue;}
+   iaDivergencias.push({id,label,unit,novo});
+  }
+ }
+ renderDivergenciasIA();
+}
 function configurarIA(){
+ if(PAGE==='alimentos'){
+  $('toleranciaIA').value=iaTolerancia;
+  $('formAlimento').addEventListener('input',e=>{
+   const id=e.target?.id||'';
+   if(['alimentoNome','alimentoMarca','alimentoPreparo'].includes(id)){limparDivergenciasIA();return;}
+   if(id==='toleranciaIA'||iaDivergencias.some(item=>item.id===id))renderDivergenciasIA();
+  });
+  $('divergenciasIALista').onclick=e=>{
+   const botao=e.target.closest('button[data-ia-usar],button[data-ia-manter]');
+   if(!botao)return;
+   const id=botao.dataset.iaUsar||botao.dataset.iaManter;
+   const item=divergenciasVisiveisIA().find(x=>x.id===id);
+   if(!item){renderDivergenciasIA();return;}
+   if(botao.dataset.iaUsar)$(id).value=item.novo;
+   iaDivergencias=iaDivergencias.filter(x=>x.id!==id);
+   renderDivergenciasIA();
+  };
+ }
  if(!window.AVNComparadorAlimentos)throw Error('Comparador nutricional não foi carregado. Atualize a página.');
  window.AVNComparadorAlimentos.iniciar({
   api,send,esc,fmt,MACROS,getMicros:()=>MICRO,
@@ -1071,19 +1137,24 @@ function configurarIA(){
    // A consulta preenche os nutrientes, mas jamais transforma uma edicao em novo cadastro.
    // Preservar o ID garante que "Salvar alimento" use PUT no registro existente.
    const editando=Boolean(v('alimentoId'));
-   if(!editando){
+   const comparar=PAGE==='alimentos'&&fonte==='ia_pesquisa';
+   if(!editando&&!comparar){
     fillFood(null);
     $('alimentoNome').value=String(d.nome||d.descricao||'').trim();
     $('alimentoMarca').value=String(d.marca||'');
     $('alimentoPreparo').value=String(d.preparo||'');
    }
+   if(comparar&&!editando&&!String(v('alimentoNome')).trim())$('alimentoNome').value=String(d.nome||d.descricao||'').trim();
    state.origemImportacao={fonte,fonte_referencia:fonte==='ia_pesquisa'
     ?(Array.isArray(d.fontes)?d.fontes.find(x=>x.url&&x.url.length<=240)?.url:'')||''
     :String(d.fonteUrl||d.fonte_referencia||'')};
    // Uma nova consulta não apaga dados já informados quando a IA não encontra um valor.
-   const preservar=editando&&fonte==='ia_pesquisa';
-   for(const [key] of MACROS){const n=d.macros?.[key];if(!preservar||n!=null)$('alim_'+key).value=n??'';}
-   for(const [key] of MICRO){const n=d.micros?.[key];if(!preservar||n!=null)$('micro_'+key).value=n??'';}
+   if(comparar)compararNutrientesIA(d);
+   else{
+    const preservar=editando&&fonte==='ia_pesquisa';
+    for(const [key] of MACROS){const n=d.macros?.[key];if(!preservar||n!=null)$('alim_'+key).value=n??'';}
+    for(const [key] of MICRO){const n=d.micros?.[key];if(!preservar||n!=null)$('micro_'+key).value=n??'';}
+   }
    if(has('avisoConsultaIA')){
     const aviso=$('avisoConsultaIA'),complemento=d.pesquisa_complementar;
     const incompleta=complemento?.status==='falhou'||complemento?.status==='sem_fontes';
@@ -1092,7 +1163,8 @@ function configurarIA(){
     aviso.hidden=!incompleta&&!semVinculo&&!referencias.length;
     aviso.textContent=[semVinculo?'A composição inicial não está vinculada a uma fonte específica. Confira os valores estimados antes de salvar.':'',incompleta?'Pesquisa complementar não concluída ou sem fontes. Os dados já cadastrados sem novos valores foram preservados.':'',...referencias].filter(Boolean).join(' ');
    }
-   show('Dados de '+({taco:'TACO',usda_fdc:'USDA',ia_pesquisa:'IA'}[fonte]||fonte)+' preenchidos. '+(editando?'O alimento original continuará em edição. Confira os nutrientes e salve para atualizá-lo.':'Confira nome, preparo e nutrientes, depois clique em Salvar alimento.'));
+   if(comparar)show('Consulta concluída. Campos vazios foram preenchidos quando havia dados. Revise as divergências e salve o alimento.');
+   else show('Dados de '+({taco:'TACO',usda_fdc:'USDA',ia_pesquisa:'IA'}[fonte]||fonte)+' preenchidos. '+(editando?'O alimento original continuará em edição. Confira os nutrientes e salve para atualizá-lo.':'Confira nome, preparo e nutrientes, depois clique em Salvar alimento.'));
    $('formAlimento').scrollIntoView({behavior:'smooth',block:'start'});
   }
  });
