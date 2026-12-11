@@ -196,3 +196,9 @@ dialog.receita-modal-micro-editar{width:min(740px,calc(100% - 24px));}
 /* Ações de arquivamento da lista de receitas. */
 .receita-lista-acoes{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0}
 @media(max-width:620px){.receita-lista-linha{flex-wrap:wrap}.receita-lista-acoes{width:100%;justify-content:flex-start}.receitas-lista>.avn-row{flex-wrap:wrap}}
+
+/* Data de inclusão: somente leitura, sem alterar as demais ações. */
+.receita-modal .receita-linha{grid-template-columns:minmax(0,2fr) minmax(85px,1fr) minmax(112px,1fr) auto}
+.receita-modal .receita-data-inclusao input{cursor:default;min-width:0;width:100%;box-sizing:border-box}
+.receita-data-detalhe:empty{display:none}
+@media(max-width:650px){.receita-modal .receita-linha{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.receita-modal .receita-linha button{grid-column:auto}}
