@@ -147,10 +147,39 @@ function ensureDialogs(){
    if(sourcesTab==='externos')loadExternalExamples(activeKey);
    return;
   }
+  const correction=event.target.closest('button[data-correct-food]');
+  if(correction){correctMicro(correction);return;}
   const btn=event.target.closest('button[data-edit-food]');
   if(btn)openEditor(btn.dataset.editFood);
  });
 }
+async function correctMicro(button){
+ if(locked)return;
+ const uid=String(state.usuarioId||''),key=activeKey,id=button.dataset.correctFood,n=nutrient(key);
+ if(!n||uid!==sessionId)return;
+ const status=document.createElement('p');status.className='muted';status.setAttribute('role','status');
+ button.parentElement.appendChild(status);
+ button.disabled=true;locked=true;status.textContent='Pesquisando '+n.nome+' por 100 g…';
+ const path='/alimentos/'+encodeURIComponent(id)+'/micronutrientes/'+encodeURIComponent(key);
+ try{
+  const d=await send(path+'/pesquisar','POST',{usuarioId:uid});
+  if(uid!==String(state.usuarioId)||activeKey!==key||!$('avnMicroFontesModal')?.open)return;
+  if(!hasAmount(d.valor)){status.textContent='Nenhum valor encontrado. Sem dado mantido.';return;}
+  if(!d.ja_cadastrado){
+   const origem=(d.fontes||[]).map(f=>f.titulo+' — '+f.url).join('\n');
+   const msg=n.nome+': '+numberText(d.valor,4)+' '+n.unidade+' por 100 g.\n'+(origem||'')+'\nValor de referência: confirme antes de salvar.';
+   if(!window.confirm(msg)){status.textContent='Valor não salvo.';return;}
+   const saved=await send(path,'PATCH',{usuarioId:uid,valor:d.valor});
+   if(uid!==String(state.usuarioId))return;
+   state.alimentos=state.alimentos.map(f=>String(f.id)===id?saved:f);
+  }
+  await loadDiet();
+  await window.AVNDietaMicros?.refresh?.();
+  if(uid===String(state.usuarioId)&&activeKey===key)renderDetails();
+ }catch(err){status.textContent='Não foi possível corrigir: '+(err.message||'erro desconhecido');}
+ finally{locked=false;button.disabled=false;}
+}
+const correctButton=id=>'<button type="button" class="secondary" data-correct-food="'+escapeText(id)+'">Corrigir</button>';
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function nutrient(key){return catalogue.find(n=>n.codigo===key);}
 function editable(food){
@@ -177,11 +206,12 @@ function renderDetails(){
    const receita=item.alimento_tipo==='receita'||item.alimento_fonte==='receita';
    let micros=(receita?item.micronutrientes_100g:(comp?.micros||comp?.micronutrientes_100g))||item.micronutrientes_100g||{};
    if(typeof micros==='string'){try{micros=JSON.parse(micros);}catch(_){micros={};}}
-   return micros;
+   const live=foodMicros(item);
+   return {...live,...micros,[activeKey]:hasAmount(micros?.[activeKey])?micros[activeKey]:live[activeKey]};
   };
   const missing=state.dieta.filter(item=>!hasAmount(microsItem(item)?.[activeKey])||
    !!diagnostico?.missingFor(item.alimento_id,activeKey).length);
-  target.innerHTML='<p class="muted">Alimentos e ingredientes de receitas sem informação de <strong>'+escapeText(n.nome)+'</strong>. Toque no nome do ingrediente para abrir o cadastro e corrigir os dados.</p>'+
+  target.innerHTML='<p class="muted">Alimentos e ingredientes de receitas sem informação de <strong>'+escapeText(n.nome)+'</strong>. Use Corrigir para pesquisar somente este nutriente; os demais dados serão preservados.</p>'+
    (missing.length?'<div class="avn-micro-food-list">'+missing.map(item=>{
     const food=state.alimentos.find(f=>String(f.id)===String(item.alimento_id));
     const label=item.alimento_nome||food?.nome||'Alimento';
@@ -195,18 +225,18 @@ function renderDetails(){
        const meta={id:ing.id,tipo:ing.tipo,fonte:ing.tipo==='receita'?'receita':'manual'};
        const caminho=ing.trilha.join(' → ');
        return '<div class="avn-micro-ingrediente-line"><div>'+foodLink(meta,ing.nome)+
-        '<small>'+escapeText(ing.indisponivel?'Não foi possível consultar os ingredientes desta receita.':'Ingrediente de '+caminho+' · '+n.nome+' sem dado')+'</small></div></div>';
+        '<small>'+escapeText(ing.indisponivel?'Não foi possível consultar os ingredientes desta receita.':'Ingrediente de '+caminho+' · '+n.nome+' sem dado')+'</small></div>'+(!ing.indisponivel&&ing.tipo!=='receita'?correctButton(ing.id):'')+'</div>';
       }).join('')+'</div>':
       '<small>Não há detalhamento disponível; abra a receita para conferir seus ingredientes.</small>')+
       '</div></div>';
     }
     const canEdit=editable(food);
     return '<div class="avn-micro-food-line"><div>'+foodLink(cadastro,label)+descricao+'</div>'+
-     (canEdit?'<button type="button" class="secondary" data-edit-food="'+escapeText(food.id)+'">Preencher micronutrientes</button>':
+     (canEdit?correctButton(food.id):
        '<small>Abra o cadastro pelo nome para corrigir a composição.</small>')+
      '</div>';
    }).join('')+'</div>':'<p class="avn-micro-complete">Todos os itens e ingredientes analisados têm informação cadastrada para este nutriente.</p>')+
-   '<p class="muted">Valores ausentes não equivalem a zero. Ao corrigir um ingrediente, confira a atualização dos valores da receita e reabra a análise.</p>';
+   '<p class="muted">Valores ausentes não equivalem a zero. Após salvar, a composição da receita e a análise são atualizadas.</p>';
   return;
  }
  const registered=(Array.isArray(state.alimentos)?state.alimentos:[]).map(food=>({food,value:foodMicros(food)[activeKey]}))
