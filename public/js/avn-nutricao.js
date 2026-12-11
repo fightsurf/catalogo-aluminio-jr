@@ -1102,6 +1102,7 @@ function configurarIA(){
 
 function configurarTabelaNutricional(){
  const botao=$('consultarTabelaNutricional'),arquivo=$('arquivoTabelaNutricional');
+ const camera=$('arquivoCameraTabelaNutricional'),tirarFoto=$('tirarFotoTabelaNutricional');
  const modal=$('modalTabelaNutricional'),preview=$('imagemTabelaPreview');
  const status=$('statusTabelaNutricional'),resumo=$('resultadoTabelaNutricional');
  const aplicar=$('aplicarTabelaNutricional');
@@ -1127,11 +1128,17 @@ function configurarTabelaNutricional(){
   if(controle){controle.abort();controle=null;}
   liberarPreview();resultado=null;resumo.hidden=true;aplicar.disabled=true;
   arquivo.value='';
-  status.textContent='Cole uma imagem com Ctrl+V ou selecione um arquivo.';
+  if(camera)camera.value='';
+  status.textContent=camera?'Cole uma imagem, selecione um arquivo ou tire uma foto.':'Cole uma imagem com Ctrl+V ou selecione um arquivo.';
   if(!modal.open)modal.showModal();
   areaColar.focus({preventScroll:true});
  };
  $('selecionarArquivoTabelaNutricional').onclick=()=>{arquivo.value='';arquivo.click();};
+ // A captura nativa usa o mesmo processamento e a mesma revisão do arquivo selecionado.
+ if(camera&&tirarFoto){
+  tirarFoto.onclick=()=>{camera.value='';camera.click();};
+  camera.onchange=()=>{if(modal.open)processarFoto(camera.files?.[0]);};
+ }
  // A área editável permite usar a opção Colar dos dispositivos móveis.
  // Impedimos a inserção de texto ou HTML: só uma imagem será processada.
  areaColar.addEventListener('beforeinput',event=>{
