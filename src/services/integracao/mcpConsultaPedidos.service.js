@@ -324,5 +324,24 @@ async function detalharPedido({ id_mestre } = {}) {
     somente_leitura: true
   };
 }
-module.exports = { buscarCarradas, consultarPedidos, detalharPedido, resolverCliente };
+async function consultarProducaoCarrada({ data, descricao = '' } = {}) {
+  const busca = await buscarCarradas({ data, descricao });
+  if (busca.total_encontrado !== 1) return { ...busca, resumo: null };
+  const c = busca.carradas[0];
+  const r = await carradas.consultarProducaoCarrada(c.codigo);
+  validar(r && Number(r.codigo) === c.codigo && texto(r.data).slice(0, 10) === data, 'Carrada indisponível ou alterada; consulte novamente.');
+  for (const k of ['quantidadeItens', 'quantidadeItensProntos', 'quantidadeItensAProduzir']) {
+    validar(Number.isFinite(r[k]) && r[k] >= 0, 'Quantidade de produção indisponível.');
+  }
+  validar(Math.abs(r.quantidadeItens - r.quantidadeItensProntos - r.quantidadeItensAProduzir) < 1e-8, 'Resumo de produção inconsistente.');
+  return { ...busca, instrucao: 'Informe a quantidade de unidades a produzir, conforme o resumo de produção da carrada.', resumo: {
+    quantidade_itens: r.quantidadeItens,
+    quantidade_itens_prontos: r.quantidadeItensProntos,
+    quantidade_itens_a_produzir: r.quantidadeItensAProduzir,
+    quantidade_pedidos: r.quantidadePedidos,
+    quantidade_pedidos_prontos: r.quantidadePedidosProntos,
+    quantidade_pedidos_a_produzir: r.quantidadePedidosAProduzir
+  } };
+}
+module.exports = { consultarProducaoCarrada, buscarCarradas, consultarPedidos, detalharPedido, resolverCliente };
 
