@@ -123,10 +123,15 @@ function renderImportacao(itens){
    incluir.closest('label').hidden=modoExistente&&!select.value;
   };
   const sincronizar=configurarBuscaImportacao(linha);
-  existe.addEventListener('change',()=>{modoExistente=existe.checked;incluir.checked=false;select.value='';sincronizar();atualizar();});
-  incluir.addEventListener('change',()=>{if(!modoExistente&&incluir.checked){existe.checked=false;atualizar();}});
-  select.addEventListener('change',()=>{if(select.value){modoExistente=true;existe.checked=true;incluir.checked=true;}atualizar();});
-  linha.querySelector('.busca-alim-review').addEventListener('input',()=>{incluir.checked=false;atualizar();});
+  existe.addEventListener('change',()=>{modoExistente=existe.checked;incluir.checked=false;select.value='';sincronizar();atualizar();atualizarCorConfirmada();});
+  function atualizarCorConfirmada(){
+   const g=Number(linha.querySelector('.peso-review').value);
+   linha.classList.toggle('revisar',!(modoExistente&&select.value&&incluir.checked&&Number.isFinite(g)&&g>0&&g<=10000));
+  }
+  incluir.addEventListener('change',()=>{if(!modoExistente&&incluir.checked){existe.checked=false;atualizar();}atualizarCorConfirmada();});
+  linha.querySelector('.peso-review').addEventListener('input',atualizarCorConfirmada);
+  select.addEventListener('change',()=>{if(select.value){modoExistente=true;existe.checked=true;incluir.checked=true;}atualizar();atualizarCorConfirmada();});
+  linha.querySelector('.busca-alim-review').addEventListener('input',()=>{incluir.checked=false;atualizar();atualizarCorConfirmada();});
   nome.addEventListener('blur',()=>{nome.value=nomeFormatado(nome.value);});
   atualizar();area.appendChild(linha);
  }
@@ -164,24 +169,61 @@ const chaveIngrediente=a=>{
  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
  return [norm([a.nome,a.preparo].filter(Boolean).join(' ')).split(' ').filter(Boolean).sort().join(' '),norm(a.marca)].join('|');
 };
-async function cadastrarIngredienteIA(identidade,usuario,ativo){
- const candidatos=await api('/receitas/catalogo?usuarioId='+encodeURIComponent(usuario)+'&busca='+encodeURIComponent(identidade.nome));
+function criarProgressoIngredientes(itens){
+ let modal=$('modalProgressoIngredientes');
+ if(!modal){
+  modal=document.createElement('dialog');modal.id='modalProgressoIngredientes';modal.className='receita-modal receita-modal-secundario';
+  modal.setAttribute('aria-labelledby','tituloProgressoIngredientes');
+  modal.innerHTML='<div class="receita-modal-head"><h2 id="tituloProgressoIngredientes">Cadastro dos ingredientes</h2><button type="button" class="secondary" id="fecharProgressoIngredientes">Continuar</button></div><section class="receita-modal-conteudo stack"><strong id="contagemProgressoIngredientes" role="status" aria-live="polite"></strong><progress id="barraProgressoIngredientes" style="width:100%;height:18px;accent-color:#60a5fa" aria-label="Ingredientes processados"></progress><p id="etapaProgressoIngredientes" role="status" aria-live="polite"></p><ol id="listaProgressoIngredientes" style="display:grid;gap:9px;padding-left:26px;overflow-wrap:anywhere"></ol></section>';
+  document.body.appendChild(modal);
+  modal.addEventListener('cancel',e=>{if(aplicandoImportacao)e.preventDefault();});
+  $('fecharProgressoIngredientes').onclick=()=>{if(!aplicandoImportacao)modal.close();};
+ }
+ const lista=$('listaProgressoIngredientes'),barra=$('barraProgressoIngredientes'),contagem=$('contagemProgressoIngredientes'),etapa=$('etapaProgressoIngredientes'),fechar=$('fecharProgressoIngredientes');
+ lista.replaceChildren();barra.max=itens.length;barra.value=0;
+ let finalizados=0,sucesso=0,erros=0;
+ const entradas=itens.map(item=>{
+  const li=document.createElement('li');
+  const nome=alimentos.find(a=>String(a.id)===String(item.alimento))?.nome||item.identidade.nome||'Ingrediente';
+  li.textContent=nome+' — Aguardando';lista.appendChild(li);return {li,nome};
+ });
+ function resumo(){contagem.textContent=finalizados+' de '+itens.length+' processados · '+sucesso+' prontos · '+erros+' pendentes';barra.value=finalizados;}
+ resumo();etapa.textContent='Iniciando…';fechar.disabled=true;modal.showModal();
+ return {
+  etapa(i,m){etapa.textContent=(i+1)+'/'+itens.length+' — '+entradas[i].nome+': '+m;entradas[i].li.textContent=entradas[i].nome+' — '+m;},
+  fim(i,m,ok,aviso=false){const e=entradas[i];e.li.textContent=(ok?'✓ ':'⚠ ')+e.nome+' — '+m;e.li.style.color=ok&&!aviso?'#a6e6b7':'#f5d59a';finalizados++;if(ok)sucesso++;else erros++;resumo();},
+  concluir(m){etapa.textContent=m;fechar.disabled=false;fechar.focus();}
+ };
+}
+const apiIngrediente=(url,options={},timeout=30000)=>api(url,{...options,signal:AbortSignal.timeout(timeout)});
+async function cadastrarIngredienteIA(identidade,usuario,ativo,etapa=()=>{}){
+ etapa('Verificando cadastro existente…');
+ const candidatos=await apiIngrediente('/receitas/catalogo?usuarioId='+encodeURIComponent(usuario)+'&busca='+encodeURIComponent(identidade.nome));
  if(!ativo())throw Error('Importação interrompida.');
  const local=[...alimentos,...candidatos].find(a=>a.tipo==='alimento'&&a.fonte!=='receita'&&chaveIngrediente(a)===chaveIngrediente(identidade));
- if(local)return local;
- const pesquisa=await api('/consulta-ia/gerar-json',{method:'POST',body:JSON.stringify(identidade)});
+ if(local)return {alimento:local,cadastrado:false};
+ etapa('Pesquisando macros e micronutrientes com IA…');
+ const pesquisa=await apiIngrediente('/consulta-ia/gerar-json',{method:'POST',body:JSON.stringify(identidade)},350000);
  if(!ativo())throw Error('Importação interrompida.');
  const macros=pesquisa?.macros,micros=pesquisa?.micros;
- const validos=['kcal','proteinas_g','carboidratos_g','gorduras_g'];
- if(!macros||!micros||validos.some(k=>typeof macros[k]!=='number'||!Number.isFinite(macros[k])||macros[k]<0))throw Error('A pesquisa não retornou todos os macronutrientes essenciais.');
+ const campos=['kcal','proteinas_g','carboidratos_g','gorduras_g','fibras_g'];
+ if(!macros||typeof macros!=='object'||Array.isArray(macros)||!micros||typeof micros!=='object'||Array.isArray(micros))throw Error('Resposta nutricional inválida.');
+ if(campos.some(k=>macros[k]!=null&&(typeof macros[k]!=='number'||!Number.isFinite(macros[k])||macros[k]<0||macros[k]>(k==='kcal'?1000:100))))throw Error('Valor de macronutriente inválido.');
+ if(!campos.some(k=>macros[k]!=null))throw Error('Nenhum macronutriente encontrado. Revise o alimento.');
+ // O servidor aceita composição parcial; campos desconhecidos permanecem nulos.
+ const faltantes=campos.slice(0,4).filter(k=>macros[k]==null);
  const referencia=(pesquisa.fontes||[]).find(f=>typeof f.url==='string'&&f.url.length<=240&&/^https:\/\/[^\s]+$/.test(f.url))?.url||null;
  const item={...identidade,macros,micros,fonte:'ia_pesquisa',fonte_referencia:referencia};
  // A rota em lote revalida composição e duplicidade dentro de transação com lock.
- const salvo=await api('/importacao-lote/salvar',{method:'POST',body:JSON.stringify({usuarioId:usuario,itens:[item]})});
+ etapa('Gravando alimento no banco de dados…');
+ const salvo=await apiIngrediente('/importacao-lote/salvar',{method:'POST',body:JSON.stringify({usuarioId:usuario,itens:[item]})});
  const id=salvo.cadastrados?.[0]?.id||salvo.ignorados?.[0]?.id;
  if(!id)throw Error('O cadastro não retornou o identificador do alimento.');
  if(!ativo())throw Error('Importação interrompida após cadastrar o alimento.');
- return api('/alimentos/'+encodeURIComponent(id)+'?usuarioId='+encodeURIComponent(usuario));
+ etapa('Conferindo cadastro gravado…');
+ const alimento=await apiIngrediente('/alimentos/'+encodeURIComponent(id)+'?usuarioId='+encodeURIComponent(usuario));
+ if(String(alimento?.id)!==String(id))throw Error('Não foi possível confirmar o cadastro. Tente novamente.');
+ return {alimento,cadastrado:!!salvo.cadastrados?.[0]?.id,faltantes};
 }
 async function aplicarImportacao(){
  if(aplicandoImportacao)return;
@@ -211,26 +253,48 @@ async function aplicarImportacao(){
  const estados=controles.map(c=>[c,c.disabled]);
  aplicandoImportacao=true;
  controles.forEach(c=>{c.disabled=true;});
- let atual=null,concluidos=0;
- const totalNovos=itens.filter(i=>!i.alimento).length;
+ let concluidos=0,pendentes=0,parciais=0,progresso;
  try{
-  for(const item of itens){
-   if(item.alimento)continue;
-   atual=item;
+  progresso=criarProgressoIngredientes(itens);
+  for(const [indice,item] of itens.entries()){
    if(!ativo())throw Error('Importação interrompida.');
-   $('statusImportacao').textContent='Cadastrando alimento '+(concluidos+1)+' de '+totalNovos+': '+item.identidade.nome+' — pesquisando macros e micronutrientes…';
-   const novo=await cadastrarIngredienteIA(item.identidade,usuario,ativo);
-   if(!ativo())throw Error('Importação interrompida.');
-   if(!alimentos.some(a=>String(a.id)===String(novo.id)))alimentos.push(novo);
-   item.alimento=String(novo.id);
-   // Atualiza a linha já resolvida para permitir repetir somente as pesquisas que falharam.
-   const select=item.linha.querySelector('.alim-review');
-   select.innerHTML=opcoes(item.alimento);
-   select.value=item.alimento;
-   select.dispatchEvent(new Event('change'));
-   concluidos++;
+   if(item.alimento){
+    item.linha.classList.remove('revisar');
+    progresso.fim(indice,'Já cadastrado — pronto para incluir',true);
+    continue;
+   }
+   try{
+    const resultado=await cadastrarIngredienteIA(item.identidade,usuario,ativo,m=>progresso.etapa(indice,m));
+    if(!ativo())throw Error('Importação interrompida.');
+    const novo=resultado.alimento;
+    if(!alimentos.some(a=>String(a.id)===String(novo.id)))alimentos.push(novo);
+    item.alimento=String(novo.id);
+    const select=item.linha.querySelector('.alim-review');
+    select.innerHTML=opcoes(item.alimento);
+    select.value=item.alimento;
+    select.dispatchEvent(new Event('change'));
+    const faltantes=['kcal','proteinas_g','carboidratos_g','gorduras_g'].filter(k=>novo[k+'_100g']==null);
+    const aviso=faltantes.length?' — composição parcial (sem '+faltantes.map(k=>({kcal:'calorias',proteinas_g:'proteínas',carboidratos_g:'carboidratos',gorduras_g:'gorduras'}[k])).join(', ')+')':'';
+    if(aviso)parciais++;
+    item.linha.classList.toggle('revisar',!!aviso);
+    item.linha.querySelector('.obs').textContent=(resultado.cadastrado?'Alimento cadastrado':'Alimento já cadastrado')+aviso+'.';
+    progresso.fim(indice,(resultado.cadastrado?'Alimento cadastrado':'Já cadastrado')+aviso,true,!!aviso);
+    concluidos++;
+   }catch(e){
+    if(!ativo())throw e;
+    pendentes++;
+    item.linha.classList.add('revisar');
+    item.linha.querySelector('.obs').textContent='Cadastro pendente: '+e.message;
+    progresso.fim(indice,'Pendente: '+e.message,false);
+   }
   }
-  if(!ativo())return;
+  if(!ativo())throw Error('Importação interrompida.');
+  if(pendentes){
+   const resumo=pendentes+' ingrediente(s) pendente(s). Cadastros concluídos foram preservados. Revise e tente novamente; nenhum ingrediente desta seleção foi ainda acrescentado à receita.';
+   $('statusImportacao').textContent=resumo;
+   progresso.concluir(resumo);
+   return;
+  }
   // Preserva as linhas que já estavam na receita; atualiza opções sem perder seleções.
   const anteriores=[...$('ingredientes').querySelectorAll('.receita-linha')];
   if(anteriores.length===1&&!anteriores[0].querySelector('select').value&&!anteriores[0].querySelector('.gramas').value)anteriores[0].remove();
@@ -242,9 +306,13 @@ async function aplicarImportacao(){
   $('statusImportacao').textContent=itens.length+' ingrediente(s) acrescentados. Confira a lista antes de salvar a receita.';
   soma();
   modal.close();
-  alertar(itens.length+' ingrediente(s) adicionados à receita.'+(concluidos?' Novos alimentos cadastrados/recuperados: '+concluidos+'.':'')+' Confira o rendimento e salve a receita.');
+  const resumo=itens.length+' ingrediente(s) adicionados à receita.'+(concluidos?' Cadastros concluídos/recuperados: '+concluidos+'.':'')+(parciais?' '+parciais+' alimento(s) com macros parciais; revise a composição.':'')+' Confira o rendimento e salve a receita.';
+  alertar(resumo);
+  progresso.concluir(resumo);
  }catch(e){
-  if(ativo()){$('statusImportacao').textContent=(atual?atual.identidade.nome+': ':'')+e.message+' Nenhum ingrediente desta importação foi acrescentado à receita. Cadastros já concluídos foram preservados; tente novamente.';if(atual)atual.linha.classList.add('revisar');}
+  const mensagem=e.message+' Cadastros já concluídos foram preservados; revise a lista.';
+  if(ativo())$('statusImportacao').textContent=mensagem;
+  if(progresso)progresso.concluir(mensagem);
  }finally{
   aplicandoImportacao=false;estados.forEach(([c,d])=>{c.disabled=d;});
  }
