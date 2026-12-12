@@ -138,3 +138,53 @@ test('consulta antes da execução, voz local real, MP3, pausa, retomada e próx
   x.vinculado = false;
   assert.equal((await fetch(arquivo)).status,404);
 });
+
+test('áudio pausado ou em carregamento também fica protegido ao cancelar ou recusar', async t => {
+  const { pedir } = await preparar(t);
+  for (const playerActivity of ['PAUSED','BUFFER_UNDERRUN','PLAYING']) {
+    const player = {playerActivity};
+    const consulta = await pedir('LaunchRequest',player);
+    assert.match(consulta.outputSpeech.text,/substituir/);
+    assert.equal(consulta.directives,undefined);
+    for (const acao of ['AMAZON.NoIntent','AMAZON.CancelIntent','AMAZON.StopIntent']) {
+      const desistir = await pedir(acao,player,consulta.sessao);
+      assert.equal(desistir.directives,undefined);
+      assert.equal(desistir.shouldEndSession,true);
+    }
+  }
+});
+
+test('botões sem sessão, voltar, repetir e encerrar invalidam apenas a faixa do treino', async t => {
+  const { pedir, local } = await preparar(t);
+  const inicio = await pedir('IniciarTreinoIntent',{playerActivity:'IDLE'});
+  const stream = r => r.directives[0].audioItem.stream;
+  const player = (r,ms) => ({token:stream(r).token,offsetInMilliseconds:ms,playerActivity:'PLAYING'});
+  const botao = await pedir('PlaybackController.NextCommandIssued',player(inicio,32000));
+  assert.equal(stream(botao).offsetInMilliseconds,45000);
+  assert.equal(botao.outputSpeech,undefined);
+  const repetir = await pedir('AMAZON.RepeatIntent',player(botao,61000));
+  assert.equal(stream(repetir).offsetInMilliseconds,57000);
+  const voltar = await pedir('AMAZON.PreviousIntent',player(repetir,64000));
+  assert.equal(stream(voltar).offsetInMilliseconds,30000);
+  const zerar = await pedir('AMAZON.StartOverIntent',player(voltar,34000));
+  assert.equal(stream(zerar).offsetInMilliseconds,0);
+  const arquivo = local + new URL(stream(zerar).url).pathname;
+  const fim = await pedir('AMAZON.StopIntent',player(zerar,29000));
+  assert.equal(fim.directives[0].type,'AudioPlayer.Stop');
+  assert.equal((await fetch(arquivo,{method:'HEAD'})).status,404);
+  assert.equal((await pedir('AMAZON.ResumeIntent',player(zerar,29000))).directives,undefined);
+});
+
+test('fim do guia e falha de reprodução liberam o MP3 e impedem retomada indevida', async t => {
+  const { pedir, local } = await preparar(t);
+  for (const tipo of ['AudioPlayer.PlaybackFinished','AudioPlayer.PlaybackFailed']) {
+    const inicio = await pedir('IniciarTreinoIntent',{playerActivity:'IDLE'});
+    const {token,url} = inicio.directives[0].audioItem.stream;
+    const endereco = local + new URL(url).pathname;
+    assert.equal((await fetch(endereco,{method:'HEAD'})).status,200);
+    const evento = await pedir(tipo,undefined,{}, {token,offsetInMilliseconds:77000});
+    assert.equal(evento.directives,undefined);
+    assert.equal((await fetch(endereco,{method:'HEAD'})).status,404);
+    assert.equal((await pedir('AMAZON.ResumeIntent',{token,playerActivity:'FINISHED'})).directives,undefined);
+  }
+});
