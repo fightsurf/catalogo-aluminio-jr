@@ -230,6 +230,99 @@ router.post('/interpretar',receberImagemReceita,route(async(req,res)=>{
  const dados=await interpretar(req.body?.texto,catalogo,req.file);
  res.set('Cache-Control','no-store').json(dados);
 }));
+
+const consultaAuditoriaIA=require('../../services/avn/avn-nutricao-ia-json.service');
+const auditoriaMacros=[['kcal','Energia','kcal'],['proteinas_g','Proteínas','g'],['carboidratos_g','Carboidratos','g'],['gorduras_g','Gorduras','g'],['fibras_g','Fibras','g']];
+function valorAuditoria(v){return v==null||v===''||!Number.isFinite(Number(v))||Number(v)<0?null:Number(v);}
+function compararAuditoria(atual,sugerido){
+ if(sugerido===null)return {status:'sem_dado',diferenca_percentual:null};
+ if(atual===null)return {status:'faltante',diferenca_percentual:null};
+ if(atual===0)return {status:sugerido===0?'ok':'divergente',diferenca_percentual:sugerido===0?0:null};
+ const delta=Math.abs(sugerido-atual)/atual*100;
+ return {status:delta>10+1e-9?'divergente':'ok',diferenca_percentual:delta};
+}
+async function planoAuditoria(db,u,recId){
+ if(!id(recId))throw bad('Receita inválida.');
+ const r=(await db.query('SELECT * FROM public.avn_receitas WHERE id=$1 AND usuario_id=$2',[recId,u])).rows[0];
+ if(!r)throw bad('Receita não encontrada.',404);
+ const ns=(await db.query('SELECT codigo,nome,unidade,categoria FROM public.avn_nutrientes ORDER BY codigo')).rows;
+ const campos=[...auditoriaMacros.map(([codigo,nome,unidade])=>({codigo,nome,unidade,macro:true})),...ns.map(n=>({...n,macro:false}))];
+ const alimentos=new Map();let passos=0;
+ async function percorrer(receita,fator,caminho){
+  if(caminho.includes(String(receita.id))||caminho.length>15)throw bad('Dependência de receita inválida.');
+  const linhas=(await db.query(`SELECT ri.quantidade_g,a.* FROM public.avn_receita_ingredientes ri JOIN public.avn_alimentos a ON a.id=ri.alimento_id WHERE ri.receita_id=$1 ORDER BY ri.ordem,ri.id`,[receita.id])).rows;
+  for(const a of linhas){
+   if(++passos>240)throw bad('Receita muito extensa para auditoria.');
+   const g=Number(a.quantidade_g)*fator;
+   if(!Number.isFinite(g)||g<=0)throw bad('Peso de ingrediente inválido.');
+   if(a.fonte==='receita'){
+    const sub=(await db.query('SELECT * FROM public.avn_receitas WHERE alimento_id=$1 AND usuario_id=$2',[a.id,u])).rows[0];
+    if(!sub||!(Number(sub.rendimento_g)>0))throw bad('Sub-receita sem rendimento válido.');
+    await percorrer(sub,g/Number(sub.rendimento_g),[...caminho,String(receita.id)]);
+   }else{
+    const chave=String(a.id);
+    if(alimentos.has(chave)){alimentos.get(chave).gramas+=g;continue;}
+    const valores=Object.fromEntries(campos.map(c=>[c.codigo,valorAuditoria(c.macro?a[c.codigo+'_100g']:a.micronutrientes_100g?.[c.codigo])]));
+    alimentos.set(chave,{id:chave,nome:a.nome,marca:a.marca,preparo:a.preparo,gramas:g,editavel:a.ativo&&String(a.usuario_id)===String(u),valores});
+   }
+  }
+ }
+ await percorrer(r,1,[]);
+ const assoc=(await db.query('SELECT * FROM public.avn_alimentos WHERE id=$1 AND usuario_id=$2',[r.alimento_id,u])).rows[0];
+ if(!assoc)throw bad('Composição atual da receita não encontrada.');
+ const valores=Object.fromEntries(campos.map(c=>[c.codigo,valorAuditoria(c.macro?assoc[c.codigo+'_100g']:assoc.micronutrientes_100g?.[c.codigo])]));
+ return {nome:r.nome,rendimento_g:Number(r.rendimento_g),campos,ns,alimentos:[...alimentos.values()],valores};
+}
+router.get('/:id/auditoria',route(async(req,res)=>{
+ const u=uid(req.query.usuarioId);
+ const {ns,...plano}=await planoAuditoria(pool,u,req.params.id);
+ res.set('Cache-Control','no-store').json(plano);
+}));
+router.post('/:id/auditoria/pesquisar',route(async(req,res)=>{
+ const u=uid(req.body?.usuarioId),p=await planoAuditoria(pool,u,req.params.id);
+ const a=p.alimentos.find(x=>x.id===String(req.body?.alimentoId));
+ if(!a)throw bad('Alimento não pertence à receita.');
+ const contexto={nome:p.nome,rendimento_g:p.rendimento_g,composicao_atual_100g:p.valores,ingredientes:p.alimentos.map(({editavel,...i})=>i)};
+ const pesquisa=await consultaAuditoriaIA.gerar(a,p.ns,contexto);
+ const linhas=p.campos.map(c=>{
+  const atual=a.valores[c.codigo],sugerido=valorAuditoria(c.macro?pesquisa.macros?.[c.codigo]:pesquisa.micros?.[c.codigo]);
+  return {...c,atual,sugerido,...compararAuditoria(atual,sugerido)};
+ });
+ res.set('Cache-Control','no-store').json({alimento:a,linhas,fontes:pesquisa.fontes||[],observacoes:pesquisa.observacoes||'',alertas:pesquisa.alertas_validacao||[]});
+}));
+router.post('/:id/auditoria/aplicar',route(async(req,res)=>{
+ const u=uid(req.body?.usuarioId),itens=req.body?.itens;
+ if(!Array.isArray(itens)||!itens.length||itens.length>240)throw bad('Selecione as correções.');
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock($1::bigint)',[u]);
+  const p=await planoAuditoria(db,u,req.params.id),alterados=[],vistos=new Set();
+  for(const i of itens){
+   const a=p.alimentos.find(x=>x.id===String(i.alimentoId));
+   if(!a?.editavel||vistos.has(a.id))throw bad('Alimento compartilhado, indisponível ou duplicado.',409);
+   vistos.add(a.id);
+   if(!Array.isArray(i.correcoes)||!i.correcoes.length||i.correcoes.length>p.campos.length)throw bad('Correções inválidas.');
+   const f=(await db.query('SELECT * FROM public.avn_alimentos WHERE id=$1 AND usuario_id=$2 AND ativo FOR UPDATE',[a.id,u])).rows[0];
+   if(!f||f.fonte==='receita')throw bad('Alimento não editável.',409);
+   const m={...f.micronutrientes_100g},mac=Object.fromEntries(auditoriaMacros.map(([k])=>[k,f[k+'_100g']]));
+   const chaves=new Set();
+   for(const c of i.correcoes){
+    const campo=p.campos.find(n=>n.codigo===c.codigo);
+    if(!campo||chaves.has(c.codigo))throw bad('Nutriente inválido ou duplicado.');
+    chaves.add(c.codigo);
+    const atual=valorAuditoria(campo.macro?mac[c.codigo]:m[c.codigo]),v=c.sugerido;
+    if(atual!==c.atual)throw bad('O cadastro mudou após a auditoria. Execute novamente.',409);
+    if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>(campo.macro?(c.codigo==='kcal'?1000:100):1000000)||!['faltante','divergente'].includes(compararAuditoria(atual,v).status))throw bad('Valor inválido ou dentro da tolerância de 10%.');
+    if(campo.macro)mac[c.codigo]=v;else m[c.codigo]=v;
+   }
+   await db.query(`UPDATE public.avn_alimentos SET kcal_100g=$1,proteinas_g_100g=$2,carboidratos_g_100g=$3,gorduras_g_100g=$4,fibras_g_100g=$5,micronutrientes_100g=$6::jsonb,atualizado_em=NOW() WHERE id=$7 AND usuario_id=$8`,[...auditoriaMacros.map(([k])=>mac[k]),JSON.stringify(m),a.id,u]);
+   alterados.push(a.id);
+  }
+  for(const a of alterados)await recalcularDependentes(db,0,a,u,p.ns.map(n=>n.codigo));
+  await db.query('COMMIT');res.json({alimentos:alterados.length,correcoes:itens.reduce((n,i)=>n+i.correcoes.length,0)});
+ }catch(e){await db.query('ROLLBACK').catch(()=>{});throw e;}finally{db.release();}
+}));
+
 router.get('/:id',route(async(req,res)=>{const u=uid(req.query.usuarioId);if(!id(req.params.id))throw bad('Receita inválida.');const r=await pool.query('SELECT * FROM public.avn_receitas WHERE id=$1 AND usuario_id=$2',[req.params.id,u]);if(!r.rowCount)throw bad('Receita não encontrada.',404);const q=await pool.query("SELECT ri.id AS ingrediente_id,ri.alimento_id,ri.quantidade_g,ri.nome_snapshot,ri.ordem,ri.composicao_100g,to_char(ri.data_inclusao,'YYYY-MM-DD') AS data_inclusao,a.marca FROM public.avn_receita_ingredientes ri LEFT JOIN public.avn_alimentos a ON a.id=ri.alimento_id WHERE ri.receita_id=$1 ORDER BY ri.ordem,ri.id",[r.rows[0].id]);
  const historico=await pool.query('SELECT id,numero,nome,preparo,rendimento_g,composicao_100g,ingredientes,criado_em FROM public.avn_receita_versoes WHERE receita_id=$1 ORDER BY numero DESC',[r.rows[0].id]);
  // Fonte única: calcular soma nutricional dos ingredientes salvos; depois normalizar por rendimento.
