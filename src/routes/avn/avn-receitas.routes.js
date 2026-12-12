@@ -196,10 +196,11 @@ async function montagem(db,u,b,receitaId){
 }
 router.get('/',route(async(req,res)=>{const u=uid(req.query.usuarioId);await usuarioExiste(pool,u);const r=await pool.query(`SELECT r.*,a.kcal_100g,a.proteinas_g_100g,a.carboidratos_g_100g,a.gorduras_g_100g,a.fibras_g_100g,a.micronutrientes_100g,v.numero AS versao_numero FROM public.avn_receitas r JOIN public.avn_alimentos a ON a.id=r.alimento_id LEFT JOIN LATERAL (SELECT numero FROM public.avn_receita_versoes WHERE receita_id=r.id ORDER BY numero DESC LIMIT 1) v ON TRUE WHERE r.usuario_id=$1 ORDER BY r.nome,r.id`,[u]);res.json(r.rows);}));
 // O catálogo usado pela IA é o mesmo exibido para revisão no formulário.
-async function catalogoUsuario(u){
+async function catalogoUsuario(u,busca=''){
  const r=await pool.query(`SELECT * FROM public.avn_alimentos WHERE ativo
    AND (usuario_id=$1 OR usuario_id IS NULL) AND tipo<>'medicamento' AND (fonte<>'receita' OR usuario_id=$1)
-   ORDER BY nome,id LIMIT 1200`,[u]);
+   AND ($2='' OR translate(lower(concat_ws(' ',nome,marca,preparo)),'áàâãäéèêëíìîïóòôõöúùûüç','aaaaaeeeeiiiiooooouuuuc') LIKE '%' || translate(lower($2),'áàâãäéèêëíìîïóòôõöúùûüç','aaaaaeeeeiiiiooooouuuuc') || '%')
+   ORDER BY nome,id LIMIT 1200`,[u,String(busca||'').trim().slice(0,120)]);
  const receitas=r.rows.filter(a=>a.fonte==='receita'&&String(a.usuario_id)===String(u));
  if(receitas.length){
   const registros=await pool.query(`SELECT r.alimento_id,r.rendimento_g,ri.quantidade_g,ri.composicao_100g
@@ -221,7 +222,7 @@ async function catalogoUsuario(u){
 }
 router.get('/catalogo',route(async(req,res)=>{
  const u=uid(req.query.usuarioId);await usuarioExiste(pool,u);
- res.set('Cache-Control','no-store').json(await catalogoUsuario(u));
+ res.set('Cache-Control','no-store').json(await catalogoUsuario(u,req.query.busca));
 }));
 router.post('/interpretar',receberImagemReceita,route(async(req,res)=>{
  const u=uid(req.body?.usuarioId);await usuarioExiste(pool,u);

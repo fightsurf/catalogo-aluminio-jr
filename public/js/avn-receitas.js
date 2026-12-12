@@ -49,6 +49,46 @@ function limparImportador(){
  $('aplicarImportacao').hidden=true;
  $('statusImportacao').textContent='';
 }
+const normalizarBuscaReceita=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const nomeAlimentoReceita=f=>(f.fonte==='receita'?'Receita · ':'')+f.nome+(f.preparo?' · '+f.preparo:'')+(f.marca?' · '+f.marca:'');
+const nomeFormatado=v=>String(v||'').trim().split(/\s+/).map((p,i)=>{const x=p.toLocaleLowerCase('pt-BR');return i&&['a','as','o','os','de','da','das','do','dos','e','em','com','sem','para','por','no','na','nos','nas','ao','aos','à','às','ou'].includes(x)?x:x.charAt(0).toLocaleUpperCase('pt-BR')+x.slice(1);}).join(' ');
+function configurarBuscaImportacao(linha){
+ const campo=linha.querySelector('.busca-alim-review'),lista=linha.querySelector('.resultados-alim-review'),status=linha.querySelector('.status-alim-review'),select=linha.querySelector('.alim-review');
+ let timer,rev=0;const usuario=usuarioId,revision=importacaoRevision;
+ const elegivel=f=>f.tipo!=='medicamento'&&(f.fonte!=='receita'||String(f.usuario_id)===String(usuario))&&(!editId||!receitas.some(r=>String(r.id)===String(editId)&&String(r.alimento_id)===String(f.id)));
+ const ativo=n=>n===rev&&usuario===usuarioId&&revision===importacaoRevision&&linha.isConnected&&!linha.querySelector('.cadastro-existente-review').hidden&&!aplicandoImportacao;
+ function sincronizar(){
+  clearTimeout(timer);rev++;lista.replaceChildren();status.textContent='';
+  campo.value=select.value?select.selectedOptions[0]?.textContent||'':'';
+ }
+ function mostrar(itens,q){
+  lista.replaceChildren();
+  const term=normalizarBuscaReceita(q);
+  const unicos=[...new Map(itens.filter(elegivel).map(f=>[String(f.id),f])).values()];
+  unicos.sort((a,b)=>Number(!normalizarBuscaReceita(a.nome).startsWith(term))-Number(!normalizarBuscaReceita(b.nome).startsWith(term))||String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  for(const f of unicos.slice(0,40)){
+   const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=nomeAlimentoReceita(f);
+   b.onclick=()=>{if(aplicandoImportacao||usuario!==usuarioId||revision!==importacaoRevision)return;
+    if(!alimentos.some(a=>String(a.id)===String(f.id)))alimentos.push(f);
+    select.innerHTML=opcoes(f.id);select.value=String(f.id);select.dispatchEvent(new Event('change'));campo.focus();
+   };lista.appendChild(b);
+  }
+  status.textContent=unicos.length?(unicos.length>40?'Mostrando 40 resultados. Refine a busca.':'Escolha um alimento nos resultados.'):'Nenhum alimento encontrado.';
+ }
+ campo.addEventListener('input',()=>{
+  clearTimeout(timer);const n=++rev;select.value='';const q=campo.value.trim(),term=normalizarBuscaReceita(q);
+  lista.replaceChildren();status.textContent='';
+  if(!q)return;
+  const local=alimentos.filter(f=>normalizarBuscaReceita(nomeAlimentoReceita(f)).includes(term));
+  mostrar(local,q);status.textContent='Buscando no cadastro…';
+  timer=setTimeout(async()=>{if(!ativo(n))return;try{
+    const remoto=await api('/receitas/catalogo?usuarioId='+encodeURIComponent(usuario)+'&busca='+encodeURIComponent(q));
+    if(ativo(n))mostrar([...local,...remoto],q);
+   }catch(e){if(ativo(n))status.textContent='Falha na busca: '+e.message+' (resultados locais mantidos).';}},250);
+ });
+ select.addEventListener('change',sincronizar);sincronizar();
+ return sincronizar;
+}
 function renderImportacao(itens){
  const area=$('revisaoImportacao');area.replaceChildren();
  for(const item of itens){
@@ -58,20 +98,37 @@ function renderImportacao(itens){
   const linha=document.createElement('div');
   linha.className='importador-item'+(confiavel?'':' revisar');
   linha.innerHTML=`<p class="linha-original">${esc(item.linha)}</p>
-    <label class="incluir"><input class="incluir-review" type="checkbox" ${confiavel?'checked':''}> <span class="incluir-texto">Incluir</span></label>
-    <label class="avn-field">Alimento do cadastro<select class="alim-review">${opcoes(item.alimento_id)}</select></label>
-    <div class="novo-alimento-review" hidden>
-      <label class="avn-field">Nome do novo alimento<input class="novo-nome" maxlength="180" value="${esc(item.novo_alimento?.nome||'')}"></label>
+    <div class="novo-alimento-review">
+      <label class="avn-field">Nome do novo alimento<input class="novo-nome" maxlength="180" value="${esc(nomeFormatado(item.novo_alimento?.nome))}"></label>
       <label class="avn-field">Marca (opcional)<input class="nova-marca" maxlength="120" value="${esc(item.novo_alimento?.marca||'')}"></label>
       <label class="avn-field">Preparo (opcional)<input class="novo-preparo" maxlength="120" value="${esc(item.novo_alimento?.preparo||'')}"></label>
-      <p class="muted">A IA pesquisará a composição por 100 g antes de cadastrar. Valores desconhecidos permanecem sem dado.</p>
     </div>
     <label class="avn-field campo-peso">Peso estimado (g)<input class="peso-review" type="number" min="0.001" max="10000" step="any" value="${valido?esc(peso):''}" placeholder="${peso>10000?esc(String(peso))+' g suspeitos':''}"></label>
-    <p class="obs">${esc(item.observacao||'Confira alimento e peso.')} ${!valido?'Informe peso válido até 10.000 g.':''}</p>`;
-  const select=linha.querySelector('.alim-review');
-  const atualizar=()=>{const novo=!select.value;linha.querySelector('.incluir-texto').textContent=novo?'Cadastrar alimento e incluir':'Incluir';linha.querySelector('.novo-alimento-review').hidden=!novo;};
-  select.addEventListener('change',atualizar);atualizar();
-  area.appendChild(linha);
+    <p class="obs">${esc(item.observacao||'Confira alimento e peso.')} ${!valido?'Informe peso válido até 10.000 g.':''}</p>
+    <label class="incluir"><input class="incluir-review" type="checkbox" ${confiavel?'checked':''}> <span class="incluir-texto">Incluir</span></label>
+    <label class="incluir"><input class="existe-review" type="checkbox"> Alimento já existe?</label>
+    <div class="cadastro-existente-review" hidden>
+      <label class="avn-field">Alimento do cadastro<input class="busca-alim-review" type="text" autocomplete="off" placeholder="Digite as primeiras letras…"></label>
+      <select class="alim-review" hidden aria-label="Alimento selecionado">${opcoes(item.alimento_id)}</select>
+      <div class="status-alim-review muted" role="status"></div><div class="resultados-alim-review" role="group" aria-label="Alimentos encontrados"></div>
+    </div>`;
+  const select=linha.querySelector('.alim-review'),incluir=linha.querySelector('.incluir-review'),existe=linha.querySelector('.existe-review'),nome=linha.querySelector('.novo-nome');
+  const painel=linha.querySelector('.cadastro-existente-review'),novo=linha.querySelector('.novo-alimento-review');
+  let modoExistente=!!select.value;
+  existe.checked=modoExistente;
+  const atualizar=()=>{
+   painel.hidden=!modoExistente;novo.hidden=modoExistente;
+   linha.querySelector('.incluir-texto').textContent=modoExistente?'Incluir':'Cadastrar alimento e incluir';
+   // Ao procurar um existente ainda sem seleção, apenas o checkbox de busca permanece marcado.
+   incluir.closest('label').hidden=modoExistente&&!select.value;
+  };
+  const sincronizar=configurarBuscaImportacao(linha);
+  existe.addEventListener('change',()=>{modoExistente=existe.checked;incluir.checked=false;select.value='';sincronizar();atualizar();});
+  incluir.addEventListener('change',()=>{if(!modoExistente&&incluir.checked){existe.checked=false;atualizar();}});
+  select.addEventListener('change',()=>{if(select.value){modoExistente=true;existe.checked=true;incluir.checked=true;}atualizar();});
+  linha.querySelector('.busca-alim-review').addEventListener('input',()=>{incluir.checked=false;atualizar();});
+  nome.addEventListener('blur',()=>{nome.value=nomeFormatado(nome.value);});
+  atualizar();area.appendChild(linha);
  }
  area.hidden=false;
  $('aplicarImportacao').hidden=false;
@@ -108,7 +165,9 @@ const chaveIngrediente=a=>{
  return [norm([a.nome,a.preparo].filter(Boolean).join(' ')).split(' ').filter(Boolean).sort().join(' '),norm(a.marca)].join('|');
 };
 async function cadastrarIngredienteIA(identidade,usuario,ativo){
- const local=alimentos.find(a=>a.tipo==='alimento'&&a.fonte!=='receita'&&chaveIngrediente(a)===chaveIngrediente(identidade));
+ const candidatos=await api('/receitas/catalogo?usuarioId='+encodeURIComponent(usuario)+'&busca='+encodeURIComponent(identidade.nome));
+ if(!ativo())throw Error('Importação interrompida.');
+ const local=[...alimentos,...candidatos].find(a=>a.tipo==='alimento'&&a.fonte!=='receita'&&chaveIngrediente(a)===chaveIngrediente(identidade));
  if(local)return local;
  const pesquisa=await api('/consulta-ia/gerar-json',{method:'POST',body:JSON.stringify(identidade)});
  if(!ativo())throw Error('Importação interrompida.');
@@ -127,6 +186,8 @@ async function cadastrarIngredienteIA(identidade,usuario,ativo){
 async function aplicarImportacao(){
  if(aplicandoImportacao)return;
  const rows=[...$('revisaoImportacao').querySelectorAll('.importador-item')];
+ const pendente=rows.find(l=>l.querySelector('.existe-review').checked&&!l.querySelector('.alim-review').value);
+ if(pendente){$('statusImportacao').textContent='Selecione o alimento existente nos resultados ou desmarque Alimento já existe?.';pendente.querySelector('.busca-alim-review').focus();return;}
  const escolhidos=rows.filter(l=>l.querySelector('.incluir-review').checked);
  if(!escolhidos.length){$('statusImportacao').textContent='Marque ao menos um ingrediente para incluir.';return;}
  if(document.querySelectorAll('.receita-linha').length+escolhidos.length>60){
@@ -136,7 +197,7 @@ async function aplicarImportacao(){
  for(const linha of escolhidos){
   const alimento=linha.querySelector('.alim-review').value;
   const peso=Number(linha.querySelector('.peso-review').value);
-  const identidade={nome:linha.querySelector('.novo-nome').value.trim(),marca:linha.querySelector('.nova-marca').value.trim(),preparo:linha.querySelector('.novo-preparo').value.trim()};
+  const identidade={nome:nomeFormatado(linha.querySelector('.novo-nome').value),marca:linha.querySelector('.nova-marca').value.trim(),preparo:linha.querySelector('.novo-preparo').value.trim()};
   if(!Number.isFinite(peso)||peso<=0||peso>10000||(!alimento&&identidade.nome.length<2)){
    $('statusImportacao').textContent='Confira o alimento (ou nome do novo cadastro) e o peso válido (até 10.000 g) dos itens marcados.';
    linha.classList.add('revisar');return;
@@ -151,12 +212,13 @@ async function aplicarImportacao(){
  aplicandoImportacao=true;
  controles.forEach(c=>{c.disabled=true;});
  let atual=null,concluidos=0;
+ const totalNovos=itens.filter(i=>!i.alimento).length;
  try{
   for(const item of itens){
    if(item.alimento)continue;
    atual=item;
    if(!ativo())throw Error('Importação interrompida.');
-   $('statusImportacao').textContent='Pesquisando macros e micronutrientes e cadastrando: '+item.identidade.nome+'…';
+   $('statusImportacao').textContent='Cadastrando alimento '+(concluidos+1)+' de '+totalNovos+': '+item.identidade.nome+' — pesquisando macros e micronutrientes…';
    const novo=await cadastrarIngredienteIA(item.identidade,usuario,ativo);
    if(!ativo())throw Error('Importação interrompida.');
    if(!alimentos.some(a=>String(a.id)===String(novo.id)))alimentos.push(novo);
