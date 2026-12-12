@@ -366,15 +366,128 @@ async function listar(){
  receitas=dados;
  renderizarLista();
 }
+
+let auditoriaEmAndamento=false;
+function formatarAuditoria(v){
+ return v==null?'Sem dado':Number(v).toLocaleString('pt-BR',{maximumSignificantDigits:8});
+}
+function diferencaAuditoria(a,b){
+ if(b==null||a==null||a===0&&b!==0)return null;
+ return a===0?0:Math.abs(b-a)/a*100;
+}
+async function auditarReceita(id){
+ if(auditoriaEmAndamento)return;
+ const u=usuarioId,base='/receitas/'+encodeURIComponent(id)+'/auditoria';
+ const modal=document.createElement('dialog');
+ modal.className='receita-modal receita-modal-secundario';
+ modal.setAttribute('aria-label','Auditoria nutricional');
+ modal.innerHTML='<div class="receita-modal-head"><h2>Auditoria nutricional</h2><button type="button" class="secondary" data-fechar>Fechar</button></div><section class="receita-modal-conteudo stack"><p>Compara todos os macros e micros por 100 g. Tolerância: até 10% em relação ao cadastro atual. Nenhuma alteração sem aprovação.</p><strong data-status role="status" aria-live="polite">Carregando receita…</strong><progress data-barra style="width:100%" max="1" value="0"></progress><ol data-progresso></ol><div data-resumo></div><div data-relatorio></div><button type="button" data-aplicar disabled>Aplicar correções selecionadas</button></section>';
+ document.body.appendChild(modal);
+ const get=k=>modal.querySelector('[data-'+k+']'), status=get('status'),barra=get('barra'),progresso=get('progresso'),relatorio=get('relatorio'),resumo=get('resumo'),aplicar=get('aplicar');
+ const close=get('fechar');
+ close.onclick=()=>{if(!auditoriaEmAndamento)modal.close();};
+ modal.addEventListener('cancel',e=>{if(auditoriaEmAndamento)e.preventDefault();});
+ modal.addEventListener('close',()=>modal.remove(),{once:true});
+ auditoriaEmAndamento=true;close.disabled=true;modal.showModal();
+ const resultados=[],checks=[];
+ let plano=null;
+ function atualizarBotao(){aplicar.disabled=auditoriaEmAndamento||u!==usuarioId||!checks.some(x=>x.check.checked);}
+ function linhaTabela(c){
+  const tr=document.createElement('tr');
+  const valores=[c.nome+' ('+c.unidade+')',formatarAuditoria(c.atual),formatarAuditoria(c.sugerido),c.diferenca_percentual==null?'—':formatarAuditoria(c.diferenca_percentual)+'%',({ok:'Dentro da tolerância',faltante:'Dado ausente no cadastro',divergente:'Divergência',sem_dado:'Não verificável'})[c.status]];
+  for(const v of valores){const td=document.createElement('td');td.textContent=v;td.style.padding='6px';tr.appendChild(td);}
+  const td=document.createElement('td');tr.appendChild(td);return {tr,td};
+ }
+ function tabela(){
+  const t=document.createElement('table');t.style.cssText='width:100%;font-size:0.9rem;text-align:left;border-collapse:collapse';
+  t.innerHTML='<thead><tr><th>Nutriente</th><th>Atual</th><th>Sugerido</th><th>Diferença</th><th>Resultado</th><th>Aprovar</th></tr></thead><tbody></tbody>';return t;
+ }
+ function adicionarResultado(r){
+  const a=r.alimento,sec=document.createElement('details');sec.open=r.linhas.some(c=>c.status==='divergente'||c.status==='faltante');
+  const titulo=document.createElement('summary'),n=r.linhas.filter(c=>['divergente','faltante'].includes(c.status)).length;
+  titulo.textContent=a.nome+' · '+formatarAuditoria(a.gramas)+' g · '+n+' divergência(s) / dado(s) faltante(s)';sec.appendChild(titulo);
+  if(!a.editavel){const p=document.createElement('p');p.textContent='Catálogo compartilhado ou inativo: somente leitura.';sec.appendChild(p);}
+  const nota=document.createElement('p');nota.textContent=r.observacoes||'Estimativa nutricional; confira as referências antes de aprovar.';sec.appendChild(nota);
+  for(const f of r.fontes||[]){try{const url=new URL(f.url);if(url.protocol!=='https:')continue;const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=f.titulo||url.hostname;const p=document.createElement('p');p.appendChild(link);sec.appendChild(p);}catch(_){}}
+  for(const a of r.alertas||[]){const p=document.createElement('p');p.textContent='Atenção: '+a.mensagem;sec.appendChild(p);}
+  const t=tabela(),tbody=t.querySelector('tbody');
+  const ordem={divergente:0,faltante:1,sem_dado:2,ok:3};
+  for(const c of [...r.linhas].sort((a,b)=>ordem[a.status]-ordem[b.status])){
+   const {tr,td}=linhaTabela(c);
+   if(a.editavel&&['divergente','faltante'].includes(c.status)&&r.fontes?.length){
+    const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Aprovar '+c.nome+' de '+a.nome);check.onchange=atualizarBotao;td.appendChild(check);checks.push({a,c,check});
+   }
+   tbody.appendChild(tr);
+  }
+  const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.appendChild(t);sec.appendChild(wrap);relatorio.appendChild(sec);
+ }
+ function totais(){
+  const t=tabela();t.querySelector('thead th:last-child').remove();const body=t.querySelector('tbody');
+  for(const c of plano.campos){
+   let soma=0,completos=true;
+   for(const a of plano.alimentos){
+    const r=resultados.find(r=>r.alimento.id===a.id),l=r?.linhas.find(x=>x.codigo===c.codigo);
+    if(l?.sugerido==null){completos=false;break;}soma+=l.sugerido*a.gramas/plano.rendimento_g;
+   }
+   const atual=plano.valores[c.codigo],sugerido=completos?soma:null,d=diferencaAuditoria(atual,sugerido);
+   const st=sugerido==null?'sem_dado':atual==null?'faltante':(atual===0?sugerido!==0:d>10+1e-9)?'divergente':'ok';
+   const {tr,td}=linhaTabela({...c,atual,sugerido,diferenca_percentual:d,status:st});td.remove();body.appendChild(tr);
+  }
+  const detalhe=document.createElement('details');const tit=document.createElement('summary');tit.textContent='Composição total da receita por 100 g — atual × estimativa da pesquisa';detalhe.appendChild(tit);
+  const nota=document.createElement('p');nota.textContent='O total sugerido considera todos os valores pesquisados e o rendimento final informado. Sem estimativa quando algum ingrediente não possui dado. A aplicação real usará somente as correções aprovadas.';detalhe.appendChild(nota);
+  const wrap=document.createElement('div');wrap.style.overflowX='auto';wrap.appendChild(t);detalhe.appendChild(wrap);resumo.appendChild(detalhe);
+ }
+ try{
+  plano=await api(base+'?usuarioId='+encodeURIComponent(u));modal.querySelector('h2').textContent='Auditoria · '+plano.nome;
+  barra.max=Math.max(1,plano.alimentos.length);
+  let erros=0;
+  for(const [i,a] of plano.alimentos.entries()){
+   if(u!==usuarioId)throw Error('Usuário alterado. Reabra a auditoria.');
+   const li=document.createElement('li');li.textContent=a.nome+' — Pesquisando macros e micros…';progresso.appendChild(li);
+   status.textContent=(i+1)+' de '+plano.alimentos.length+' — '+a.nome;
+   try{
+    const r=await apiIngrediente(base+'/pesquisar',{method:'POST',body:JSON.stringify({usuarioId:u,alimentoId:a.id})},600000);
+    if(u!==usuarioId)throw Error('Usuário alterado.');
+    resultados.push(r);adicionarResultado(r);
+    const n=r.linhas.filter(x=>['faltante','divergente'].includes(x.status)).length;
+    const faltam=r.linhas.filter(x=>x.status==='sem_dado').length;
+    li.textContent=a.nome+' — '+n+' divergência(s) / dado(s) faltante(s); '+faltam+' sem dado verificável.';
+   }catch(e){erros++;li.textContent=a.nome+' — Falha na pesquisa: '+e.message+'; seguindo para o próximo.';}
+   barra.value=i+1;
+  }
+  totais();
+  const div=resultados.reduce((n,r)=>n+r.linhas.filter(c=>c.status==='divergente').length,0),falt=resultados.reduce((n,r)=>n+r.linhas.filter(c=>c.status==='faltante').length,0),inc=resultados.reduce((n,r)=>n+r.linhas.filter(c=>c.status==='sem_dado').length,0);
+  status.textContent='Auditoria concluída: '+div+' divergência(s) acima de 10%, '+falt+' dado(s) faltante(s) com sugestão, '+inc+' sem dado verificável, '+erros+' alimento(s) com falha.';
+ }catch(e){status.textContent='Auditoria interrompida: '+e.message;}
+ finally{auditoriaEmAndamento=false;close.disabled=false;atualizarBotao();}
+ aplicar.onclick=async()=>{
+  const aprovados=checks.filter(x=>x.check.checked);
+  if(!aprovados.length||u!==usuarioId||auditoriaEmAndamento)return;
+  const grupos=new Map();
+  for(const {a,c} of aprovados){if(!grupos.has(a.id))grupos.set(a.id,{alimentoId:a.id,correcoes:[]});grupos.get(a.id).correcoes.push({codigo:c.codigo,atual:c.atual,sugerido:c.sugerido});}
+  if(!window.confirm('Aplicar '+aprovados.length+' correção(ões) ao cadastro de '+grupos.size+' alimento(s) e recalcular todas as receitas vinculadas?'))return;
+  auditoriaEmAndamento=true;close.disabled=true;aplicar.disabled=true;status.textContent='Gravando correções e recalculando receitas…';
+  let salvo=false;
+  try{
+   const r=await apiIngrediente(base+'/aplicar',{method:'POST',body:JSON.stringify({usuarioId:u,itens:[...grupos.values()]})},120000);
+   salvo=true;for(const x of checks){x.check.checked=false;x.check.disabled=true;}checks.length=0;
+   status.textContent=r.correcoes+' correção(ões) aplicadas em '+r.alimentos+' alimento(s). Receitas vinculadas recalculadas. Execute nova auditoria para revisar novamente.';
+   if(u===usuarioId){alimentos=await api('/receitas/catalogo?usuarioId='+encodeURIComponent(u));await listar();}
+  }catch(e){status.textContent=(salvo?'Correções salvas; falha ao atualizar a lista: ':'Não foi possível aplicar: ')+e.message;}
+  finally{auditoriaEmAndamento=false;close.disabled=false;atualizarBotao();}
+ };
+}
+
 function renderizarLista(){
  const visiveis=receitas.filter(r=>Boolean(r.arquivada)===mostrandoArquivadas);
  $('tituloListaReceitas').textContent=mostrandoArquivadas?'Receitas arquivadas':'Minhas receitas';
  $('alternarArquivadas').textContent=mostrandoArquivadas?'Voltar às receitas':'Itens arquivados';
  $('alternarArquivadas').setAttribute('aria-pressed',String(mostrandoArquivadas));
  $('nova').hidden=mostrandoArquivadas;
- $('listaReceitas').innerHTML=visiveis.length?visiveis.map(r=>`<div class="list-row receita-lista-linha"><div class="receita-lista-info"><button type="button" class="receita-nome" data-ver-id="${r.id}">${esc(r.nome)}</button><small class="receita-lista-meta">Versão ${Number(r.versao_numero)||1} · Rendimento ${fmt(r.rendimento_g)} g · Valores por 100 g</small><small class="receita-valores-nutricionais receita-lista-macros">${formatarNutrientesExibicao((chave,unidade)=>nutrientePor100g(r,chave,unidade))}</small></div><div class="receita-lista-acoes">${mostrandoArquivadas?'':`<button type="button" class="secondary" data-id="${r.id}">Editar</button>`}<button type="button" class="secondary" data-arquivar-id="${r.id}" ${alterandoArquivo?'disabled':''}>${mostrandoArquivadas?'Desarquivar':'Arquivar'}</button></div></div>`).join(''):'<p class="muted">'+(mostrandoArquivadas?'Nenhuma receita arquivada.':'Nenhuma receita ativa.')+'</p>';
+ $('listaReceitas').innerHTML=visiveis.length?visiveis.map(r=>`<div class="list-row receita-lista-linha"><div class="receita-lista-info"><button type="button" class="receita-nome" data-ver-id="${r.id}">${esc(r.nome)}</button><small class="receita-lista-meta">Versão ${Number(r.versao_numero)||1} · Rendimento ${fmt(r.rendimento_g)} g · Valores por 100 g</small><small class="receita-valores-nutricionais receita-lista-macros">${formatarNutrientesExibicao((chave,unidade)=>nutrientePor100g(r,chave,unidade))}</small></div><div class="receita-lista-acoes">${mostrandoArquivadas?'':`<button type="button" class="secondary" data-id="${r.id}">Editar</button><button type="button" class="secondary" data-auditar-id="${r.id}">Auditar</button>`}<button type="button" class="secondary" data-arquivar-id="${r.id}" ${alterandoArquivo?'disabled':''}>${mostrandoArquivadas?'Desarquivar':'Arquivar'}</button></div></div>`).join(''):'<p class="muted">'+(mostrandoArquivadas?'Nenhuma receita arquivada.':'Nenhuma receita ativa.')+'</p>';
  $('listaReceitas').querySelectorAll('[data-ver-id]').forEach(b=>b.onclick=()=>ver(b.dataset.verId));
  $('listaReceitas').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>editar(b.dataset.id));
+ $('listaReceitas').querySelectorAll('[data-auditar-id]').forEach(b=>b.onclick=()=>auditarReceita(b.dataset.auditarId));
  $('listaReceitas').querySelectorAll('[data-arquivar-id]').forEach(b=>b.onclick=()=>alterarArquivamento(b.dataset.arquivarId,!mostrandoArquivadas));
 }
 async function alterarArquivamento(id,arquivada){
