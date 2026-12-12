@@ -96,7 +96,13 @@ test('CRUD e tokens aleatórios, não inferíveis da porcentagem',async()=>{
   assert.equal(kit.totalBase,40000);assert.equal(kit.totalVenda,44000);assert.equal(kit.totalComissao,4000);
   assert.ok(!kit.relatorioComissao.includes('Comissão unitária: R$ 40,00'));assert.match(kit.relatorioComissao,/COMISSÃO TOTAL: R\$ 40,00/);
   const alterado=await service.atualizarAdmin(p1.id,{nome:'Perfil Fixo',tipo:'fixo',valor:5,telefone_vendedor:'5583999999999',ativo:true});
-  assert.equal(alterado.token,p1.token);assert.equal((await service.listarProdutos(p1.token,'catalogo')).produtos[0].preco,45);
+  assert.equal(alterado.token,p1.token);
+  itensProduto.push({id:3,nome:'Produto inativo',preco:20,ativo:false,categoria:'COZINHA',categorias:[],fotos:[]});
+  try {
+    const catalogo = await service.listarProdutos(p1.token,'catalogo');
+    assert.equal(catalogo.produtos[0].preco,45);
+    assert.deepEqual(catalogo.produtos.map(p=>p.id),[1,2]);
+  } finally { itensProduto.pop(); }
   const novoToken=await service.regenerarToken(p1.id);
   await assert.rejects(service.localizar(p1.token),/inexistente/);
   assert.equal((await service.listarProdutos(novoToken.token,'orcamento')).produtos[0].preco,45);
