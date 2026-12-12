@@ -1,0 +1,33 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "pt-BR": {
+          "name": "Treino AVN",
+          "summary": "Consulte o treino do dia no AVN e siga os circuitos com avisos de voz e bipes.",
+          "description": "A skill consulta o planejamento da sua conta AVN. Nos circuitos cronometrados, anuncia o próximo exercício, as voltas e os intervalos. Requer conexão com o AVN.",
+          "examplePhrases": [
+            "Alexa, abrir treino A V N",
+            "Alexa, pergunte para o treino A V N qual é o treino de hoje",
+            "Alexa, peça ao treino A V N para iniciar o treino"
+          ],
+          "keywords": ["treino", "circuito", "exercícios", "avn"]
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": ["BR"],
+      "category": "HEALTH_AND_FITNESS",
+      "automaticDistribution": { "isActive": false }
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://example.com/avn-alexa/skill",
+          "sslCertificateType": "Trusted"
+        },
+        "interfaces": [{ "type": "AUDIO_PLAYER" }]
+      }
+    }
+  }
+}

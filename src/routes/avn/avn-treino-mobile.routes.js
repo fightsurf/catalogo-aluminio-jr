@@ -135,12 +135,18 @@ mobile.get('/alexa/treino-dia',wrap(async(req,res)=>{
  const plano=p.rows[0];
  const itens=await pool.query('SELECT i.exercicio_id,i.posicao,i.series,i.repeticoes,i.carga_kg,i.carga_unidade,i.carga_placas,i.descanso_seg,e.nome AS exercicio_nome FROM public.avn_plano_dias d JOIN public.avn_plano_itens i ON i.plano_dia_id=d.id JOIN public.avn_exercicios e ON e.id=i.exercicio_id WHERE d.plano_id=$1 AND d.dia_semana=$2 ORDER BY i.posicao,i.id',[plano.id,dia]);
  const dias=[{dia_semana:dia,exercicios:itens.rows}];
- await aplicarUltimasCargas(usuario,dias);
  const tabela=await pool.query("SELECT to_regclass('public.avn_plano_blocos_montador') AS tabela");
  const montador=tabela.rows[0]?.tabela ? await pool.query('SELECT dias FROM public.avn_plano_blocos_montador WHERE plano_id=$1 AND usuario_id=$2',[plano.id,usuario]) : {rows:[]};
  const blocos=montador.rows[0]?.dias?.find(d=>Number(d.dia_semana)===dia)?.blocos||[];
  const ids=[...new Set([...itens.rows.map(x=>Number(x.exercicio_id)),...blocos.flatMap(b=>b.tipo==='circuito'?b.exercicios:[b.exercicio_id]).map(Number)])];
  const catalogoDia=ids.length ? (await pool.query('SELECT id,nome FROM public.avn_exercicios WHERE id=ANY($1::bigint[])',[ids])).rows : [];
+ // O Montador permite exercícios que existem apenas dentro de um circuito.
+ const referencias=catalogoDia.map(e=>({exercicio_id:e.id}));
+ await aplicarUltimasCargas(usuario,[...dias,{exercicios:referencias}]);
+ for(const [i,ex] of catalogoDia.entries()){
+  const {ultima_carga_unidade,ultima_carga_kg,ultima_carga_placas}=referencias[i];
+  if(ultima_carga_unidade)Object.assign(ex,{ultima_carga_unidade,ultima_carga_kg,ultima_carga_placas});
+ }
  res.json({data:dataLocal,dia_semana:dia,plano,preparacao_seg:30,blocos,exercicios:dias[0].exercicios,catalogo:catalogoDia});
 }));
 

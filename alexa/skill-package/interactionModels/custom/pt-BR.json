@@ -1,0 +1,55 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "treino a. v. n.",
+      "intents": [
+        {
+          "name": "ConsultarTreinoIntent",
+          "samples": [
+            "qual é o treino de hoje",
+            "qual o meu treino de hoje",
+            "qual é o meu treino",
+            "o que eu vou treinar hoje",
+            "o que tem para hoje",
+            "como é o treino de hoje",
+            "consultar o treino de hoje",
+            "consultar o planejamento",
+            "treino de hoje"
+          ]
+        },
+        {
+          "name": "IniciarTreinoIntent",
+          "samples": [
+            "iniciar o treino",
+            "iniciar treino",
+            "iniciar meu treino de hoje",
+            "iniciar o circuito",
+            "começar",
+            "começar o treino",
+            "começar o circuito",
+            "comece o treino de hoje",
+            "pode começar",
+            "vamos começar",
+            "vamos treinar",
+            "quero treinar",
+            "estou pronto",
+            "estou pronta"
+          ]
+        },
+        { "name": "AMAZON.YesIntent" },
+        { "name": "AMAZON.NoIntent" },
+        { "name": "AMAZON.PauseIntent" },
+        { "name": "AMAZON.ResumeIntent" },
+        { "name": "AMAZON.NextIntent" },
+        { "name": "AMAZON.PreviousIntent" },
+        { "name": "AMAZON.RepeatIntent" },
+        { "name": "AMAZON.StartOverIntent" },
+        { "name": "AMAZON.StopIntent" },
+        { "name": "AMAZON.CancelIntent" },
+        { "name": "AMAZON.HelpIntent" },
+        { "name": "AMAZON.FallbackIntent" }
+      ],
+      "types": []
+    }
+  }
+}
