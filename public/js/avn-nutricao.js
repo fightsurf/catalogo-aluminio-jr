@@ -71,8 +71,90 @@ async function loadNutrients(preserve=false){
  if(preserve){inputNutrientes('micro','camposMicros',true);inputNutrientes('metamicro','camposMicroMetas',true);
   filtrarNutrientes('camposMicros','buscaMicroAlimento');filtrarNutrientes('camposMicroMetas','buscaMicroMetas');}
 }
+ /* Busca incremental de alimentos, mantendo o ID e o evento change do seletor original. */
+ const buscasAlimento=new Map();
+ const normalizarBuscaAlimento=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+ const nomeBuscaAlimento=f=>(f.tipo==='suplemento'?'Suplemento · ':f.tipo==='receita'?'Receita · ':'')+f.nome+(f.preparo?' · '+f.preparo:'')+(f.marca?' · '+f.marca:'');
+ function configurarBuscaAlimento(id){
+  const select=$(id);
+  if(!select||select.tagName!=='SELECT')return;
+  if(buscasAlimento.has(id)){buscasAlimento.get(id).sincronizar();return;}
+  const label=select.closest('label');
+  if(!label)return;
+  const campo=document.createElement('input'),lista=document.createElement('div'),status=document.createElement('div');
+  campo.type='text';campo.id=id+'Busca';campo.placeholder='Digite o nome do alimento…';campo.autocomplete='off';campo.required=true;
+  campo.setAttribute('aria-describedby',id+'BuscaStatus');
+  campo.style.fontSize='16px';
+  lista.id=id+'Resultados';lista.setAttribute('role','group');lista.setAttribute('aria-label','Alimentos encontrados');
+  Object.assign(lista.style,{maxHeight:'220px',overflowY:'auto',display:'grid',gap:'4px'});
+  status.id=id+'BuscaStatus';status.setAttribute('role','status');status.className='muted';
+  const painel=document.createElement('div');painel.hidden=true;painel.append(status,lista);
+  label.append(campo);label.after(painel);
+  select.hidden=true;select.style.display='none';select.required=false;label.htmlFor=campo.id;
+  let revisao=0,timer,opcoes=[],usuario=state.usuarioId;
+  const invalidar=()=>{clearTimeout(timer);++revisao;};
+  const validar=()=>campo.setCustomValidity(select.value?'':'Escolha um alimento nos resultados.');
+  const esconder=()=>{painel.hidden=true;lista.replaceChildren();opcoes=[];};
+  const notificar=()=>select.dispatchEvent(new Event('change',{bubbles:true}));
+  function sincronizar(){
+   invalidar();usuario=state.usuarioId;
+   campo.value=select.value?select.selectedOptions[0]?.textContent||'':'';
+   validar();esconder();
+  }
+  function escolher(f){
+   if(usuario!==state.usuarioId)return;
+   invalidar();
+   const chave=String(f.id);
+   if(!state.alimentos.some(a=>String(a.id)===chave))state.alimentos.push(f);
+   if(!Array.from(select.options).some(o=>o.value===chave))select.add(new Option(nomeBuscaAlimento(f),chave));
+   select.value=chave;campo.value=nomeBuscaAlimento(f);
+   validar();esconder();notificar();campo.focus();
+  }
+  function renderizar(itens,q,pendente=false,erro=false){
+   const filtro=normalizarBuscaAlimento(q);
+   const unicos=Array.from(new Map(itens.filter(f=>f.tipo!=='medicamento').map(f=>[String(f.id),f])).values());
+   unicos.sort((a,b)=>Number(!normalizarBuscaAlimento(a.nome).startsWith(filtro))-Number(!normalizarBuscaAlimento(b.nome).startsWith(filtro))||String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+   opcoes=unicos.slice(0,40);lista.replaceChildren();
+   for(const f of opcoes){
+    const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=nomeBuscaAlimento(f);
+    Object.assign(b.style,{textAlign:'left',whiteSpace:'normal',width:'100%'});
+    b.addEventListener('click',()=>escolher(f));lista.append(b);
+   }
+   status.textContent=pendente?'Buscando alimentos…':erro?'Não foi possível consultar todo o cadastro. Digite novamente para tentar.':unicos.length>40?'Mostrando 40 resultados. Digite mais letras para refinar.':unicos.length?unicos.length+' alimento(s) encontrado(s).':'Nenhum alimento encontrado.';
+   painel.hidden=false;
+  }
+  function pesquisar(){
+   invalidar();const atual=revisao,uid=usuario,q=campo.value.trim(),chave=normalizarBuscaAlimento(q);
+   select.value='';validar();notificar();
+   if(!chave||!uid||uid!==state.usuarioId){esconder();return;}
+   const local=state.alimentos.filter(f=>f.tipo!=='medicamento'&&normalizarBuscaAlimento(nomeBuscaAlimento(f)).includes(chave));
+   renderizar(local,q,true);
+   timer=setTimeout(async()=>{
+    try{
+     const remotos=await api('/alimentos?usuarioId='+encodeURIComponent(uid)+'&busca='+encodeURIComponent(q));
+     if(atual!==revisao||uid!==state.usuarioId)return;
+     renderizar(local.concat(remotos),q);
+    }catch(e){if(atual===revisao&&uid===state.usuarioId)renderizar(local,q,false,true);}
+   },180);
+  }
+  campo.addEventListener('input',pesquisar);
+  campo.addEventListener('keydown',e=>{
+   if(e.key==='ArrowDown'&&opcoes.length){e.preventDefault();lista.firstElementChild?.focus();}
+   if(e.key==='Enter'&&!select.value){e.preventDefault();if(opcoes.length===1)escolher(opcoes[0]);else if(opcoes.length)lista.firstElementChild?.focus();else campo.reportValidity();}
+  });
+  lista.addEventListener('keydown',e=>{
+   if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+    e.preventDefault();const proximo=e.key==='ArrowDown'?e.target.nextElementSibling:e.target.previousElementSibling;
+    if(proximo)proximo.focus();else campo.focus();
+   }
+  });
+  function limpar(focar=false){select.value='';sincronizar();notificar();if(focar)campo.focus();}
+  buscasAlimento.set(id,{sincronizar,limpar});
+  sincronizar();
+ }
+ function limparBuscaAlimento(id,focar=false){buscasAlimento.get(id)?.limpar(focar);}
 function selectFoods(){const opt=state.alimentos.filter(f=>f.tipo!=='medicamento').map(f=>`<option value="${f.id}">${f.tipo==='suplemento'?'Suplemento · ':f.tipo==='receita'?'Receita · ':''}${esc(f.nome)}${f.preparo?' · '+esc(f.preparo):''}${f.marca?' · '+esc(f.marca):''}</option>`).join('');
- for(const id of ['diarioAlimento','dietaAlimento']){if(!has(id))continue;const e=$(id),prev=e.value;e.innerHTML='<option value="">Selecione um alimento</option>'+opt;if(state.alimentos.some(f=>f.tipo!=='medicamento'&&String(f.id)===prev))e.value=prev;}
+ for(const id of ['diarioAlimento','dietaAlimento']){if(!has(id))continue;const e=$(id),prev=e.value;e.innerHTML='<option value="">Selecione um alimento</option>'+opt;if(state.alimentos.some(f=>f.tipo!=='medicamento'&&String(f.id)===prev))e.value=prev;if(PAGE==='diario'||PAGE==='dieta')configurarBuscaAlimento(id);}
  if(has('dietaMedicamento')){
   const e=$('dietaMedicamento'),prev=e.value,options=state.alimentos.filter(f=>f.tipo==='medicamento');
   e.innerHTML='<option value="">Selecione um medicamento cadastrado</option>'+
@@ -598,6 +680,7 @@ function abrirModalAdicionarNaRefeicao(refeicao){
  destinoImportacaoDieta();
  $('tituloAdicionarRefeicaoDieta').textContent='➕ Adicionar alimento · '+MEALS[refeicao];
  modal.showModal();
+ limparBuscaAlimento('dietaAlimento',true);
 }
 function devolverFormularioDieta(){
  const modal=$('modalAdicionarRefeicaoDieta'), seletor=$('dietaRefeicao');
@@ -1661,7 +1744,7 @@ function events(){
   });
 }
 
- $('usuario').onchange=async()=>{if($('modalMudarRefeicao')?.open)$('modalMudarRefeicao').close();if(PAGE==='diario'&&$('modalRankingDiario').open)$('modalRankingDiario').close();if(PAGE==='dieta'){invalidarImportacaoDieta(true);dietaCatalogoImportacao=[];}state.usuarioId=v('usuario');metaPendente=null;historicoMetas=[];if(has('modalCalculadoraGkg')&&$('modalCalculadoraGkg').open)$('modalCalculadoraGkg').close();if(has('modalHistoricoMetas')&&$('modalHistoricoMetas').open)$('modalHistoricoMetas').close();localStorage.setItem('avn_nutricao_usuario',state.usuarioId);try{await reload();}catch(e){show(e.message,true);}};
+ $('usuario').onchange=async()=>{if($('modalMudarRefeicao')?.open)$('modalMudarRefeicao').close();if(PAGE==='diario'&&$('modalRankingDiario').open)$('modalRankingDiario').close();if(PAGE==='dieta'){invalidarImportacaoDieta(true);dietaCatalogoImportacao=[];}limparBuscaAlimento('diarioAlimento');limparBuscaAlimento('dietaAlimento');state.usuarioId=v('usuario');metaPendente=null;historicoMetas=[];if(has('modalCalculadoraGkg')&&$('modalCalculadoraGkg').open)$('modalCalculadoraGkg').close();if(has('modalHistoricoMetas')&&$('modalHistoricoMetas').open)$('modalHistoricoMetas').close();localStorage.setItem('avn_nutricao_usuario',state.usuarioId);try{await reload();}catch(e){show(e.message,true);}};
  if(PAGE==='diario'){
  if(has('atualizarDiario'))$('atualizarDiario').onclick=()=>atualizarDiarioSalvo(true);
  window.addEventListener('focus',()=>atualizarDiarioSalvo());
@@ -1674,7 +1757,7 @@ function events(){
  });
  window.addEventListener('resize',()=>{if($('modalRankingDiario').open)posicionarRankingDiario();});
  configurarPesoReceitaDiario();
- $('abrirModalDiario').onclick=()=>$('modalAdicionarDiario').showModal();
+ $('abrirModalDiario').onclick=()=>{$('modalAdicionarDiario').showModal();limparBuscaAlimento('diarioAlimento',true);};
  $('fecharModalDiario').onclick=()=>$('modalAdicionarDiario').close();
  $('modalAdicionarDiario').addEventListener('close',()=>ativarAbaDiario('avulso'));
  const abasDiario=[...document.querySelectorAll('#modalAdicionarDiario [role="tab"]')];
@@ -1732,7 +1815,7 @@ function events(){
  };
  $('diaAnterior').onclick=()=>navegarDiaDiario(-1);
  $('diaSeguinte').onclick=()=>navegarDiaDiario(1);
- $('formDiario').onsubmit=async e=>{e.preventDefault();try{userGuard();await send('/diario/'+state.usuarioId,'POST',{data:state.data,alimento_id:v('diarioAlimento'),refeicao:v('diarioRefeicao'),quantidade_g:Number(v('diarioGramas'))});await loadDaily();$('modalAdicionarDiario').close();show('Alimento registrado no diário.');}catch(err){show(err.message,true);}};
+ $('formDiario').onsubmit=async e=>{e.preventDefault();try{userGuard();if(!v('diarioAlimento'))throw Error('Escolha um alimento.');await send('/diario/'+state.usuarioId,'POST',{data:state.data,alimento_id:v('diarioAlimento'),refeicao:v('diarioRefeicao'),quantidade_g:Number(v('diarioGramas'))});await loadDaily();$('modalAdicionarDiario').close();show('Alimento registrado no diário.');}catch(err){show(err.message,true);}};
  $('refeicaoPlanejada').onchange=renderPlannedMeal;
  $('registrarRefeicao').onclick=registrarRefeicaoPlanejada;
  }
@@ -1744,7 +1827,7 @@ function events(){
   if(botao){e.preventDefault();ajustarPesoDieta(botao);}
  });
  window.addEventListener('resize',()=>{if($('modalRankingDieta').open)posicionarRankingDieta();});
- $('abrirModalDieta').onclick=()=>$('modalAdicionarDieta').showModal();
+ $('abrirModalDieta').onclick=()=>{$('modalAdicionarDieta').showModal();limparBuscaAlimento('dietaAlimento',true);};
  $('abrirModalMedicamentoDieta').onclick=()=>abrirModalMedicamentoDieta();
  $('fecharModalMedicamentoDieta').onclick=()=>$('modalMedicamentoDieta').close();
  $('formMedicamentoDieta').onsubmit=async e=>{
@@ -1798,7 +1881,7 @@ function events(){
  $('dietaInterpretarIngredientes').onclick=interpretarIngredientesDieta;
  $('dietaAplicarImportacao').onclick=aplicarIngredientesDieta;
  destinoImportacaoDieta();
- $('formDieta').onsubmit=async e=>{e.preventDefault();try{userGuard();await send('/dieta/'+state.usuarioId+'/itens','POST',{alimento_id:v('dietaAlimento'),refeicao:v('dietaRefeicao'),quantidade_g:Number(v('dietaGramas'))});await loadDiet();const dialogo=$('modalAdicionarRefeicaoDieta').open?$('modalAdicionarRefeicaoDieta'):$('modalAdicionarDieta');dialogo.close();show('Item adicionado à programação.');}catch(err){show(err.message,true);}};
+ $('formDieta').onsubmit=async e=>{e.preventDefault();try{userGuard();if(!v('dietaAlimento'))throw Error('Escolha um alimento.');await send('/dieta/'+state.usuarioId+'/itens','POST',{alimento_id:v('dietaAlimento'),refeicao:v('dietaRefeicao'),quantidade_g:Number(v('dietaGramas'))});await loadDiet();const dialogo=$('modalAdicionarRefeicaoDieta').open?$('modalAdicionarRefeicaoDieta'):$('modalAdicionarDieta');dialogo.close();show('Item adicionado à programação.');}catch(err){show(err.message,true);}};
  }
  if(IS_CATALOG_PAGE){
  $('abrirModalAlimento').onclick=()=>{fillFood(null);$('modalAlimento').showModal();};
