@@ -315,7 +315,7 @@
     try {
       produtos = catalogoApresentacao
         ? await apiGet(window.location.pathname + '/itens')
-        : (PrecosVendedor.token === null ? await apiGet('/api/produtos') : await PrecosVendedor.produtos('catalogo'));
+        : (PrecosVendedor.token === null ? await apiGet('/api/produtos?ativos=true') : await PrecosVendedor.produtos('catalogo'));
 
       const porCategoria = {};
 
