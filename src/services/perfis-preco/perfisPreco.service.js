@@ -137,7 +137,7 @@ function listaTipo(tipo) {
   if (!['catalogo', 'kit-feirinha', 'orcamento'].includes(tipo)) {
     const e = new Error('Tipo de catálogo inválido.'); e.status = 400; throw e;
   }
-  return { apenasAtivos: tipo !== 'catalogo', perfil: tipo === 'catalogo' ? undefined : tipo };
+  return { apenasAtivos: true, perfil: tipo === 'catalogo' ? undefined : tipo };
 }
 // Expõe apenas os campos necessários para as três páginas; jamais envia preço-base nem parâmetros da comissão.
 function produtoPublico(p, perfil) {
