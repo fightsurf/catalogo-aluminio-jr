@@ -259,8 +259,12 @@ async function aplicarImportacao(){
   for(const [indice,item] of itens.entries()){
    if(!ativo())throw Error('Importação interrompida.');
    if(item.alimento){
-    item.linha.classList.remove('revisar');
-    progresso.fim(indice,'Já cadastrado — pronto para incluir',true);
+    const existente=alimentos.find(a=>String(a.id)===String(item.alimento));
+    const incompleto=existente&&['kcal','proteinas_g','carboidratos_g','gorduras_g'].filter(k=>existente[k+'_100g']==null);
+    const aviso=incompleto?.length?' — composição parcial (sem '+incompleto.map(k=>({kcal:'calorias',proteinas_g:'proteínas',carboidratos_g:'carboidratos',gorduras_g:'gorduras'}[k])).join(', ')+')':'';
+    if(aviso)parciais++;
+    item.linha.classList.toggle('revisar',!!aviso);
+    progresso.fim(indice,'Já cadastrado — pronto para incluir'+aviso,true,!!aviso);
     continue;
    }
    try{
