@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vincular Alexa · AVN</title>
+<style>
+*{box-sizing:border-box}body{color:#f2f2ee;background:#111;font:17px/1.45 system-ui,sans-serif;margin:auto;max-width:36rem;padding:5vh 1.3rem}
+a,small{color:#fbd34a}h1{margin:.6em 0 .3em;letter-spacing:-1px}h2{font-size:1.15em}
+label{display:block;font-weight:600}input,select,button{border-radius:9px;color:inherit;background:#222;border:1px solid #555;font:inherit;width:100%;padding:12px;margin:6px 0 18px}
+input{letter-spacing:5px}button{background:#ffd542;color:#151515;border:0;font-weight:700;cursor:pointer}li{padding:8px 0}ul{padding:0;list-style:none}li button{background:#362727;color:#ffb5ad;width:auto;margin:0 0 0 8px;padding:7px 12px}
+#estado{color:#fbd34a;min-height:1.5em;margin:0}button:disabled{opacity:.5}section{margin-top:1.4em;border-top:1px solid #555}
+</style>
+<main>
+<a href="/avn/sistema/treinar">← Voltar ao treino</a>
+<h1>Vincular Alexa</h1>
+<p>No aparelho que você vai usar, diga “Alexa, abrir Treino A V N”. Digite o código de seis dígitos em até cinco minutos.</p>
+<form>
+<label for="perfil">Perfil do AVN</label>
+<select id="perfil" required></select>
+<label for="pin">Código informado pela Alexa</label>
+<input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required autocomplete="one-time-code">
+<p>Quem usar esse Echo poderá ouvir os exercícios e as cargas do perfil escolhido. O acesso permite apenas consultar o planejamento.</p>
+<button>Vincular aparelho</button>
+</form>
+<p id="estado" role="status" aria-live="polite"></p>
+<section><h2>Aparelhos vinculados</h2><ul></ul></section>
+</main>
+<script>
+const el = s => document.querySelector(s);
+const url = '/avn-alexa/vincular';
+const aviso = msg => { el('#estado').textContent = msg; };
+async function mostrar(){
+  const r=await fetch(url+'/dados',{headers:{Accept:'application/json'}});
+  if(!r.ok)throw Error();
+  const {usuarios,aparelhos}=await r.json();
+  el('select').replaceChildren(new Option('Escolha o perfil',''),...usuarios.map(u=>new Option(u.nome,u.id)));
+  el('ul').replaceChildren();
+  if(!aparelhos.length)el('ul').textContent='Nenhum aparelho vinculado.';
+  for(const d of aparelhos){
+    const li=document.createElement('li'),b=document.createElement('button');
+    const perfil=usuarios.find(u=>String(u.id)===String(d.usuario_id));
+    li.textContent='Echo '+d.id+' · '+(perfil?.nome||'AVN')+' · '+new Date(d.criado_em).toLocaleDateString('pt-BR')+' ';
+    b.textContent='Desvincular';
+    b.onclick=()=>{if(confirm('Desvincular este Echo?'))alterar({revogar:d.id});};
+    li.append(b);el('ul').append(li);
+  }
+}
+async function alterar(dados){
+  document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(dados)});
+    if(r.status===400)return aviso('Confira o perfil e peça um novo código à Alexa.');
+    if(r.status!==204)throw Error();
+    el('form').reset();
+    aviso(dados.revogar?'Acesso revogado.':'Aparelho vinculado. Abra o Treino A V N na Alexa.');
+    await mostrar();
+  }catch{aviso('Não consegui confirmar. Atualize a página e confira os vínculos.');}
+  finally{document.querySelectorAll('button').forEach(b=>b.disabled=false);}
+}
+el('form').onsubmit=e=>{e.preventDefault();alterar({codigo:el('#pin').value,usuario:el('select').value});};
+mostrar().catch(()=>aviso('Não consegui consultar o AVN. Entre novamente e atualize a página.'));
+</script>
+</html>

@@ -129,6 +129,12 @@ const mirianViewRoutes = require('./mirian/routes/mirian.view.routes');
 
 const app = express();
 app.set('trust proxy', 1);
+// A assinatura da Amazon precisa do corpo original, antes de express.json().
+if (process.env.AVN_ALEXA_ATIVA === '1') {
+  require('./alexa/servidor').instalar(app, {
+    requireAuth, pool: require('./db/connection'), ffmpeg: require('ffmpeg-static')
+  });
+}
 
 // =====================================================
 // 🔧 MIDDLEWARES

@@ -73,6 +73,9 @@ mobile.use(async(req,res,next)=>{try{
  const m=/^Bearer ([A-Za-z0-9_-]{40,100})$/.exec(req.get('Authorization')||'');if(!m)throw err('Dispositivo não autenticado.',401);
  const r=await pool.query('SELECT id,usuario_id,nome FROM public.avn_treino_mobile_dispositivos WHERE token_hash=$1 AND revogado_em IS NULL',[digest(m[1])]);if(!r.rowCount)throw err('Acesso revogado.',401);
  const watchOnly=String(r.rows[0].nome||'').startsWith('AVN-AGUA-WATCH:');
+ const alexaOnly=String(r.rows[0].nome||'').startsWith('AVN-ALEXA:');
+ if(alexaOnly && !(req.method==='GET' && req.path==='/alexa/treino-dia'))
+  throw err('Acesso da Alexa limitado à leitura do planejamento.',403);
  // A mesma credencial revogavel do Watch7 permite agua e execucao de treinos
  // deste usuario. Impede acesso a nutricao, novo pareamento e rotas futuras.
  const watchWorkoutAllowed=(
@@ -114,6 +117,39 @@ mobile.get('/planos/:id',wrap(async(req,res)=>{
  await aplicarUltimasCargas(req.avnm.usuario_id,dias);
  res.set('Cache-Control','no-store').json({...p.rows[0],dias});
 }));
+
+// Consulta exclusiva do planejamento para o treinador por voz. Não cria sessões.
+mobile.get('/alexa/treino-dia',wrap(async(req,res)=>{
+ await ensureCarga();
+ const usuario=req.avnm.usuario_id;
+ // Mesmo índice do Montador: segunda=0, domingo=6. Não substitui dias sem treino.
+ const data=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const parts=Object.fromEntries(data.map(p=>[p.type,p.value]));
+ const dia=(new Date(Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day))).getUTCDay()+6)%7;
+ const dataLocal=parts.year+'-'+parts.month+'-'+parts.day;
+ const id=req.query.plano_id;
+ if(id!==undefined&&!validId(id))throw err('Plano inválido.');
+ const p=await pool.query('SELECT id,nome,atualizado_em FROM public.avn_planos_treino WHERE usuario_id=$1 AND ativo=TRUE AND ($2::bigint IS NULL OR id=$2) ORDER BY atualizado_em DESC,id DESC LIMIT 1',[usuario,id??null]);
+ res.set('Cache-Control','no-store');
+ if(!p.rowCount){if(id!==undefined)throw err('Plano não encontrado.',404);return res.json({data:dataLocal,dia_semana:dia,plano:null,blocos:[],exercicios:[]});}
+ const plano=p.rows[0];
+ const itens=await pool.query('SELECT i.exercicio_id,i.posicao,i.series,i.repeticoes,i.carga_kg,i.carga_unidade,i.carga_placas,i.descanso_seg,e.nome AS exercicio_nome FROM public.avn_plano_dias d JOIN public.avn_plano_itens i ON i.plano_dia_id=d.id JOIN public.avn_exercicios e ON e.id=i.exercicio_id WHERE d.plano_id=$1 AND d.dia_semana=$2 ORDER BY i.posicao,i.id',[plano.id,dia]);
+ const dias=[{dia_semana:dia,exercicios:itens.rows}];
+ const tabela=await pool.query("SELECT to_regclass('public.avn_plano_blocos_montador') AS tabela");
+ const montador=tabela.rows[0]?.tabela ? await pool.query('SELECT dias FROM public.avn_plano_blocos_montador WHERE plano_id=$1 AND usuario_id=$2',[plano.id,usuario]) : {rows:[]};
+ const blocos=montador.rows[0]?.dias?.find(d=>Number(d.dia_semana)===dia)?.blocos||[];
+ const ids=[...new Set([...itens.rows.map(x=>Number(x.exercicio_id)),...blocos.flatMap(b=>b.tipo==='circuito'?b.exercicios:[b.exercicio_id]).map(Number)])];
+ const catalogoDia=ids.length ? (await pool.query('SELECT id,nome FROM public.avn_exercicios WHERE id=ANY($1::bigint[])',[ids])).rows : [];
+ // O Montador permite exercícios que existem apenas dentro de um circuito.
+ const referencias=catalogoDia.map(e=>({exercicio_id:e.id}));
+ await aplicarUltimasCargas(usuario,[...dias,{exercicios:referencias}]);
+ for(const [i,ex] of catalogoDia.entries()){
+  const {ultima_carga_unidade,ultima_carga_kg,ultima_carga_placas}=referencias[i];
+  if(ultima_carga_unidade)Object.assign(ex,{ultima_carga_unidade,ultima_carga_kg,ultima_carga_placas});
+ }
+ res.json({data:dataLocal,dia_semana:dia,plano,preparacao_seg:30,blocos,exercicios:dias[0].exercicios,catalogo:catalogoDia});
+}));
+
 mobile.get('/midias/:id',wrap(async(req,res)=>{
  if(!validId(req.params.id))throw err('Exercício inválido.');
  const r=await pool.query('SELECT midia_url FROM public.avn_exercicios WHERE id=$1',[req.params.id]);if(!r.rowCount)throw err('Imagem não encontrada.',404);
