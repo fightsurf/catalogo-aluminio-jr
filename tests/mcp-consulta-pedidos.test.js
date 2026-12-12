@@ -44,6 +44,11 @@ function carregarServico(opcoes = {}) {
         if (opcoes.falharListaCarradas) throw opcoes.falharListaCarradas;
         return Object.prototype.hasOwnProperty.call(opcoes, 'listaCarradas') ? opcoes.listaCarradas : [];
       },
+      consultarProducaoCarrada: async codigo => {
+        chamados.push(['producao', codigo]);
+        if (opcoes.falharProducao) throw new Error('status indisponível');
+        return opcoes.producao?.[codigo] || null;
+      },
       buscarResumoCarrada: async codigo => {
         chamados.push(['carrada', codigo]);
         if (opcoes.falharCarrada) throw new Error('carrada indisponível');
@@ -461,3 +466,29 @@ test('buscar carradas rejeita resposta inválida e código ausente sem escolher 
   }
 });
 
+
+test('produção por data distingue unidades totais, prontas e pendentes', async () => {
+  const data = '2026-12-14';
+  const { service, chamados } = carregarServico({
+    listaCarradas: [{ codigo: 1709, data, descricao: 'SEGUNDA' }],
+    producao: { 1709: { codigo: 1709, data, quantidadeItens: 120,
+      quantidadeItensProntos: 40, quantidadeItensAProduzir: 80,
+      quantidadePedidos: 3, quantidadePedidosProntos: 1, quantidadePedidosAProduzir: 2 } }
+  });
+  const r = await service.consultarProducaoCarrada({ data });
+  assert.equal(r.resumo.quantidade_itens_a_produzir, 80);
+  assert.equal(r.resumo.quantidade_itens_prontos, 40);
+  assert.equal(r.resumo.quantidade_itens, 120);
+  assert.deepEqual(chamados, [['listarCarradas', { incluirResumoProducao: false }], ['producao', 1709]]);
+});
+test('produção não inventa quantidade para carrada ambígua, ausente ou falha', async () => {
+  const data = '2026-12-14';
+  const c = { codigo: 1709, data, descricao: 'SEGUNDA' };
+  for (const listaCarradas of [[], [c, { ...c, codigo: 1710 }]]) {
+    const { service, chamados } = carregarServico({ listaCarradas });
+    assert.equal((await service.consultarProducaoCarrada({ data })).resumo, null);
+    assert.ok(!chamados.some(x => x[0] === 'producao'));
+  }
+  const { service } = carregarServico({ listaCarradas: [c], falharProducao: true });
+  await assert.rejects(service.consultarProducaoCarrada({ data }), /status indisponível/);
+});
