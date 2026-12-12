@@ -326,7 +326,7 @@ app.get(`/catalogo-celular/${CATALOGO_APRESENTACAO_CODIGO}/itens`, async (_req, 
   res.set('Referrer-Policy', 'no-referrer');
   res.set('X-Robots-Tag', 'noindex, nofollow');
   try {
-    const todos = await require('./src/services/produto/produto.service').listar();
+    const todos = await require('./src/services/produto/produto.service').listar({ apenasAtivos: true });
     const dados = todos.map(({ id, nome, categoria, categorias, foto, fotos }) =>
       ({ id, nome, categoria, categorias, foto, fotos }));
     res.json({ success: true, data: dados });
