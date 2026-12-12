@@ -93,16 +93,36 @@ function draw(rows,unit){
  hit.addEventListener('pointerleave',hide);
  area.addEventListener('mouseleave',hide);
 }
-function display(rows,k){const unit=defs[k][1];$('graph').replaceChildren();$('stats').replaceChildren();$('history').replaceChildren();if(!rows.length){$('message').textContent='Nenhuma medição disponível neste período.';return;}
+function display(rows,k,user){const unit=defs[k][1];$('graph').replaceChildren();$('stats').replaceChildren();$('history').replaceChildren();if(!rows.length){$('message').textContent='Nenhuma medição disponível neste período.';return;}
 $('message').textContent=rows.length+' registro(s). Pontos mostram medições reais; linhas apenas conectam medições existentes.';
 const first=rows[0],last=rows[rows.length-1];for(const [name,value] of [['Inicial',fmt(first.valor)+' '+unit],['Última',fmt(last.valor)+' '+unit],['Variação',fmt(Number(last.valor)-Number(first.valor))+' '+unit]]){const span=document.createElement('span');span.textContent=name+': '+value;$('stats').append(span);}
 draw(rows,unit);
-for(const row of [...rows].reverse().slice(0,250)){const tr=document.createElement('tr');for(const val of [fmtDate(row.data_medicao),fmt(row.valor)+' '+unit,row.origem]){const td=document.createElement('td');td.textContent=val;tr.append(td);}$('history').append(tr);}}
+for(const row of [...rows].reverse().slice(0,250)){
+ const tr=document.createElement('tr');
+ for(const val of [fmtDate(row.data_medicao),fmt(row.valor)+' '+unit,row.origem]){const td=document.createElement('td');td.textContent=val;tr.append(td);}
+ if(k==='peso'&&row.id&&user){
+  const button=document.createElement('button');button.type='button';button.textContent='Excluir';button.style.cssText='margin-left:10px;color:#b91c1c;background:#fee2e2;border:1px solid #fca5a5;border-radius:5px;padding:4px 8px;cursor:pointer';
+  button.setAttribute('aria-label','Excluir pesagem de '+fmtDate(row.data_medicao)+' de '+fmt(row.valor)+' kg');
+  button.onclick=async()=>{
+   if(!window.confirm('Excluir somente a pesagem de '+fmtDate(row.data_medicao)+' — '+fmt(row.valor)+' kg?'))return;
+   button.disabled=true;
+   try{
+    const response=await fetch('/api/avn/health/usuarios/'+encodeURIComponent(user)+'/pesagens/'+encodeURIComponent(row.id),{method:'DELETE',credentials:'same-origin',cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.erro||'Não foi possível excluir a pesagem.');
+    await refresh();
+    window.alert('Pesagem excluída.');
+   }catch(e){window.alert(e.message||'Não foi possível excluir a pesagem.');button.disabled=false;}
+  };
+  tr.lastElementChild.append(button);
+ }
+ $('history').append(tr);
+}}
 async function refresh(){document.querySelectorAll('.metric').forEach(b=>b.classList.toggle('active',b.dataset.metric===selected));$('metric-title').textContent=defs[selected][0];$('message').textContent='Carregando…';$('graph').replaceChildren();$('history').replaceChildren();$('stats').replaceChildren();const user=$('usuario').value;if(!user){$('message').textContent='Cadastre primeiro um usuário no AVN.';return;}
 try{const days=$('dias').value;if(selected==='atividades'){const rows=await json(`/api/avn/health/usuarios/${user}/atividades?dias=${days}`);$('message').textContent=rows.length+' sessão(ões) de exercícios neste período. As calorias da sessão não são somadas ao total para evitar duplicidade.';const daily=new Map();for(const a of rows){const key=new Date(a.inicio).toISOString().slice(0,10);daily.set(key,(daily.get(key)||0)+1);}const graphRows=[...daily].map(([d,v])=>({data_medicao:d+'T12:00:00Z',valor:v,origem:'health_connect'})).sort((a,b)=>a.data_medicao.localeCompare(b.data_medicao));draw(graphRows,'sessões/dia');for(const a of rows.slice(0,250)){const tr=document.createElement('tr');for(const val of [fmtDate(a.inicio),(a.tipo_atividade||a.titulo||'Exercício')+' — '+Math.round((new Date(a.fim)-new Date(a.inicio))/60000)+' min',a.origem]){const td=document.createElement('td');td.textContent=val;tr.append(td);}$('history').append(tr);}return;}
 let rows;if(selected==='imc'){const r=await json(`/api/avn/health/usuarios/${user}/historico?metrica=peso&dias=${days}`);const u=users.find(u=>String(u.id)===String(user));const h=Number(u?.altura_cm)/100;rows=h>0?r.registros.map(item=>({...item,valor:Number(item.valor)/(h*h),origem:'calculado (peso + altura atual)'})):[];}else{const r=await json(`/api/avn/health/usuarios/${user}/historico?metrica=${selected}&dias=${days}`);rows=r.registros;}
 if(selected==='passos'){const daily=new Map();for(const r of rows){const d=new Date(r.data_medicao).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});const item=daily.get(d)||{data_medicao:d+'T12:00:00-03:00',valor:0,origem:'health_connect'};item.valor+=Number(r.valor);daily.set(d,item);}rows=[...daily.values()].sort((a,b)=>a.data_medicao.localeCompare(b.data_medicao));$('message').textContent='Passos agregados por dia (verifique possíveis intervalos sobrepostos na origem).';}
-display(rows,selected);
+if($('usuario').value===user)display(rows,selected,user);
 }catch(e){$('message').textContent=e.message;}}
 async function init(){createCards();try{users=await json('/api/avn/usuarios');for(const u of users){const o=document.createElement('option');o.value=u.id;o.textContent=u.nome;$('usuario').append(o);}if(!users.length){$('message').textContent='Nenhum usuário cadastrado.';return;}$('usuario').onchange=refresh;$('dias').onchange=refresh;refresh();}catch(e){$('message').textContent=e.message;}}
 
