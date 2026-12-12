@@ -61,6 +61,20 @@ async function extrairIngredientesDaImagem(imagem){
  if(!texto||texto==='SEM_INGREDIENTES')throw ERROR('A IA não encontrou ingredientes legíveis na imagem.',422);
  return linhasDaReceita(texto).join('\n');
 }
+// Confere a identidade retornada pela IA contra o catálogo real, sem aproximações.
+const normalizarIdentidade=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const chaveIdentidade=a=>[normalizarIdentidade([a.nome,a.preparo].filter(Boolean).join(' ')),normalizarIdentidade(a.marca)].join('|');
+function recuperarAlimento(item,catalogo,linha){
+ const identidade=item.novo_alimento||{};
+ const nome=normalizarIdentidade(identidade.nome);
+ if(!nome)return null;
+ const candidatos=catalogo.filter(a=>chaveIdentidade(a)===chaveIdentidade(identidade));
+ if(candidatos.length!==1)return null;
+ // Só elimina a revisão de confiança quando o texto original confirma literalmente a identidade e o peso.
+ const semPeso=linha.replace(/^\s*\d+(?:[.,]\d+)?\s*(?:kg|quilo(?:s|gramas?)?|quilogramas?|g|gramas?)\b\s*(?:de\s+)?/i,'');
+ const descricao=[identidade.nome,identidade.preparo,identidade.marca].filter(Boolean).join(' ');
+ return {id:candidatos[0].id,confirmado:pesoExplicito(linha)!==null&&normalizarIdentidade(semPeso)===normalizarIdentidade(descricao)};
+}
 async function interpretar(texto,alimentos,imagem){
  if(imagem)texto=[await extrairIngredientesDaImagem(imagem),typeof texto==='string'?texto.trim():''].filter(Boolean).join('\n');
  const linhas=linhasDaReceita(texto);
@@ -114,18 +128,19 @@ async function interpretar(texto,alimentos,imagem){
   const explicito=pesoExplicito(linhas[index]);
   const gramas=explicito??grams;
   const rawId=item.alimento_id==null?null:String(item.alimento_id);
-  const id=rawId&&lookup.has(rawId)?rawId:null;
+  const recuperado=rawId&&lookup.has(rawId)?null:recuperarAlimento(item,catalogo,linhas[index]);
+  const id=rawId&&lookup.has(rawId)?rawId:recuperado?.id||null;
   const avisos=[];
   if(explicito!==null&&grams!==null&&Math.abs(explicito-grams)>0.01)avisos.push('Peso escrito preservado: '+explicito.toLocaleString('pt-BR')+' g.');
   if(gramas!==null&&gramas>10000)avisos.push('Peso acima do limite de 10 kg por ingrediente; confirme a unidade antes de adicionar.');
   if(!id)avisos.push('Alimento não identificado com segurança no cadastro; revise o nome ou selecione um existente.');
   if(gramas===null)avisos.push('Não foi possível determinar o peso em gramas.');
-  const confianca=['alta','media','baixa'].includes(item.confianca)?item.confianca:'baixa';
+  const confianca=recuperado?.confirmado?'alta':(['alta','media','baixa'].includes(item.confianca)?item.confianca:'baixa');
   return {
    linha:linhas[index],alimento_id:id,gramas,
    novo_alimento:{nome:String(item.novo_alimento?.nome||'').trim().slice(0,180),marca:String(item.novo_alimento?.marca||'').trim().slice(0,120),preparo:String(item.novo_alimento?.preparo||'').trim().slice(0,120)},
    confianca:!id||avisos.length||confianca!=='alta'?'revisar':'alta',
-   observacao:[String(item.observacao||'').slice(0,300),...avisos].filter(Boolean).join(' ')
+   observacao:[recuperado?'Alimento existente localizado pela identidade exata no catálogo.':String(item.observacao||'').slice(0,300),...avisos].filter(Boolean).join(' ')
   };
  })};
 }
