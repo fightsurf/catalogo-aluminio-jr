@@ -140,7 +140,7 @@ async function interpretar(texto,alimentos,imagem){
    linha:linhas[index],alimento_id:id,gramas,
    novo_alimento:{nome:String(item.novo_alimento?.nome||'').trim().slice(0,180),marca:String(item.novo_alimento?.marca||'').trim().slice(0,120),preparo:String(item.novo_alimento?.preparo||'').trim().slice(0,120)},
    confianca:!id||avisos.length||confianca!=='alta'?'revisar':'alta',
-   observacao:[recuperado?'Alimento existente localizado pela identidade exata no catálogo.':String(item.observacao||'').slice(0,300),...avisos].filter(Boolean).join(' ')
+   observacao:[String(item.observacao||'').slice(0,300),recuperado?'Alimento existente localizado pela identidade exata no catálogo.':'',...avisos].filter(Boolean).join(' ')
   };
  })};
 }
