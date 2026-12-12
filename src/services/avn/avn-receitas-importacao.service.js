@@ -1,6 +1,6 @@
 'use strict';
 // Importação assistida: a IA lê a receita e indica alimentos existentes.
-// Não cria alimentos nem salva receitas: a confirmação é feita no formulário.
+// Identifica também a identidade de alimentos ausentes; o cadastro só ocorre após confirmação no formulário.
 const ERROR=(message,status=400)=>Object.assign(new Error(message),{status});
 function linhasDaReceita(texto){
  if(typeof texto!=='string'||texto.length>8000)throw ERROR('Receita muito longa (máximo 8.000 caracteres).');
@@ -22,9 +22,10 @@ const formato={
  type:'object',additionalProperties:false,required:['itens'],
  properties:{itens:{type:'array',items:{
   type:'object',additionalProperties:false,
-  required:['alimento_id','gramas','confianca','observacao'],
+  required:['alimento_id','gramas','confianca','observacao','novo_alimento'],
   properties:{
    alimento_id:{type:['string','null']},
+   novo_alimento:{type:'object',additionalProperties:false,required:['nome','marca','preparo'],properties:{nome:{type:'string'},marca:{type:'string'},preparo:{type:'string'}}},
    gramas:{type:['number','null']},
    confianca:{type:'string',enum:['alta','media','baixa']},
    observacao:{type:'string'}
@@ -63,7 +64,7 @@ async function extrairIngredientesDaImagem(imagem){
 async function interpretar(texto,alimentos,imagem){
  if(imagem)texto=[await extrairIngredientesDaImagem(imagem),typeof texto==='string'?texto.trim():''].filter(Boolean).join('\n');
  const linhas=linhasDaReceita(texto);
- if(!Array.isArray(alimentos)||!alimentos.length)throw ERROR('Cadastre alimentos antes de importar receitas.',400);
+ if(!Array.isArray(alimentos))throw ERROR('Catálogo de alimentos indisponível.',503);
  const chave=process.env.OPENAI_API_KEY;
  if(!chave)throw ERROR('Configure OPENAI_API_KEY no Render para interpretar receitas.',503);
  const catalogo=alimentos.map(a=>({
@@ -79,6 +80,7 @@ async function interpretar(texto,alimentos,imagem){
    'Para cada linha, escolha alimento_id APENAS entre os IDs do catálogo anexado. Não invente alimentos nem IDs.',
    'Escolha a descrição mais compatível: cru/cozido/desfiado, light/integral e marca importam. Alimentos diferentes não são equivalentes.',
    'Se não existir correspondência segura, alimento_id=null e confianca=baixa. Se existirem alternativas parecidas, escolha somente com observação de dúvida e confianca=media ou baixa.',
+   'Em novo_alimento, extraia nome do ingrediente no singular quando natural, marca e preparo explicitamente indicados (use texto vazio para marca/preparo ausentes). Não inclua quantidade, unidade ou instruções culinárias no nome. Preserve variedades, integral/light e demais características relevantes. Não invente marcas, preparos ou identidades.',
    'Converta unidades caseiras (ovos, cenouras, colheres, xícaras, unidades médias) para GRAMAS DA PARTE COMESTÍVEL usando estimativas culinárias plausíveis.',
    'Quando o catálogo trouxer peso de porção compatível, prefira esse peso. Explique a estimativa em observacao (ex.: 3 ovos sem casca × 50 g = 150 g).',
    'Quando a entrada especificar g ou kg, preserve rigorosamente a quantidade original: 400 kg = 400000 g, jamais troque para 400 g por intuição.',
@@ -88,7 +90,7 @@ async function interpretar(texto,alimentos,imagem){
   ].join(' '),
   input:JSON.stringify({linhas,catalogo}),
   text:{format:{type:'json_schema',name:'avn_receita_ingredientes',strict:true,schema:formato}},
-  max_output_tokens:3500
+  max_output_tokens:10000
  };
  let response;
  try{
@@ -116,11 +118,12 @@ async function interpretar(texto,alimentos,imagem){
   const avisos=[];
   if(explicito!==null&&grams!==null&&Math.abs(explicito-grams)>0.01)avisos.push('Peso escrito preservado: '+explicito.toLocaleString('pt-BR')+' g.');
   if(gramas!==null&&gramas>10000)avisos.push('Peso acima do limite de 10 kg por ingrediente; confirme a unidade antes de adicionar.');
-  if(!id)avisos.push('Alimento não identificado com segurança no cadastro; selecione manualmente.');
+  if(!id)avisos.push('Alimento não identificado com segurança no cadastro; revise o nome ou selecione um existente.');
   if(gramas===null)avisos.push('Não foi possível determinar o peso em gramas.');
   const confianca=['alta','media','baixa'].includes(item.confianca)?item.confianca:'baixa';
   return {
    linha:linhas[index],alimento_id:id,gramas,
+   novo_alimento:{nome:String(item.novo_alimento?.nome||'').trim().slice(0,180),marca:String(item.novo_alimento?.marca||'').trim().slice(0,120),preparo:String(item.novo_alimento?.preparo||'').trim().slice(0,120)},
    confianca:!id||avisos.length||confianca!=='alta'?'revisar':'alta',
    observacao:[String(item.observacao||'').slice(0,300),...avisos].filter(Boolean).join(' ')
   };
