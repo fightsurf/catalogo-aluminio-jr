@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { comFfmpegUnico, memoria } = require('../src/utils/ffmpeg-memoria');
+const { comFfmpegUnico, memoria, identificarVideo, validarResolucaoVideo } = require('../src/utils/ffmpeg-memoria');
 
 test('somente um FFmpeg roda de cada vez, entre produtores diferentes', async () => {
   const iniciados = [];
@@ -75,4 +75,22 @@ test('encerra o filho ao atingir 75% e só então libera a fila', async () => {
   resolver('fechado');
   await falha;
   assert.equal(await segundo, 42);
+});
+
+test('identifica codec, resolução, formato e duração sem confundir a capa com vídeo', () => {
+  const texto = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'arquivo.mp4':\n" +
+    "  Duration: 00:01:20.50, start: 0.000000, bitrate: 1000 kb/s\n" +
+    "  Stream #0:0: Video: mjpeg (Baseline), yuvj420p, 600x600 (attached pic)\n" +
+    "  Stream #0:1: Video: h264 (High) (avc1 / 0x31637661), yuv420p, 1080x1920 [SAR 1:1 DAR 9:16], 30 fps";
+  assert.deepEqual(identificarVideo(texto), { largura:1080, altura:1920, codec:'h264',
+    formato:'mov,mp4,m4a,3gp,3g2,mj2', duracao:80.5 });
+});
+test('aceita Full HD horizontal e vertical e recusa 2K e 4K antes da conversão', () => {
+  for (const [largura,altura] of [[1920,1080],[1080,1920],[720,1280],[1280,720]]) {
+    assert.deepEqual(validarResolucaoVideo({largura,altura}), {largura,altura});
+  }
+  for (const [largura,altura] of [[3840,2160],[2160,3840],[2560,1440]]) {
+    assert.throws(()=>validarResolucaoVideo({largura,altura}), /acima de Full HD/);
+  }
+  assert.throws(()=>identificarVideo('Duration: 00:00:10.00'), /identificar/);
 });
