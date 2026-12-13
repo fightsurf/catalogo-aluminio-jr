@@ -70,7 +70,7 @@ async function iniciar({requestId,produto,tipoMidia='video'}) {
   if ((atual.tipoMidia || 'video')!==tipoMidia) throw new Error('Identificador já usado por outro modo de publicação.');
   if (Number(atual.produto.id)!==Number(produto.id) || Number(atual.produto.categoria_id)!==Number(produto.categoria_id)) throw new Error('Identificador já usado por outro produto/categoria.');
   if (atual.status!=='concluido') {
-    await pool.query(`UPDATE status_produto_video_jobs SET dados=jsonb_set(dados,'{status}','"processando"'::jsonb), updated_at=NOW() WHERE request_id=$1 AND dados->>'status'='erro'`,[id]);
+    await pool.query(`UPDATE status_produto_video_jobs SET dados=jsonb_set(dados - 'execucao_iniciada','{status}','"processando"'::jsonb), updated_at=NOW() WHERE request_id=$1 AND dados->>'status'='erro'`,[id]);
     agendar(id);
   }
   return { ...resumo(atual), status:atual.status==='concluido'?'concluido':'processando' };
@@ -97,6 +97,12 @@ async function processar(id) {
     if (process.env.STATUS_PRODUTO_VIDEO_PAUSADO !== '0') {
       throw new Error('Publicação de vídeos temporariamente pausada para estabilizar o servidor. Os registros e partes já publicadas foram preservados.');
     }
+    // Se o processo anterior morreu sem finalizar, não repetir a tarefa
+    // automaticamente por causa de uma consulta de status.
+    if (job.execucao_iniciada) {
+      throw new Error('Publicação interrompida por reinício do servidor. Verifique as partes incertas e solicite nova tentativa manualmente.');
+    }
+    job.execucao_iniciada=true;
     job.status='processando';job.erro='';await salvar(job,db);
     // Cada fonte é publicada em ordem (vídeos 1, 2 e 3), incluindo todas as
     // partes de até 55 s. O planejamento persiste antes de qualquer envio externo.
@@ -213,6 +219,7 @@ async function processar(id) {
       }
     }
     const completo=(!job.fotos || CANAIS.every(c=>job.fotos[c].status==='publicado')) && job.partes.every(p=>CANAIS.every(c=>p.canais[c].status==='publicado'));
+    delete job.execucao_iniciada;
     job.status=completo?'concluido':'erro';
     job.progresso=completo?`Publicação concluída: ${job.fotos ? 'foto e ' : ''}${job.partes.length} parte(s) de vídeo em cada rede.`:'Publicação com falhas. O reenvio retoma as partes pendentes.';
     await salvar(job,db);
