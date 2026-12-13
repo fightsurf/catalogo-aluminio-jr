@@ -1,0 +1,38 @@
+name: Protecao de memoria FFmpeg
+on:
+  pull_request:
+    paths:
+      - 'src/utils/ffmpeg-memoria.js'
+      - 'src/services/status-videos/videoOverlay.service.js'
+      - 'src/services/whatsapp/statusProdutoVideoMedia.service.js'
+      - 'src/services/marketing/republicador-youtube.service.js'
+      - 'tests/video-ffmpeg-limit.test.js'
+      - '.github/workflows/ffmpeg-memory-safety.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/utils/ffmpeg-memoria.js'
+      - 'src/services/status-videos/videoOverlay.service.js'
+      - 'src/services/whatsapp/statusProdutoVideoMedia.service.js'
+      - 'src/services/marketing/republicador-youtube.service.js'
+      - 'tests/video-ffmpeg-limit.test.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  node-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validar sintaxe dos modulos afetados
+        run: |
+          node --check src/utils/ffmpeg-memoria.js
+          node --check src/services/status-videos/videoOverlay.service.js
+          node --check src/services/whatsapp/statusProdutoVideoMedia.service.js
+          node --check src/services/marketing/republicador-youtube.service.js
+      - name: Testar fila de FFmpeg e liberacao apos falha
+        run: node --test tests/video-ffmpeg-limit.test.js
