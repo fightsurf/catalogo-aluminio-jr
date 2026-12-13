@@ -178,8 +178,9 @@ async function retry(id) {
 }
 
 function processarFfmpeg(args) {
-  return comFfmpegUnico('republicador-youtube', () => new Promise((resolve, reject) => {
+  return comFfmpegUnico('republicador-youtube', registrarProcesso => new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath(), args, { stdio: ['ignore','ignore','pipe'], windowsHide: true });
+    registrarProcesso(child);
     let stderr = '', expirou = false;
     const timeout = setTimeout(() => { expirou = true; child.kill('SIGKILL'); }, 240000);
     timeout.unref?.();
@@ -195,8 +196,9 @@ function processarFfmpeg(args) {
 }
 
 async function duracao(caminho) {
-  const txt = await comFfmpegUnico('republicador-youtube-probe', () => new Promise((resolve, reject) => {
+  const txt = await comFfmpegUnico('republicador-youtube-probe', registrarProcesso => new Promise((resolve, reject) => {
     const c = spawn(ffmpegPath(), ['-hide_banner','-threads','1','-i',caminho], { stdio: ['ignore','ignore','pipe'] });
+    registrarProcesso(c);
     let s = '', expirou = false;
     const timeout = setTimeout(() => { expirou = true; c.kill('SIGKILL'); }, 30000);
     timeout.unref?.();
