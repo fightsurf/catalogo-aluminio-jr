@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { comFfmpegUnico } = require('../../utils/ffmpeg-memoria');
+const { comFfmpegUnico, identificarVideo, validarResolucaoVideo } = require('../../utils/ffmpeg-memoria');
 const sharp = require('sharp');
 
 // 720x1280 preserva o formato vertical 9:16 e reduz fortemente o pico de memória
@@ -170,9 +170,9 @@ function executarFfmpeg(args, { aceitarFalha = false } = {}) {
 }
 async function obterDuracaoSegundos(caminhoVideo) {
   const { stderr } = await executarFfmpeg(['-hide_banner', '-threads', '1', '-i', caminhoVideo], { aceitarFalha: true });
-  const match = stderr.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
-  if (!match) throw new Error('Não foi possível identificar a duração do vídeo.');
-  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+  const video = identificarVideo(stderr);
+  console.info('[Video original]', JSON.stringify({ origem: 'status-videos', ...video }));
+  return validarResolucaoVideo(video).duracao;
 }
 
 
@@ -289,13 +289,13 @@ async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantid
       // Limita também o decoder do vídeo de entrada a uma thread.
       '-threads', '1',
       '-i', caminhoEntrada,
-      '-loop', '1', '-i', overlay,
+      '-threads', '1', '-i', overlay,
       '-filter_threads', '1',
       '-filter_complex_threads', '1',
       '-filter_complex',
-      `[0:v]scale=${LARGURA}:${ALTURA}:force_original_aspect_ratio=decrease:flags=fast_bilinear,` +
-      `pad=${LARGURA}:${ALTURA}:(ow-iw)/2:(oh-ih)/2:black,fps=${FPS_SAIDA},setsar=1[base];` +
-      `[base][1:v]overlay=0:0:shortest=1[outv]`,
+      `[0:v]fps=${FPS_SAIDA},scale=${LARGURA}:${ALTURA}:force_original_aspect_ratio=decrease:flags=fast_bilinear,` +
+      `pad=${LARGURA}:${ALTURA}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[base];` +
+      `[base][1:v]overlay=0:0:eof_action=repeat:repeatlast=1[outv]`,
       '-map', '[outv]',
       '-map', '0:a?',
       '-map_metadata', '-1',
