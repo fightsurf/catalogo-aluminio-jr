@@ -39,7 +39,19 @@ function memoria() {
   };
 }
 
-async function comFfmpegUnico(rotulo, executar) {
+// Reserva margem para o Node, cache e picos entre amostras. Não é um limite
+// físico do kernel; o processo filho é encerrado preventivamente.
+function acimaDoLimite(amostra, fracao) {
+  return amostra.container_mib !== null && amostra.limite_mib !== null &&
+    amostra.limite_mib > 0 && amostra.container_mib >= amostra.limite_mib * fracao;
+}
+function erroMemoria() {
+  const erro = new Error('FFmpeg interrompido preventivamente por falta de margem de memória. Tente outro vídeo ou use menor resolução.');
+  erro.code = 'FFMPEG_MEMORY_GUARD';
+  return erro;
+}
+
+async function comFfmpegUnico(rotulo, executar, { medir = memoria, intervalo = 100 } = {}) {
   if (typeof executar !== 'function') throw new TypeError('O trabalho de FFmpeg precisa ser uma função.');
   aguardando++;
   let liberar;
@@ -50,31 +62,54 @@ async function comFfmpegUnico(rotulo, executar) {
   aguardando--;
 
   const inicio = Date.now();
-  const antes = memoria();
-  let picoContainer = antes.container_mib;
-  const monitor = setInterval(() => {
-    const amostra = memoria();
+  let antes, picoContainer = null, monitor, filho, interrompido = false, ok = false;
+  function verificar(fracao = 0.75) {
+    const amostra = medir();
     if (amostra.container_mib !== null) {
       picoContainer = Math.max(picoContainer ?? 0, amostra.container_mib);
     }
-  }, 500);
-  monitor.unref?.();
-
-  console.info('[FFmpeg memoria]', JSON.stringify({ etapa: 'antes', rotulo, aguardando, ...antes }));
-  let ok = false;
+    if (acimaDoLimite(amostra, fracao)) {
+      interrompido = true;
+      if (filho && filho.exitCode === null && filho.signalCode === null) {
+        filho.kill('SIGKILL');
+      }
+    }
+  }
+  // O callback deve registrar o filho logo após spawn e resolver somente
+  // após seu fechamento, para não liberar a fila enquanto ele ainda roda.
+  function registrarProcesso(processo) {
+    filho = processo;
+    verificar();
+  }
   try {
-    const resultado = await executar();
+    antes = medir();
+    picoContainer = antes.container_mib;
+    console.info('[FFmpeg memoria]', JSON.stringify({ etapa: 'antes', rotulo, aguardando, ...antes }));
+    if (acimaDoLimite(antes, 0.65)) {
+      interrompido = true;
+      throw erroMemoria();
+    }
+    monitor = setInterval(() => verificar(), intervalo);
+    monitor.unref?.();
+    const resultado = await executar(registrarProcesso);
+    if (interrompido) throw erroMemoria();
     ok = true;
     return resultado;
+  } catch (erro) {
+    if (interrompido) throw erroMemoria();
+    throw erro;
   } finally {
     clearInterval(monitor);
-    const depois = memoria();
-    if (depois.container_mib !== null) picoContainer = Math.max(picoContainer ?? 0, depois.container_mib);
-    console.info('[FFmpeg memoria]', JSON.stringify({
-      etapa: 'depois', rotulo, sucesso: ok, duracao_ms: Date.now() - inicio,
-      pico_container_mib: picoContainer, ...depois
-    }));
-    liberar(); // Também libera a fila em caso de erro do FFmpeg.
+    try {
+      const depois = medir();
+      if (depois.container_mib !== null) picoContainer = Math.max(picoContainer ?? 0, depois.container_mib);
+      console.info('[FFmpeg memoria]', JSON.stringify({
+        etapa: 'depois', rotulo, sucesso: ok, interrompido_memoria: interrompido,
+        duracao_ms: Date.now() - inicio, pico_container_mib: picoContainer, ...depois
+      }));
+    } finally {
+      liberar();
+    }
   }
 }
 

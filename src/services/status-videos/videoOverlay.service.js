@@ -141,11 +141,12 @@ async function criarOverlayPng(dados) {
 }
 
 function executarFfmpeg(args, { aceitarFalha = false } = {}) {
-  return comFfmpegUnico('status-videos', () => new Promise((resolve, reject) => {
+  return comFfmpegUnico('status-videos', registrarProcesso => new Promise((resolve, reject) => {
     const processo = spawn(ffmpegPath(), args, {
       windowsHide: true,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
+    registrarProcesso(processo);
     let stderr = '', expirou = false;
     const timeout = setTimeout(() => { expirou = true; processo.kill('SIGKILL'); }, 240000);
     timeout.unref?.();

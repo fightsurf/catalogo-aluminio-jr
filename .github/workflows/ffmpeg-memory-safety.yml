@@ -5,6 +5,7 @@ on:
       - 'src/utils/ffmpeg-memoria.js'
       - 'src/services/status-videos/videoOverlay.service.js'
       - 'src/services/whatsapp/statusProdutoVideoMedia.service.js'
+      - 'src/services/whatsapp/statusProdutoVideo.service.js'
       - 'src/services/marketing/republicador-youtube.service.js'
       - 'tests/video-ffmpeg-limit.test.js'
       - '.github/workflows/ffmpeg-memory-safety.yml'
@@ -14,6 +15,7 @@ on:
       - 'src/utils/ffmpeg-memoria.js'
       - 'src/services/status-videos/videoOverlay.service.js'
       - 'src/services/whatsapp/statusProdutoVideoMedia.service.js'
+      - 'src/services/whatsapp/statusProdutoVideo.service.js'
       - 'src/services/marketing/republicador-youtube.service.js'
       - 'tests/video-ffmpeg-limit.test.js'
   workflow_dispatch:
@@ -33,6 +35,7 @@ jobs:
           node --check src/utils/ffmpeg-memoria.js
           node --check src/services/status-videos/videoOverlay.service.js
           node --check src/services/whatsapp/statusProdutoVideoMedia.service.js
+          node --check src/services/whatsapp/statusProdutoVideo.service.js
           node --check src/services/marketing/republicador-youtube.service.js
       - name: Testar fila de FFmpeg e liberacao apos falha
         run: node --test tests/video-ffmpeg-limit.test.js
