@@ -113,4 +113,27 @@ async function comFfmpegUnico(rotulo, executar, { medir = memoria, intervalo = 1
   }
 }
 
-module.exports = { comFfmpegUnico, memoria };
+// Lê apenas os metadados exibidos pelo FFmpeg, sem iniciar a conversão.
+function identificarVideo(texto) {
+  const linha = String(texto).split(/\r?\n/).find(l => /Stream #0:.*Video:/i.test(l) && !/attached pic/i.test(l));
+  const codec = linha?.match(/Video:\s*([a-z0-9_]+)/i)?.[1];
+  const dimensoes = linha?.match(/(?:^|[,\s])(\d{1,5})x(\d{1,5})(?=[\s,\[]|$)/);
+  const d = String(texto).match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (!codec || !dimensoes || !d) throw new Error('Não foi possível identificar a resolução, o codec e a duração do vídeo.');
+  const duracao = Number(d[1])*3600 + Number(d[2])*60 + Number(d[3]);
+  const largura = Number(dimensoes[1]), altura = Number(dimensoes[2]);
+  if (!(duracao > 0 && largura > 0 && altura > 0)) throw new Error('Metadados do vídeo inválidos.');
+  const formato = String(texto).match(/Input #0,\s*(.+?), from/)?.[1] || 'desconhecido';
+  return { largura, altura, codec, formato, duracao };
+}
+
+function validarResolucaoVideo(video) {
+  // Full HD horizontal ou vertical; evita decodificação de 2K/4K no Render de 512 MiB.
+  if (Math.max(video.largura, video.altura) > 1920 || Math.min(video.largura, video.altura) > 1080) {
+    throw new Error('Vídeo original acima de Full HD (' + video.largura + 'x' + video.altura +
+      '). Converta o arquivo para 720p no computador local antes de publicar.');
+  }
+  return video;
+}
+
+module.exports = { comFfmpegUnico, memoria, identificarVideo, validarResolucaoVideo };
