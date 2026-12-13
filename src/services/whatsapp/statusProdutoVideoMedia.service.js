@@ -18,8 +18,9 @@ function binario() {
   return require('ffmpeg-static');
 }
 function executar(args, aceitarFalha = false) {
-  return comFfmpegUnico('status-produto-video', () => new Promise((resolve, reject) => {
+  return comFfmpegUnico('status-produto-video', registrarProcesso => new Promise((resolve, reject) => {
     const child = spawn(binario(), args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    registrarProcesso(child);
     let stderr = '', expirou = false;
     const timer = setTimeout(() => { expirou = true; child.kill('SIGKILL'); }, 10 * 60 * 1000);
     timer.unref?.();
@@ -72,7 +73,7 @@ async function baixar(urlInformada, destino) {
   } finally { clearTimeout(timer); }
 }
 async function duracao(entrada) {
-  const texto = await executar(['-hide_banner','-protocol_whitelist','file,pipe','-i',entrada], true);
+  const texto = await executar(['-hide_banner','-threads','1','-protocol_whitelist','file,pipe','-i',entrada], true);
   const m = texto.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
   if (!m || !/Video:/.test(texto)) throw new Error('Arquivo sem vídeo ou duração identificável.');
   return Number(m[1])*3600+Number(m[2])*60+Number(m[3]);
@@ -119,7 +120,7 @@ async function gerar(contexto, produto, parte, total) {
     for(let tentativa=0;tentativa<3;tentativa++) {
       const filtro = `[0:v]trim=duration=${parte.duracao},setpts=PTS-STARTPTS,scale=720:1280:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,fps=30,setsar=1,tpad=stop_mode=clone:stop_duration=3[base];[base][1:v]overlay=0:0[outv]`;
       await executar(['-y','-threads','1','-protocol_whitelist','file,pipe','-ss',String(parte.inicio),'-i',contexto.entrada,
-        '-loop','1','-i',overlay,'-filter_threads','1','-filter_complex_threads','1','-filter_complex',filtro,
+        '-threads','1','-loop','1','-i',overlay,'-filter_threads','1','-filter_complex_threads','1','-filter_complex',filtro,
         '-map','[outv]','-map','0:a:0?','-af','asetpts=PTS-STARTPTS,apad','-map_metadata','-1',
         '-c:v','libx264','-threads','1','-preset','ultrafast','-tune','zerolatency','-refs','1','-bf','0',
         '-b:v',`${bitrate}k`,'-maxrate',`${bitrate}k`,'-bufsize',`${bitrate*2}k`,'-pix_fmt','yuv420p',
