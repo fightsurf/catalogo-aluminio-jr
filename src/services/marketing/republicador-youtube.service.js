@@ -6,7 +6,7 @@ const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { comFfmpegUnico } = require('../../utils/ffmpeg-memoria');
+const { comFfmpegUnico, identificarVideo, validarResolucaoVideo } = require('../../utils/ffmpeg-memoria');
 const pool = require('../../../db/connection');
 const catalogo = require('./republicador-youtube.catalogo');
 const r2 = require('./republicador-youtube.r2');
@@ -177,8 +177,8 @@ async function retry(id) {
   return paraCliente(await obter(id));
 }
 
-function processarFfmpeg(args) {
-  return comFfmpegUnico('republicador-youtube', registrarProcesso => new Promise((resolve, reject) => {
+function processarFfmpeg(args, rotulo = 'republicador-youtube') {
+  return comFfmpegUnico(rotulo, registrarProcesso => new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath(), args, { stdio: ['ignore','ignore','pipe'], windowsHide: true });
     registrarProcesso(child);
     let stderr = '', expirou = false;
@@ -195,7 +195,7 @@ function processarFfmpeg(args) {
   }));
 }
 
-async function duracao(caminho) {
+async function metadados(caminho, videoId) {
   const txt = await comFfmpegUnico('republicador-youtube-probe', registrarProcesso => new Promise((resolve, reject) => {
     const c = spawn(ffmpegPath(), ['-hide_banner','-threads','1','-i',caminho], { stdio: ['ignore','ignore','pipe'] });
     registrarProcesso(c);
@@ -210,13 +210,13 @@ async function duracao(caminho) {
       resolve(s);
     });
   }));
-  const match = txt.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
-  if (!match) throw new Error('Não foi possível identificar a duração do vídeo baixado.');
-  const t = Number(match[1])*3600 + Number(match[2])*60 + Number(match[3]);
-  if (t < 3 || t > MAX_SEGUNDOS) throw new Error('Vídeo com duração fora dos limites admitidos.');
-  return t;
+  const video = identificarVideo(txt);
+  console.info('[Video original]', JSON.stringify({ youtube_video_id: videoId, ...video }));
+  validarResolucaoVideo(video);
+  if (video.duracao < 3 || video.duracao > MAX_SEGUNDOS) throw new Error('Vídeo com duração fora dos limites admitidos.');
+  return video;
 }
-async function adicionarFaixaPrecos(original,dir,segundos){
+async function adicionarFaixaPrecos(original,dir,segundos,videoId){
   // Overlay com margem inferior para ficar acima dos controles das redes sociais.
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280">
     <rect x="16" y="1022" width="688" height="104" rx="16" fill="#132b4b" fill-opacity=".94"/>
@@ -225,12 +225,12 @@ async function adicionarFaixaPrecos(original,dir,segundos){
   </svg>`;
   const png=path.join(dir,'faixa-precos.png'),saida=path.join(dir,'original-com-faixa.mp4');
   await sharp(Buffer.from(svg)).png().toFile(png);
-  await processarFfmpeg(['-y','-threads','1','-i',original,'-loop','1','-i',png,
-    '-filter_complex_threads','1','-filter_complex',
-    '[0:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1[base];[base][1:v]overlay=0:0:shortest=1[outv]',
+  await processarFfmpeg(['-y','-threads','1','-i',original,'-threads','1','-i',png,
+    '-filter_threads','1','-filter_complex_threads','1','-filter_complex',
+    '[0:v]fps=30,scale=720:1280:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1[base];[base][1:v]overlay=0:0:eof_action=repeat:repeatlast=1[outv]',
     '-map','[outv]','-map','0:a?','-t',String(segundos),
-    '-c:v','libx264','-preset','ultrafast','-threads','1','-crf','25',
-    '-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-movflags','+faststart',saida]);
+    '-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-threads','1','-refs','1','-bf','0','-crf','25',
+    '-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-movflags','+faststart',saida], 'republicador-youtube:' + videoId + ':faixa');
   const st=await fsp.stat(saida);
   if(!st.size||st.size>MAX_BYTES)throw new Error('Vídeo final com faixa vazio ou maior que 250 MB.');
   return saida;
@@ -252,9 +252,9 @@ async function preparar(job) {
     await salvar(job.id, { estado: 'baixando', etapa: 'Iniciando download pelo Node local' });
     const bruto = await localDownloader.baixarVideo(job.youtube_video_id, dir,
       etapa => salvar(job.id, { etapa }));
-    const segundos = await duracao(bruto);
+    const segundos = (await metadados(bruto, job.youtube_video_id)).duracao;
     await salvar(job.id,{estado:'preparando',etapa:'Aplicando faixa Consultar preços atualizados'});
-    const original = await adicionarFaixaPrecos(bruto,dir,segundos);
+    const original = await adicionarFaixaPrecos(bruto,dir,segundos,job.youtube_video_id);
     await salvar(job.id, { estado: 'preparando', etapa: 'Enviando vídeo original ao Cloudflare R2' });
     const subido = await r2.upload(original, `${job.id}-original.mp4`, job.id, 'original');
     keys.push(subido.key);
@@ -269,9 +269,9 @@ async function preparar(job) {
       await salvar(job.id, { etapa: `Adaptando parte ${i+1} de ${total} para Stories/Status` });
       await processarFfmpeg(['-y','-threads','1','-ss',String(i*duracaoParte),'-i',original,
         '-t',String(trecho),'-map','0:v:0','-map','0:a?',
-        '-vf','scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1',
-        '-c:v','libx264','-preset','ultrafast','-threads','1','-crf','25',
-        '-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-movflags','+faststart',destino]);
+        '-filter_threads','1',
+        '-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-threads','1','-refs','1','-bf','0','-crf','25',
+        '-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-movflags','+faststart',destino], 'republicador-youtube:' + job.youtube_video_id + ':parte-' + (i+1));
       const sub = await r2.upload(destino, `${job.id}-parte-${i+1}.mp4`, job.id, i+1);
       keys.push(sub.key);
       await salvar(job.id, { arquivos: [...keys] });

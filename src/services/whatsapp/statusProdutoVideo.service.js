@@ -118,7 +118,7 @@ async function processar(id) {
       for (const fonte of fontes) {
         job.progresso = `Analisando vídeo ${fonte.posicao} de 3.`;
         await salvar(job,db);
-        contexto = await media.preparar({ video_url: fonte.url });
+        contexto = await media.preparar({ id: job.produto.id, video_url: fonte.url });
         try {
           duracoes[fonte.posicao] = contexto.duracao;
           for (const parte of contexto.partes) {
@@ -144,7 +144,7 @@ async function processar(id) {
       if (!pendentes.length) continue;
       job.progresso = `Preparando vídeo ${fonte.posicao} de 3.`;
       await salvar(job,db);
-      contexto = await media.preparar({ video_url: fonte.url });
+      contexto = await media.preparar({ id: job.produto.id, video_url: fonte.url });
       try {
         const duracaoEsperada = job.duracoes_videos?.[fonte.posicao] ??
           (fontes.length === 1 ? job.duracao_original : null);

@@ -7,7 +7,7 @@ const net = require('net');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { spawn } = require('child_process');
-const { comFfmpegUnico } = require('../../utils/ffmpeg-memoria');
+const { comFfmpegUnico, identificarVideo, validarResolucaoVideo } = require('../../utils/ffmpeg-memoria');
 const sharp = require('sharp');
 const MAX_SEGUNDOS = 55;
 const MAX_BYTES = 9_500_000;
@@ -17,8 +17,8 @@ function binario() {
   if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
   return require('ffmpeg-static');
 }
-function executar(args, aceitarFalha = false) {
-  return comFfmpegUnico('status-produto-video', registrarProcesso => new Promise((resolve, reject) => {
+function executar(args, aceitarFalha = false, rotulo = 'status-produto-video') {
+  return comFfmpegUnico(rotulo, registrarProcesso => new Promise((resolve, reject) => {
     const child = spawn(binario(), args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     registrarProcesso(child);
     let stderr = '', expirou = false;
@@ -72,12 +72,11 @@ async function baixar(urlInformada, destino) {
     throw new Error('Redirecionamentos demais ao baixar o vídeo.');
   } finally { clearTimeout(timer); }
 }
-async function duracao(entrada) {
-  const texto = await executar(['-hide_banner','-threads','1','-protocol_whitelist','file,pipe','-i',entrada], true);
-  const m = texto.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
-  if (!m || !/Video:/.test(texto)) throw new Error('Arquivo sem vídeo ou duração identificável.');
-  return Number(m[1])*3600+Number(m[2])*60+Number(m[3]);
+async function metadados(entrada, rotulo) {
+  const texto = await executar(['-hide_banner','-threads','1','-protocol_whitelist','file,pipe','-i',entrada], true, rotulo);
+  return identificarVideo(texto);
 }
+async function duracao(entrada) { return (await metadados(entrada)).duracao; }
 function planejar(total) {
   if (!Number.isFinite(total) || total <= 0) throw new Error('Duração do vídeo inválida.');
   // Partes equilibradas evitam um último fragmento inferior aos 3 s exigidos pela Meta.
@@ -107,7 +106,11 @@ async function preparar(produto) {
   try {
     const entrada = path.join(pasta,'original.video');
     await baixar(produto.video_url, entrada);
-    const segundos = await duracao(entrada);
+    const rotulo = 'status-produto-video:' + (Number(produto.id) || 'desconhecido');
+    const video = await metadados(entrada, rotulo);
+    console.info('[Video original]', JSON.stringify({ produto_id: Number(produto.id) || null, ...video }));
+    validarResolucaoVideo(video);
+    const segundos = video.duracao;
     return { pasta, entrada, duracao:segundos, partes:planejar(segundos) };
   } catch(e) { await fs.rm(pasta,{recursive:true,force:true});throw e; }
 }
@@ -118,13 +121,13 @@ async function gerar(contexto, produto, parte, total) {
   try {
     let bitrate = Math.min(3000, Math.floor((8_400_000*8 / parte.duracao_saida - 96000)/1000));
     for(let tentativa=0;tentativa<3;tentativa++) {
-      const filtro = `[0:v]trim=duration=${parte.duracao},setpts=PTS-STARTPTS,scale=720:1280:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,fps=30,setsar=1,tpad=stop_mode=clone:stop_duration=3[base];[base][1:v]overlay=0:0[outv]`;
+      const filtro = `[0:v]trim=duration=${parte.duracao},setpts=PTS-STARTPTS,fps=30,scale=720:1280:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,tpad=stop_mode=clone:stop_duration=3[base];[base][1:v]overlay=0:0:eof_action=repeat:repeatlast=1[outv]`;
       await executar(['-y','-threads','1','-protocol_whitelist','file,pipe','-ss',String(parte.inicio),'-i',contexto.entrada,
-        '-threads','1','-loop','1','-i',overlay,'-filter_threads','1','-filter_complex_threads','1','-filter_complex',filtro,
+        '-threads','1','-i',overlay,'-filter_threads','1','-filter_complex_threads','1','-filter_complex',filtro,
         '-map','[outv]','-map','0:a:0?','-af','asetpts=PTS-STARTPTS,apad','-map_metadata','-1',
         '-c:v','libx264','-threads','1','-preset','ultrafast','-tune','zerolatency','-refs','1','-bf','0',
         '-b:v',`${bitrate}k`,'-maxrate',`${bitrate}k`,'-bufsize',`${bitrate*2}k`,'-pix_fmt','yuv420p',
-        '-c:a','aac','-b:a','96k','-ar','48000','-ac','2','-movflags','+faststart','-t',String(parte.duracao_saida),saida]);
+        '-c:a','aac','-b:a','96k','-ar','48000','-ac','2','-movflags','+faststart','-t',String(parte.duracao_saida),saida], false, 'status-produto-video:' + (Number(produto.id) || 'desconhecido') + ':parte-' + parte.numero);
       const tamanho = (await fs.stat(saida)).size;
       if (tamanho <= MAX_BYTES) {
         const real = await duracao(saida);
