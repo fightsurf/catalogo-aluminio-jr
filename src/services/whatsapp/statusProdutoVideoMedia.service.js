@@ -7,6 +7,7 @@ const net = require('net');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { spawn } = require('child_process');
+const { comFfmpegUnico } = require('../../utils/ffmpeg-memoria');
 const sharp = require('sharp');
 const MAX_SEGUNDOS = 55;
 const MAX_BYTES = 9_500_000;
@@ -17,19 +18,20 @@ function binario() {
   return require('ffmpeg-static');
 }
 function executar(args, aceitarFalha = false) {
-  return new Promise((resolve, reject) => {
+  return comFfmpegUnico('status-produto-video', () => new Promise((resolve, reject) => {
     const child = spawn(binario(), args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '', expirou = false;
     const timer = setTimeout(() => { expirou = true; child.kill('SIGKILL'); }, 10 * 60 * 1000);
+    timer.unref?.();
     child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-20000); });
-    child.on('error', e => { clearTimeout(timer); reject(e); });
-    child.on('close', code => {
+    child.once('error', e => { clearTimeout(timer); reject(e); });
+    child.once('close', code => {
       clearTimeout(timer);
       if (expirou) return reject(new Error('Tempo excedido ao processar uma parte do vídeo.'));
-      if (code && !aceitarFalha) return reject(new Error(`Falha no processamento do vídeo: ${stderr.split('\n').slice(-8).join('\n')}`));
+      if (code && !aceitarFalha) return reject(new Error('Falha no processamento do vídeo: ' + stderr.split('\n').slice(-8).join('\n')));
       resolve(stderr);
     });
-  });
+  }));
 }
 function enderecoPrivado(ip) {
   if (net.isIP(ip) === 6) return !/^2[0-9a-f]{3}:/i.test(ip); // Somente unicast global IPv6.
