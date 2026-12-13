@@ -92,6 +92,11 @@ async function processar(id) {
       p.canais[canal]={status:'incerto',erro:'O servidor reiniciou durante o envio. Confira esta parte na rede antes de iniciar outra publicação.'};
     }
     for(const canal of CANAIS) if(job.fotos?.[canal]?.status==='enviando') job.fotos[canal]={status:'incerto',erro:'Envio da foto interrompido sem confirmação. Confira a rede antes de publicar novamente.'};
+    // Contenção emergencial: evita o ciclo de OOM ao retomar vídeos pendentes.
+    // Reativar somente após corrigir/validar o consumo de memória.
+    if (process.env.STATUS_PRODUTO_VIDEO_PAUSADO !== '0') {
+      throw new Error('Publicação de vídeos temporariamente pausada para estabilizar o servidor. Os registros e partes já publicadas foram preservados.');
+    }
     job.status='processando';job.erro='';await salvar(job,db);
     // Cada fonte é publicada em ordem (vídeos 1, 2 e 3), incluindo todas as
     // partes de até 55 s. O planejamento persiste antes de qualquer envio externo.
