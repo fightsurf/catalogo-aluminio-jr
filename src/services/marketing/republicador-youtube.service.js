@@ -6,6 +6,7 @@ const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { comFfmpegUnico } = require('../../utils/ffmpeg-memoria');
 const pool = require('../../../db/connection');
 const catalogo = require('./republicador-youtube.catalogo');
 const r2 = require('./republicador-youtube.r2');
@@ -177,36 +178,42 @@ async function retry(id) {
 }
 
 function processarFfmpeg(args) {
-  return new Promise((resolve, reject) => {
+  return comFfmpegUnico('republicador-youtube', () => new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath(), args, { stdio: ['ignore','ignore','pipe'], windowsHide: true });
-    let stderr = '';
-    const timeout = setTimeout(() => child.kill('SIGKILL'), 240000);
+    let stderr = '', expirou = false;
+    const timeout = setTimeout(() => { expirou = true; child.kill('SIGKILL'); }, 240000);
+    timeout.unref?.();
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-5000); });
-    child.on('error', e => { clearTimeout(timeout); reject(e); });
-    child.on('close', code => {
+    child.once('error', e => { clearTimeout(timeout); reject(e); });
+    child.once('close', code => {
       clearTimeout(timeout);
+      if (expirou) return reject(new Error('FFmpeg excedeu o tempo máximo de 4 minutos.'));
       if (code === 0) return resolve(stderr);
-      reject(new Error(`FFmpeg falhou (${code}): ${stderr.slice(-650)}`));
+      reject(new Error('FFmpeg falhou (' + code + '): ' + stderr.slice(-650)));
     });
-  });
+  }));
 }
 
 async function duracao(caminho) {
-  const txt = await new Promise((resolve, reject) => {
-    const c = spawn(ffmpegPath(), ['-hide_banner','-i',caminho], { stdio: ['ignore','ignore','pipe'] });
-    let s = '';
+  const txt = await comFfmpegUnico('republicador-youtube-probe', () => new Promise((resolve, reject) => {
+    const c = spawn(ffmpegPath(), ['-hide_banner','-threads','1','-i',caminho], { stdio: ['ignore','ignore','pipe'] });
+    let s = '', expirou = false;
+    const timeout = setTimeout(() => { expirou = true; c.kill('SIGKILL'); }, 30000);
+    timeout.unref?.();
     c.stderr.on('data', x => { s = (s + x.toString()).slice(-6000); });
-    c.on('error', reject);
-    c.on('close', () => resolve(s));
-  });
+    c.once('error', erro => { clearTimeout(timeout); reject(erro); });
+    c.once('close', () => {
+      clearTimeout(timeout);
+      if (expirou) return reject(new Error('Tempo excedido ao ler a duração do vídeo.'));
+      resolve(s);
+    });
+  }));
   const match = txt.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
   if (!match) throw new Error('Não foi possível identificar a duração do vídeo baixado.');
   const t = Number(match[1])*3600 + Number(match[2])*60 + Number(match[3]);
-  if (t < 3 || t > MAX_SEGUNDOS) throw new Error(`Vídeo com ${t.toFixed(1)}s. Intervalo admitido: 3 a ${MAX_SEGUNDOS}s.`);
+  if (t < 3 || t > MAX_SEGUNDOS) throw new Error('Vídeo com duração fora dos limites admitidos.');
   return t;
 }
-
-
 async function adicionarFaixaPrecos(original,dir,segundos){
   // Overlay com margem inferior para ficar acima dos controles das redes sociais.
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280">

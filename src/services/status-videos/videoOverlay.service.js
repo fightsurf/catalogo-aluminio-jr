@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { comFfmpegUnico } = require('../../utils/ffmpeg-memoria');
 const sharp = require('sharp');
 
 // 720x1280 preserva o formato vertical 9:16 e reduz fortemente o pico de memória
@@ -140,27 +141,32 @@ async function criarOverlayPng(dados) {
 }
 
 function executarFfmpeg(args, { aceitarFalha = false } = {}) {
-  return new Promise((resolve, reject) => {
+  return comFfmpegUnico('status-videos', () => new Promise((resolve, reject) => {
     const processo = spawn(ffmpegPath(), args, {
       windowsHide: true,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
-    let stderr = '';
+    let stderr = '', expirou = false;
+    const timeout = setTimeout(() => { expirou = true; processo.kill('SIGKILL'); }, 240000);
+    timeout.unref?.();
 
     processo.stderr.on('data', chunk => {
       stderr += chunk.toString();
       if (stderr.length > 40000) stderr = stderr.slice(-40000);
     });
-
-    processo.on('error', error => reject(new Error(`Não foi possível executar FFmpeg: ${error.message}`)));
-    processo.on('close', codigo => {
+    processo.once('error', error => {
+      clearTimeout(timeout);
+      reject(new Error('Não foi possível executar FFmpeg: ' + error.message));
+    });
+    processo.once('close', codigo => {
+      clearTimeout(timeout);
+      if (expirou) return reject(new Error('FFmpeg excedeu o tempo máximo de 4 minutos.'));
       if (codigo === 0 || aceitarFalha) return resolve({ codigo, stderr });
       const detalhe = stderr.split('\n').slice(-12).join('\n').trim();
-      return reject(new Error(`FFmpeg não conseguiu processar o vídeo.${detalhe ? ` ${detalhe}` : ''}`));
+      return reject(new Error('FFmpeg não conseguiu processar o vídeo.' + (detalhe ? ' ' + detalhe : '')));
     });
-  });
+  }));
 }
-
 async function obterDuracaoSegundos(caminhoVideo) {
   const { stderr } = await executarFfmpeg(['-hide_banner', '-threads', '1', '-i', caminhoVideo], { aceitarFalha: true });
   const match = stderr.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/i);
@@ -199,7 +205,7 @@ async function gerarVideoWhatsapp({ caminhoEntrada, duracaoSegundos }) {
 
   let fator = 1;
   let ultimaSaida = null;
-
+  try {
   for (let tentativa = 1; tentativa <= 3; tentativa += 1) {
     const saida = path.join(os.tmpdir(), `status-video-whatsapp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.mp4`);
     ultimaSaida = saida;
@@ -256,8 +262,11 @@ async function gerarVideoWhatsapp({ caminhoEntrada, duracaoSegundos }) {
     fator = Math.max(0.35, fator * proporcao * 0.92);
   }
 
-  if (ultimaSaida) await fs.unlink(ultimaSaida).catch(() => {});
   throw new Error('Não foi possível reduzir o vídeo para o limite seguro do WhatsApp Status.');
+  } catch (erro) {
+    if (ultimaSaida) await fs.unlink(ultimaSaida).catch(() => {});
+    throw erro;
+  }
 }
 
 async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantidadeItens, tipoVideo = 'kit_feirinha' }) {
@@ -313,6 +322,9 @@ async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantid
       '-shortest',
       saida,
     ]);
+  } catch (erro) {
+    await fs.unlink(saida).catch(() => {});
+    throw erro;
   } finally {
     await fs.unlink(overlay).catch(() => {});
   }
