@@ -1180,7 +1180,7 @@
         if (!primeiroCliqueValor) return;
         primeiroCliqueValor = false;
         if (parseValorMonetario(valorPagamento.value) === 0) {
-          valorPagamento.value = formatarValorPagamentoEdicao(estado.resumo.totalVenda);
+          valorPagamento.value = formatarValorPagamentoEdicao(estado.resumo.saldoRestante);
           valorPagamento.setSelectionRange(valorPagamento.value.length, valorPagamento.value.length);
         }
       });
