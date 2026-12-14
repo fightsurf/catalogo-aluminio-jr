@@ -469,6 +469,7 @@
           <button type="button" class="btn-primario" id="btnResumoSelecionados" disabled>
             Resumo dos selecionados
           </button>
+          <button type="button" class="btn-primario" id="btnPagamentosSelecionados" disabled>Pagamentos dos selecionados</button>
           <button type="button" class="btn-primario" id="btnEmbutirValor" disabled>Embutir valor</button>
           <button type="button" class="btn-primario" id="btnDistribuirPagamentos" disabled>Distribuir pagamentos</button>
           <button type="button" class="btn-secundario" id="btnVoltar">Voltar</button>
@@ -579,6 +580,18 @@
     </div>
   </div>
 
+  <dialog id="modalPagamentosSelecionados" aria-labelledby="tituloPagamentosSelecionados" style="width:min(680px, 94vw);max-height:85vh;border:1px solid #999;border-radius:12px;padding:20px;background:Canvas;color:CanvasText">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <h2 id="tituloPagamentosSelecionados">Pagamentos dos pedidos selecionados</h2>
+      <button type="button" class="btn-secundario" id="fecharPagamentosSelecionados">Fechar</button>
+    </div>
+    <p id="avisoPagamentosSelecionados" role="status" style="white-space:pre-wrap"></p>
+    <textarea id="textoPagamentosSelecionados" readonly rows="16" aria-label="Relatório de pagamentos" style="box-sizing:border-box;width:100%;resize:vertical;font:inherit;padding:12px"></textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button type="button" class="btn-secundario" id="copiarPagamentosSelecionados" disabled>Copiar texto</button>
+      <button type="button" class="btn-whatsapp-resumo" id="enviarPagamentosSelecionados" disabled>Enviar pelo WhatsApp</button>
+    </div>
+  </dialog>
   <script>
     const params = new URLSearchParams(window.location.search);
 
@@ -1130,6 +1143,7 @@
 
       document.getElementById('btnEmbutirValor').disabled = selecionados.length === 0;
       btnResumoSelecionados.disabled = selecionados.length === 0;
+      document.getElementById('btnPagamentosSelecionados').disabled = selecionados.length === 0;
       btnResumoSelecionados.textContent = selecionados.length
         ? `Resumo dos selecionados (${selecionados.length})`
         : 'Resumo dos selecionados';
@@ -1586,6 +1600,135 @@
     embutir.modal.addEventListener('click', e => { if(e.target === embutir.modal) fecharModalEmbutir(); });
     document.addEventListener('keydown', e => { if(e.key === 'Escape' && embutir.modal.classList.contains('aberto')) fecharModalEmbutir(); });
     window.addEventListener('beforeunload', e => { if (embutir.gravando) { e.preventDefault(); e.returnValue = ''; } });
+
+
+    // O legado nem sempre retorna um identificador da distribuição.
+    // Nunca inferir o vínculo por data, valor ou observação.
+    const modalPagSel = document.getElementById('modalPagamentosSelecionados');
+    const avisoPagSel = document.getElementById('avisoPagamentosSelecionados');
+    const textoPagSel = document.getElementById('textoPagamentosSelecionados');
+    const copiarPagSel = document.getElementById('copiarPagamentosSelecionados');
+    const enviarPagSel = document.getElementById('enviarPagamentosSelecionados');
+    let telefonePagSel = '';
+    let ocupadoPagSel = false;
+    let geracaoPagSel = 0;
+
+    function dataIsoPagSel(valor) {
+      const m = String(valor || '').match(/^\d{4}-\d{2}-\d{2}/);
+      return m ? m[0] : '';
+    }
+
+    function agruparPagSel(detalhes) {
+      const grupos = new Map();
+      const vistos = new Set();
+      let semVinculo = false;
+      for (const detalhe of detalhes) {
+        if (!Array.isArray(detalhe?.pagamentos)) throw new Error('Histórico de pagamentos incompleto.');
+        for (const p of detalhe.pagamentos) {
+          if (String(p.pago || '').trim().toUpperCase() !== 'S') continue;
+          const codigo = String(p.codigo ?? '').trim();
+          if (!codigo || vistos.has(codigo)) throw new Error('Código de pagamento ausente ou duplicado.');
+          vistos.add(codigo);
+          const data = dataIsoPagSel(p.dataPgto);
+          const valor = Number(p.valor);
+          if (p.valor == null || !Number.isFinite(valor)) throw new Error('Valor de pagamento inválido.');
+          const id = p.prestacaoVinculada?.prestacao_pagamento_id;
+          if (!id) semVinculo = true;
+          // Inconsistências de data não devem ser ocultadas.
+          const chave = id ? 'prestacao:' + id + ':' + data : 'pagamento:' + codigo;
+          const g = grupos.get(chave) || { data, centavos: 0 };
+          g.centavos += Math.round(valor * 100);
+          grupos.set(chave, g);
+        }
+      }
+      return { linhas: Array.from(grupos.values()).sort((a,b) => a.data.localeCompare(b.data)), semVinculo };
+    }
+
+    async function abrirPagSel() {
+      const selecionados = obterPedidosSelecionados();
+      if (!selecionados.length || ocupadoPagSel) return;
+      const geracao = ++geracaoPagSel;
+      textoPagSel.value = '';
+      telefonePagSel = '';
+      copiarPagSel.disabled = enviarPagSel.disabled = true;
+      avisoPagSel.textContent = 'Consultando os pagamentos...';
+      modalPagSel.showModal();
+      try {
+        const detalhes = [];
+        // Evita disparar consultas em massa contra a ponte do legado.
+        for (const pedido of selecionados) {
+          detalhes.push(await buscarDetalhePagamentosPedido(pedido));
+          if (geracao !== geracaoPagSel || !modalPagSel.open) return;
+        }
+        const { linhas, semVinculo } = agruparPagSel(detalhes);
+        const totais = detalhes.map((d,i) => obterResumoDetalhe(d,selecionados[i]));
+        const soma = chave => totais.reduce((a,t) => a + Math.round(t[chave]*100),0)/100;
+        const somaLinhas = linhas.reduce((a,g) => a+g.centavos,0)/100;
+        const divergencia = Math.abs(somaLinhas-soma('totalPago')) > 0.009;
+        const mensagem = [
+          '*Relatório de pagamentos*',
+          'Cliente: *' + obterNomeClienteDetalhe(detalhes[0],selecionados[0]) + '*',
+          '',
+          '*Pedidos selecionados*',
+          ...selecionados.map((p,i) => obterNumeroPedido(p) + ' — ' + formatarMoeda(totais[i].totalVenda)),
+          'Total dos pedidos: *' + formatarMoeda(soma('totalVenda')) + '*',
+          '',
+          '*Pagamentos dos pedidos selecionados*',
+          ...linhas.map(g => (g.data ? formatarData(g.data) : 'Data não informada') + ' — ' + formatarMoeda(g.centavos/100)),
+          ...(linhas.length ? [] : ['Nenhum pagamento realizado encontrado.']),
+          ...(semVinculo ? ['','Observação: lançamentos sem vínculo identificado podem corresponder a parcelas de um mesmo pagamento. Os valores acima são os aplicados aos pedidos selecionados.'] : ['','Valores aplicados aos pedidos selecionados.']),
+          ...(divergencia ? ['','Total dos lançamentos listados: ' + formatarMoeda(somaLinhas) + '. O total pago do financeiro inclui ajustes ou lançamentos não representados nesta lista.'] : []),
+          '',
+          'Total pago (financeiro): *' + formatarMoeda(soma('totalPago')) + '*',
+          montarLinhaSaldoMensagem(soma('saldoRestante'))
+        ].join('\n');
+        textoPagSel.value = mensagem;
+        telefonePagSel = obterTelefoneDetalhe(detalhes[0],selecionados[0]);
+        copiarPagSel.disabled = false;
+        enviarPagSel.disabled = !telefonePagSel;
+        avisoPagSel.textContent = (semVinculo ? 'Atenção: o legado não identifica todos os vínculos de distribuição. Esses lançamentos permanecem separados. ' : '') +
+          (divergencia ? 'Confira a diferença entre a soma dos lançamentos e o total pago. ' : '') +
+          'Edição de datas ainda indisponível neste modal.';
+      } catch (e) {
+        if (geracao === geracaoPagSel && modalPagSel.open) avisoPagSel.textContent = e.message || 'Erro ao consultar pagamentos.';
+      }
+    }
+
+    document.getElementById('btnPagamentosSelecionados').addEventListener('click', abrirPagSel);
+    document.getElementById('fecharPagamentosSelecionados').addEventListener('click', () => { if (!ocupadoPagSel) modalPagSel.close(); });
+    modalPagSel.addEventListener('cancel', e => { if (ocupadoPagSel) e.preventDefault(); });
+    modalPagSel.addEventListener('close', () => { ++geracaoPagSel; });
+    copiarPagSel.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(textoPagSel.value);
+        avisoPagSel.textContent = 'Texto copiado. Edição de datas ainda indisponível.';
+      } catch (e) {
+        textoPagSel.select();
+        avisoPagSel.textContent = 'Não foi possível copiar automaticamente. Copie o texto selecionado.';
+      }
+    });
+    enviarPagSel.addEventListener('click', async () => {
+      if (ocupadoPagSel || !telefonePagSel || !textoPagSel.value) return;
+      if (!window.confirm('Enviar exatamente o relatório exibido para o WhatsApp do cliente, final ' + telefonePagSel.slice(-4) + '?')) return;
+      ocupadoPagSel = true;
+      enviarPagSel.disabled = copiarPagSel.disabled = true;
+      avisoPagSel.textContent = 'Enviando...';
+      try {
+        const response = await fetch('/api/whatsapp/enviar-cliente-financeiro', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({telefone:telefonePagSel,mensagem:textoPagSel.value})
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.success === false) throw new Error(payload.detalhe || payload.error || 'Envio não confirmado.');
+        avisoPagSel.textContent = 'Solicitação de envio aceita pelo sistema.';
+      } catch (e) {
+        avisoPagSel.textContent = 'Envio não confirmado: ' + e.message + ' Confira o histórico antes de tentar novamente.';
+      } finally {
+        ocupadoPagSel = false;
+        copiarPagSel.disabled = false;
+        // Evitar reenvio acidental; reabrir o relatório para uma nova tentativa.
+      }
+    });
 
     atualizarSubtitulo(null);
     carregarPedidos();
