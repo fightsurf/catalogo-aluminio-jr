@@ -41,6 +41,14 @@
     .btn { height: 42px; border: 0; border-radius: 9px; padding: 0 15px; font-weight: 700; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-secondary { background: #fff; border: 1px solid var(--line); color: var(--text); }
+    .observacao-row { display:flex; align-items:center; gap:6px; }
+    .observacao-row input { flex:1; min-width:0; }
+    .observacao-row .obs-btn { flex:0 0 42px; width:42px; height:42px; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:9px; background:#fff; padding:0; }
+    .obs-btn:hover { background:#f8fafc; }
+    .obs-btn:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+    .obs-santander { width:28px; height:28px; overflow:hidden; display:block; }
+    .obs-santander img { height:28px; width:auto; max-width:none; display:block; }
+    .obs-bb { width:28px; height:28px; object-fit:contain; }
     .btn-small { height: 32px; padding: 0 10px; font-size: 13px; }
     .status { display: none; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; font-weight: 700; }
     .status.show { display: block; }
@@ -187,7 +195,12 @@
         </div>
         <div class="field grow">
           <label for="observacao">Observação</label>
-          <input id="observacao" type="text" maxlength="300" placeholder="Opcional" />
+          <div class="observacao-row">
+            <input id="observacao" type="text" maxlength="300" placeholder="Opcional" />
+            <button type="button" class="obs-btn" data-obs="santander" title="Pix Santander" aria-label="Pix Santander"><span class="obs-santander"><img src="https://upload.wikimedia.org/wikipedia/commons/b/b8/Banco_Santander_Logotipo.svg" alt="" /></span></button>
+            <button type="button" class="obs-btn" data-obs="bb" title="Pix Banco do Brasil" aria-label="Pix Banco do Brasil"><img class="obs-bb" src="https://upload.wikimedia.org/wikipedia/commons/4/42/Logotipo_do_Banco_do_Brasil_%28s%C3%ADmbolo%29.svg" alt="" /></button>
+            <button type="button" class="obs-btn" data-obs="especie" title="Pagamento em espécie" aria-label="Pagamento em espécie"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#047857" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.01M18 12h.01"/></svg></button>
+          </div>
         </div>
       </div>
 
@@ -697,6 +710,19 @@
       } catch (e) { status(e.message, 'error'); }
     }
 
+    document.querySelectorAll('.obs-btn').forEach(botao => {
+      botao.addEventListener('click', () => {
+        const textos = {
+          santander: 'Pix realizado na conta PJ Santander Alumínio JR.',
+          bb: 'Pix realizado na conta pessoa física George Fernandes Maia.',
+          especie: 'Pagamento em espécie'
+        };
+        const observacao = el('observacao');
+        observacao.value = textos[botao.dataset.obs];
+        observacao.dispatchEvent(new Event('input', { bubbles: true }));
+        observacao.focus();
+      });
+    });
     el('btnBuscarCliente').addEventListener('click', buscarCliente);
     el('btnBuscarPedido').addEventListener('click', buscarPedido);
     el('buscaCliente').addEventListener('keydown', e => { if (e.key === 'Enter') buscarCliente(); });
