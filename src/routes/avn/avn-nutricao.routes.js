@@ -73,27 +73,29 @@ const A = ['nome','marca','preparo','kcal_100g','proteinas_g_100g','carboidratos
 function fail(res,e){console.error('[AVN Nutrição]',e);res.status(e.status|| (e.code==='23503'||e.code==='23505'?409:500)).json({erro:e.status?e.message:e.code==='23503'?'Registro possui vínculos e não pode ser removido.':e.code==='23505'?'Registro duplicado.':'Falha no módulo de nutrição. Consulte os logs.'});}
 const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){fail(res,e);}};
 
-// Recebimento em memória: uma foto de rótulo, no máximo 8 MB, sem persistir arquivo.
+// Até cinco fotos do mesmo rótulo; sem persistir arquivos.
 const uploadTabela=multer({
  storage:multer.memoryStorage(),
- limits:{fileSize:8*1024*1024,files:1,fields:0},
+ limits:{fileSize:8*1024*1024,files:5,fields:0},
  fileFilter:(_req,file,cb)=>{
   if(!['image/jpeg','image/png','image/webp'].includes(file.mimetype))
    return cb(bad('Formato não suportado. Use JPG, PNG ou WebP.',415));
   cb(null,true);
  }
-}).single('imagem');
+}).array('imagem',5);
 router.post('/consulta-ia/tabela-nutricional',(req,res,next)=>{
  uploadTabela(req,res,erro=>{
   if(erro)return res.status(erro.code==='LIMIT_FILE_SIZE'?413:(erro.status||400))
-   .set('Cache-Control','no-store').json({erro:erro.code==='LIMIT_FILE_SIZE'?'A foto excede o limite de 8 MB.':erro.message});
-  if(!req.file)return res.status(400).set('Cache-Control','no-store')
-   .json({erro:'Selecione uma foto da tabela nutricional em JPG, PNG ou WebP.'});
+   .set('Cache-Control','no-store').json({erro:erro.code==='LIMIT_FILE_SIZE'?'Uma foto excede o limite de 8 MB.':(['LIMIT_FILE_COUNT','LIMIT_UNEXPECTED_FILE'].includes(erro.code)?'Envie até 5 fotos.':erro.message)});
+  if(!req.files?.length)return res.status(400).set('Cache-Control','no-store')
+   .json({erro:'Selecione pelo menos uma foto da tabela nutricional em JPG, PNG ou WebP.'});
+  if(req.files.reduce((n,f)=>n+f.size,0)>16*1024*1024)return res.status(413).set('Cache-Control','no-store')
+   .json({erro:'O conjunto de fotos excede 16 MB.'});
   next();
  });
 },wrap(async(req,res)=>{
  const {rows}=await pool.query('SELECT codigo,nome,unidade,categoria FROM public.avn_nutrientes ORDER BY codigo');
- const dados=await consultaJsonIA.lerTabelaNutricional(req.file.buffer,rows);
+ const dados=await consultaJsonIA.lerTabelaNutricional(req.files.map(f=>f.buffer),rows);
  res.set('Cache-Control','no-store').json(dados);
 }));
 

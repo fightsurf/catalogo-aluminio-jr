@@ -1261,74 +1261,92 @@ function configurarTabelaNutricional(){
  const modal=$('modalTabelaNutricional'),preview=$('imagemTabelaPreview');
  const status=$('statusTabelaNutricional'),resumo=$('resultadoTabelaNutricional');
  const aplicar=$('aplicarTabelaNutricional');
- let resultado=null,controle=null,previewUrl=null;
- const liberarPreview=()=>{
-  if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
-  preview.removeAttribute('src');preview.hidden=true;
- };
- function fechar(){
+ const analisar=$('analisarTabelaNutricional'),multi=!!analisar;
+ const MAX_FOTOS=5,MAX_FOTO=8*1024*1024,MAX_TOTAL=16*1024*1024;
+ let resultado=null,controle=null,fotos=[];
+ function invalidar(){
   if(controle){controle.abort();controle=null;}
-  modal.close();
+  resultado=null;aplicar.disabled=true;resumo.hidden=true;
  }
- modal.addEventListener('close',()=>{
-  if(controle){controle.abort();controle=null;}
-  liberarPreview();
-  resultado=null;aplicar.disabled=true;
- });
+ function renderFotos(){
+  if(multi){
+   preview.replaceChildren();
+   for(const [i,item] of fotos.entries()){
+    const card=document.createElement('div');
+    card.style.cssText='display:flex;flex-direction:column;gap:4px;min-width:0';
+    const img=document.createElement('img');
+    img.src=item.url;img.alt='Foto '+(i+1);img.style.cssText='width:100%;height:116px;object-fit:contain;border:1px solid #435775;border-radius:8px';
+    const remover=document.createElement('button');
+    remover.type='button';remover.className='secondary';remover.textContent='Excluir '+(i+1);
+    remover.setAttribute('aria-label','Excluir foto '+(i+1));
+    remover.onclick=()=>{
+     invalidar();URL.revokeObjectURL(item.url);fotos=fotos.filter(f=>f!==item);
+     renderFotos();status.textContent=fotos.length?fotos.length+' foto(s) selecionada(s).':'Aguardando imagens.';
+    };
+    card.append(img,remover);preview.append(card);
+   }
+   preview.style.display=fotos.length?'grid':'none';
+   analisar.disabled=!fotos.length||!!controle;
+   analisar.textContent=controle?'Analisando fotos…':'Analisar fotos ('+fotos.length+')';
+  }else{
+   if(fotos.length)preview.src=fotos[0].url;else preview.removeAttribute('src');
+  }
+  preview.hidden=!fotos.length;
+ }
+ function limparFotos(){
+  fotos.forEach(f=>URL.revokeObjectURL(f.url));fotos=[];renderFotos();
+ }
+ function fechar(){invalidar();modal.close();}
+ modal.addEventListener('close',()=>{if(modal.open)return;invalidar();limparFotos();});
  $('fecharTabelaNutricional').onclick=fechar;
  $('cancelarTabelaNutricional').onclick=fechar;
- // O botão sempre abre o modal: não lança o seletor de arquivos antes da escolha.
  const areaColar=$('areaColarTabelaNutricional');
  botao.onclick=()=>{
-  if(controle){controle.abort();controle=null;}
-  liberarPreview();resultado=null;resumo.hidden=true;aplicar.disabled=true;
-  arquivo.value='';
+  invalidar();limparFotos();arquivo.value='';
   if(camera)camera.value='';
-  status.textContent=camera?'Cole uma imagem, selecione um arquivo ou tire uma foto.':'Cole uma imagem com Ctrl+V ou selecione um arquivo.';
+  status.textContent=multi?'Adicione fotos do mesmo rótulo e clique em Analisar fotos.':(camera?'Cole uma imagem, selecione um arquivo ou tire uma foto.':'Cole uma imagem com Ctrl+V ou selecione um arquivo.');
   if(!modal.open)modal.showModal();
   areaColar.focus({preventScroll:true});
  };
  $('selecionarArquivoTabelaNutricional').onclick=()=>{arquivo.value='';arquivo.click();};
- // A captura nativa usa o mesmo processamento e a mesma revisão do arquivo selecionado.
  if(camera&&tirarFoto){
   tirarFoto.onclick=()=>{camera.value='';camera.click();};
-  camera.onchange=()=>{if(modal.open)processarFoto(camera.files?.[0]);};
+  camera.onchange=()=>{if(modal.open)adicionarFotos(Array.from(camera.files||[]));};
  }
- // A área editável permite usar a opção Colar dos dispositivos móveis.
- // Impedimos a inserção de texto ou HTML: só uma imagem será processada.
  areaColar.addEventListener('beforeinput',event=>{
   if(event.inputType!=='insertFromPaste')event.preventDefault();
  });
  modal.addEventListener('paste',event=>{
   if(!modal.open)return;
   event.preventDefault();
-  const itens=[...(event.clipboardData?.items||[])];
-  const item=itens.find(i=>i.kind==='file'&&i.type.startsWith('image/'));
-  const foto=item?.getAsFile()||[...(event.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));
-  if(!foto){
-   status.textContent='Não encontrei uma imagem copiada. Copie uma captura de tela ou selecione um arquivo.';
-   return;
-  }
-  processarFoto(foto);
+  const itens=Array.from(event.clipboardData?.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);
+  const imagens=itens.length?itens:Array.from(event.clipboardData?.files||[]).filter(f=>f.type.startsWith('image/'));
+  if(!imagens.length){status.textContent='Não encontrei uma imagem copiada. Copie uma captura de tela ou selecione um arquivo.';return;}
+  adicionarFotos(imagens);
  });
- arquivo.onchange=()=>processarFoto(arquivo.files?.[0]);
- async function processarFoto(foto){
-  if(!foto)return;
-  if(controle){controle.abort();controle=null;}
-  resultado=null;aplicar.disabled=true;resumo.hidden=true;
-  if(!['image/jpeg','image/png','image/webp'].includes(foto.type)){
-   status.textContent='Selecione uma imagem JPG, PNG ou WebP da tabela nutricional.';return;
+ arquivo.onchange=()=>{if(modal.open)adicionarFotos(Array.from(arquivo.files||[]));};
+ if(analisar)analisar.onclick=()=>processarFotos();
+ function adicionarFotos(imagens){
+  if(!imagens.length)return;
+  const novas=multi?imagens:imagens.slice(0,1);
+  const erros=[];let adicionadas=0;
+  for(const foto of novas){
+   if(!['image/jpeg','image/png','image/webp'].includes(foto.type)){erros.push('Use imagens JPG, PNG ou WebP.');continue;}
+   if(!foto.size||foto.size>MAX_FOTO){erros.push('Cada foto deve ter até 8 MB.');continue;}
+   if(multi&&(fotos.length>=MAX_FOTOS||fotos.reduce((n,f)=>n+f.file.size,0)+foto.size>MAX_TOTAL)){erros.push('Limite de 5 fotos e 16 MB no total.');continue;}
+   invalidar();if(!multi)limparFotos();
+   fotos.push({file:foto,url:URL.createObjectURL(foto)});adicionadas++;
   }
-  if(foto.size>8*1024*1024){
-   status.textContent='A imagem excede 8 MB. Envie uma foto menor.';return;
-  }
-  liberarPreview();
-  if(!modal.open)modal.showModal();
-  previewUrl=URL.createObjectURL(foto);preview.src=previewUrl;preview.hidden=false;
-  resumo.hidden=true;resultado=null;aplicar.disabled=true;
-  status.textContent='Interpretando os valores da tabela nutricional…';
-  const form=new FormData();form.append('imagem',foto,foto.name||'tabela-nutricional.png');
-  const pedido=new AbortController();controle=pedido;
+  renderFotos();
+  status.textContent=(fotos.length?fotos.length+' foto(s) selecionada(s).':'Aguardando imagens.')+(erros.length?' '+[...new Set(erros)].join(' '):'');
+  if(!multi&&adicionadas)processarFotos();
+ }
+ async function processarFotos(){
+  if(!fotos.length||controle||!modal.open)return;
+  invalidar();
+  status.textContent='Interpretando '+fotos.length+' foto(s) da tabela nutricional…';
+  const form=new FormData();for(const {file} of fotos)form.append('imagem',file,file.name||'tabela-nutricional.png');
+  const pedido=new AbortController();controle=pedido;renderFotos();
   try{
    const resposta=await fetch(API+'/consulta-ia/tabela-nutricional',{
     method:'POST',credentials:'same-origin',cache:'no-store',body:form,signal:pedido.signal
@@ -1342,7 +1360,7 @@ function configurarTabelaNutricional(){
     ...MACROS.map(([codigo,nome,unidade])=>({nome,unidade,valor:dados.macros?.[codigo]})),
     ...MICRO.map(([codigo,nome,unidade])=>({nome,unidade,valor:dados.micros?.[codigo]}))
    ].filter(n=>typeof n.valor==='number'&&Number.isFinite(n.valor)&&n.valor>=0);
-   if(!nutrientes.length)throw Error('A foto não apresentou valores nutricionais aproveitáveis.');
+   if(!nutrientes.length)throw Error('As imagens não apresentaram valores nutricionais aproveitáveis.');
    resultado=dados;
    $('detalhesTabelaNutricional').textContent=
     (dados.nome?'Alimento identificado: '+dados.nome+' · ':'')+
@@ -1362,7 +1380,7 @@ function configurarTabelaNutricional(){
    if(controle!==pedido)return;
    status.textContent=e.message||'Não foi possível interpretar a tabela.';
    aplicar.disabled=true;resumo.hidden=true;
-  }finally{if(controle===pedido)controle=null;}
+  }finally{if(controle===pedido){controle=null;renderFotos();}}
  }
  aplicar.onclick=()=>{
   if(!resultado)return;

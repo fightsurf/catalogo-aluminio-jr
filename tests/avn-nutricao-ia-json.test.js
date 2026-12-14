@@ -137,3 +137,25 @@ test('referência não substitui valor existente nem extrapola preparo ou marca'
  assert.equal(aplicar({nome:'Peito de frango cozido'},0),0);
  for(const food of [{nome:'Peito de frango cru'},{nome:'Peito de frango'},{nome:'Peito de frango assado'},{nome:'Peito de frango cozido com pele'},{nome:'Peito de frango cozido',preparo:'air fryer'},{nome:'Peito de frango cozido',marca:'Marca'}])assert.equal(aplicar(food),null);
 });
+
+test('rótulo: várias fotos chegam em uma única chamada de visão e uma única composição',async()=>{
+ const sharp=require('sharp');
+ const foto=await sharp({create:{width:20,height:20,channels:3,background:'white'}}).png().toBuffer();
+ const orig=global.fetch,key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='teste-local-nao-real';
+ let chamadas=0;
+ try{
+  global.fetch=async(_url,options)=>{
+   chamadas++;const req=JSON.parse(options.body);
+   assert.equal(req.input[0].content.filter(c=>c.type==='input_image').length,2);
+   assert.match(req.instructions,/não some nem duplique/);
+   return {ok:true,json:async()=>({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...structured,fontes:[]})}]}]})};
+  };
+  const r=await service.lerTabelaNutricional([foto,foto],catalog);
+  assert.equal(chamadas,1);assert.equal(r.macros.kcal,115);assert.equal(r.origem,'rotulo_fotografado');
+ }finally{global.fetch=orig;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});
+test('rótulo: rejeita lote vazio, mais de cinco fotos e excesso de tamanho total',async()=>{
+ await assert.rejects(service.lerTabelaNutricional([],catalog),e=>e.status===400);
+ await assert.rejects(service.lerTabelaNutricional(Array(6).fill(Buffer.from('x')),catalog),e=>e.status===400);
+ await assert.rejects(service.lerTabelaNutricional(Array(3).fill(Buffer.alloc(6*1024*1024)),catalog),e=>e.status===413);
+});
