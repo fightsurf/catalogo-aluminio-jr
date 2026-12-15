@@ -5,6 +5,7 @@ const path = require('node:path');
 const { FiscalPreparacaoError, validarEmitente, validarVinculo, validarBusca } = require('./fiscalPreparacao.validator');
 const SQL = fs.readFileSync(path.join(__dirname, '../../../db/sql/20261208_fiscal_preparacao.sql'), 'utf8');
 const SCHEMA_LOCK = 67491028;
+const { criarServico: criarDiagnostico } = require('./fiscalCertificado.service');
 
 function conflito(message) { throw new FiscalPreparacaoError(message, 409, 'VERSAO_CONFLITANTE'); }
 function atorValido(value) {
@@ -36,7 +37,7 @@ function pendencias(config, vinculos) {
   else out.push({ codigo: 'PERFIS_PENDENTES', mensagem: `${vinculos.length} vínculo(s) com perfil observado pendente de revisão tributária.` });
   const indisponiveis = vinculos.filter(item => !item.produtoDisponivel).length;
   if (indisponiveis) out.push({ codigo: 'PRODUTO_INDISPONIVEL', mensagem: `${indisponiveis} vínculo(s) apontam para produto excluído ou inativo. Selecione um produto ativo antes de continuar.` });
-  out.push({ codigo: 'EMISSAO_EM_DESENVOLVIMENTO', mensagem: 'Certificado, geração, assinatura e transmissão à SEFAZ ainda não estão disponíveis nesta etapa.' });
+  out.push({ codigo: 'EMISSAO_EM_DESENVOLVIMENTO', mensagem: 'Diagnostique o certificado na seção Certificado digital. Geração, assinatura e autorização de NF-e ainda não estão disponíveis.' });
   return out;
 }
 
@@ -85,7 +86,8 @@ function criarServico({ pool } = {}) {
     ]);
     const config = emitente(company.rows[0]);
     const list = links.rows.map(vinculo);
-    return { emitente: config, vinculos: list, limites: { emissaoHabilitada: false, certificadoConfigurado: false }, pendencias: pendencias(config, list) };
+    const { configurado } = await criarDiagnostico().configuracao();
+    return { emitente: config, vinculos: list, limites: { emissaoHabilitada: false, certificadoConfigurado: configurado }, pendencias: pendencias(config, list) };
   }
   async function salvarEmitente(input, ator) {
     const valid = validarEmitente(input), autor = atorValido(ator);
