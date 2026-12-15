@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/css/fiscal-nfe.css">
   <script src="/js/fiscal-preparacao.js" defer></script>
   <script src="/js/fiscal-nfe.js" defer></script>
+  <script src="/js/fiscal-rascunho.js" defer></script>
 </head>
 <body>
   <main class="container">
@@ -18,7 +19,7 @@
       </div>
       <a class="back" href="/sistema">Voltar ao sistema</a>
     </header>
-    <nav class="fiscal-nav" aria-label="Etapas da preparação fiscal"><a href="#xmlUpload">Analisar XML</a><a href="#empresaTitulo">Empresa</a><a href="#vinculosTitulo">Produtos</a></nav>
+    <nav class="fiscal-nav" aria-label="Etapas da preparação fiscal"><a href="#xmlUpload">Analisar XML</a><a href="#empresaTitulo">Empresa</a><a href="#vinculosTitulo">Produtos</a><a href="#rascunhoTitulo">Prévia por pedido</a></nav>
 
     <section class="card" aria-labelledby="preparacaoTitulo">
       <div class="section-heading">
@@ -30,6 +31,37 @@
       <div id="preparacaoMensagem" class="message" role="status" aria-live="polite" hidden></div>
       <ul id="preparacaoPendencias" class="checks preparation-checks"></ul>
       <div class="actions"><button id="recarregarPreparacao" class="button secondary" type="button">Recarregar dados salvos</button></div>
+    </section>
+
+    <section class="card" aria-labelledby="rascunhoTitulo">
+      <div class="section-heading">
+        <h2 id="rascunhoTitulo">Prévia fiscal por pedido</h2>
+        <span class="pill">Somente conferência · sem emissão</span>
+      </div>
+      <p>Pesquise pelo número do pedido, selecione o registro e confira seus itens e vínculos fiscais.</p>
+      <form id="rascunhoBusca" class="fiscal-pedido-busca">
+        <label for="rascunhoNumero">Número do pedido</label>
+        <div class="fiscal-pedido-controles">
+          <input id="rascunhoNumero" type="text" inputmode="numeric" maxlength="15" pattern="[0-9]{1,15}" required autocomplete="off" placeholder="Ex.: 0012345">
+          <button id="rascunhoPesquisar" class="button primary" type="submit">Pesquisar pedido</button>
+        </div>
+      </form>
+      <div id="rascunhoEscolha" hidden>
+        <label for="rascunhoPedido">Pedido encontrado</label>
+        <div class="fiscal-pedido-controles">
+          <select id="rascunhoPedido" aria-label="Selecionar pedido"></select>
+          <button id="rascunhoGerar" class="button secondary" type="button" disabled>Gerar rascunho fiscal</button>
+        </div>
+      </div>
+      <p id="rascunhoMensagem" class="message" role="status" aria-live="polite" hidden></p>
+      <div id="rascunhoResultado" hidden>
+        <div class="section-heading"><h3>Conferência do pedido</h3><span class="pill">Não é uma NF-e</span></div>
+        <dl id="rascunhoResumo" class="data-grid"></dl>
+        <h3 class="form-subtitle">Itens e perfis observados</h3>
+        <div id="rascunhoItens" class="fiscal-pedido-itens"></div>
+        <h3 class="form-subtitle">Pendências antes da emissão</h3>
+        <ul id="rascunhoPendencias" class="checks"></ul>
+      </div>
     </section>
 
     <section id="xmlUpload" class="card upload-card" aria-labelledby="upload-title">

@@ -1,0 +1,44 @@
+'use strict';
+
+const express = require('express');
+const { FiscalPreparacaoError } = require('../../services/fiscal/fiscalPreparacao.validator');
+const { criarServico } = require('../../services/fiscal/fiscalRascunho.service');
+
+let padrao;
+function obterPadrao() {
+  if (!padrao) {
+    const preparacao = require('../../services/fiscal/fiscalPreparacao.service').criarServico({
+      pool: require('../../../db/connection'),
+    });
+    const { getMunicipiosDaUf } = require('@brasil-fiscal/nfe');
+    padrao = criarServico({
+      bridge: require('../../services/legado/legadoBridge.service'),
+      obterPreparacao: preparacao.obterPreparacao,
+      municipiosDaUf: getMunicipiosDaUf,
+    });
+  }
+  return padrao;
+}
+function responderErro(res, e) {
+  if (e instanceof FiscalPreparacaoError) {
+    return res.status(e.status).json({ ok: false, erro: e.message, codigo: e.code });
+  }
+  return res.status(500).json({ ok: false, erro: 'Não foi possível preparar a prévia fiscal.', codigo: 'FALHA_INTERNA' });
+}
+function criarRouter({ service } = {}) {
+  const router = express.Router();
+  const svc = () => service || obterPadrao();
+  // Montado somente depois de requireAuth no server.js.
+  router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  router.get('/pedidos', async (req, res) => {
+    try { return res.json({ ok: true, pedidos: await svc().pesquisar(req.query.numero) }); }
+    catch (e) { return responderErro(res, e); }
+  });
+  router.get('/pedidos/:id', async (req, res) => {
+    try { return res.json({ ok: true, rascunho: await svc().gerar(req.params.id, req.query.numero) }); }
+    catch (e) { return responderErro(res, e); }
+  });
+  return router;
+}
+module.exports = criarRouter();
+module.exports.criarRouter = criarRouter;

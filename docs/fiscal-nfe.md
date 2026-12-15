@@ -202,3 +202,19 @@ PostgreSQL em memória com catálogo fictício e pool serializado para os testes
 sem `DATABASE_URL` e sem conexão ao banco do aplicativo. O jsdom usa respostas
 HTTP simuladas. Não há XML real, certificado ou transmissão externa nos testes;
 essa suíte não substitui a validação futura na homologação da SEFAZ.
+
+
+## Prévia por pedido (branch de desenvolvimento)
+
+A seção **Prévia fiscal por pedido** em `/fiscal/nfe` consulta somente os endpoints de leitura da ponte do legado. A pesquisa aceita o número comercial, filtra correspondências exatas (preservando o número mostrado pela origem) e exige seleção explícita se houver mais de um registro. Antes de preparar a prévia, o ID e o número retornados pelo detalhe devem corresponder à seleção. Pedidos cancelados ou sem itens são recusados.
+
+API autenticada e sem cache:
+
+- `GET /api/fiscal/nfe/rascunho/pedidos?numero=...`: lista resumida para selecionar um pedido.
+- `GET /api/fiscal/nfe/rascunho/pedidos/:id?numero=...`: consulta detalhe e preparação fiscal atual e monta o rascunho de conferência.
+
+O vínculo é resolvido exclusivamente pelo `item_legado` do produto vinculado, não pela descrição, ID do catálogo ou código externo do XML. Códigos numéricos são comparados sem zeros à esquerda. Perfis duplicados, produtos indisponíveis e ausência de vínculo são pendências; a prévia não escolhe silenciosamente entre perfis. Um CFOP ou CSOSN observado nunca é aplicado automaticamente a outra operação. A biblioteca `@brasil-fiscal/nfe` (2.0.9) é utilizada nesta etapa para identificação exata do município na tabela IBGE; não é invocada para construir, assinar ou transmitir XML comercial. Dependências transitivas diretas da biblioteca são fixadas nos valores testados.
+
+Quantidades, preço e subtotal são interpretados como decimais com escala de 4, 10 e 2 casas, respectivamente; campos ausentes ou inválidos permanecem nulos. A multiplicação usa BigInt e arredondamento de metade para cima em centavos; divergências não são corrigidas nem escondidas. O valor comercial, a soma dos subtotais e a conciliação são separados do valor fiscal da NF-e, que permanece indefinido. O rascunho não incorpora frete, descontos, pagamentos, valor embutido ou impostos por inferência. O documento e endereço fiscal do destinatário, regime, vigências, perfis, tributação e condições da operação precisam ser tratados em etapas posteriores.
+
+A prévia não grava documento, não reserva numeração, não acessa certificado, não gera XML e não comunica com a SEFAZ. O módulo mantém a emissão indisponível independentemente da presença de vínculos. Dados pessoais desnecessários, como telefones, não entram na resposta. Os testes HTTP usam autenticação real com serviço simulado; testes do adaptador usam ponte simulada e tabela IBGE real da biblioteca; testes da interface usam jsdom. Não são consultados pedidos reais nesses testes. `npm run test:fiscal` inclui a nova cobertura.
