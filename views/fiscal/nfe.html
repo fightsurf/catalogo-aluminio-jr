@@ -8,6 +8,7 @@
   <script src="/js/fiscal-preparacao.js" defer></script>
   <script src="/js/fiscal-nfe.js" defer></script>
   <script src="/js/fiscal-rascunho.js" defer></script>
+  <script src="/js/fiscal-certificado.js" defer></script>
 </head>
 <body>
   <main class="container">
@@ -19,7 +20,7 @@
       </div>
       <a class="back" href="/sistema">Voltar ao sistema</a>
     </header>
-    <nav class="fiscal-nav" aria-label="Etapas da preparação fiscal"><a href="#xmlUpload">Analisar XML</a><a href="#empresaTitulo">Empresa</a><a href="#vinculosTitulo">Produtos</a><a href="#rascunhoTitulo">Prévia por pedido</a></nav>
+    <nav class="fiscal-nav" aria-label="Etapas da preparação fiscal"><a href="#xmlUpload">Analisar XML</a><a href="#empresaTitulo">Empresa</a><a href="#vinculosTitulo">Produtos</a><a href="#rascunhoTitulo">Prévia por pedido</a><a href="#certificadoTitulo">Certificado digital</a></nav>
 
     <section class="card" aria-labelledby="preparacaoTitulo">
       <div class="section-heading">
@@ -27,10 +28,23 @@
         <span class="pill">Homologação · ambiente de testes</span>
       </div>
       <p>Cadastre a empresa e relacione os produtos das notas ao cadastro do sistema.</p>
-      <p class="hint">A emissão ainda está indisponível. O certificado digital será configurado em uma próxima etapa.</p>
+      <p class="hint">A emissão ainda está indisponível. O certificado A1 pode ser diagnosticado na seção Certificado digital.</p>
       <div id="preparacaoMensagem" class="message" role="status" aria-live="polite" hidden></div>
       <ul id="preparacaoPendencias" class="checks preparation-checks"></ul>
       <div class="actions"><button id="recarregarPreparacao" class="button secondary" type="button">Recarregar dados salvos</button></div>
+    </section>
+
+    <section class="card" aria-labelledby="certificadoTitulo">
+      <div class="section-heading"><h2 id="certificadoTitulo">Certificado digital A1</h2><span class="pill">Homologação · sem emissão</span></div>
+      <p>O arquivo e a senha são configurados como segredos no servidor. Não envie credenciais por esta página.</p>
+      <p id="certificadoMensagem" class="message" role="status" aria-live="polite">Consultando configuração…</p>
+      <dl id="certificadoDados" class="data-grid" hidden></dl>
+      <div class="actions">
+        <button id="certificadoAtualizar" class="button secondary" type="button">Atualizar configuração</button>
+        <button id="certificadoValidar" class="button primary" type="button" disabled>Validar certificado</button>
+        <button id="certificadoSefaz" class="button secondary" type="button" disabled>Consultar status da SEFAZ</button>
+      </div>
+      <p class="hint">O teste de assinatura usa dados aleatórios, sem gerar ou assinar NF-e. A consulta usa somente o serviço de status da Paraíba em homologação. A assinatura local não verifica cadeia de certificação nem revogação.</p>
     </section>
 
     <section class="card" aria-labelledby="rascunhoTitulo">
