@@ -1,0 +1,9 @@
+node_modules/
+*.pfx
+*.p12
+*.key
+*.pem
+*.crt
+*.xml
+.env
+.env.*
