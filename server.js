@@ -247,6 +247,7 @@ app.get('/admin-fornecedores/migracao', requireAuth, (_req,res)=>res.sendFile(pa
 app.use('/api/compras', requireAuth, require('./src/routes/compras/compras.routes'));
 // Preparação fiscal autenticada: rascunhos isolados; a análise de XML não grava notas.
 app.use('/api/fiscal/nfe/preparacao', requireAuth, require('./src/routes/fiscal/preparacao.routes'));
+app.use('/api/fiscal/nfe/rascunho', requireAuth, require('./src/routes/fiscal/rascunho.routes'));
 app.use('/api/fiscal/nfe', requireAuth, require('./src/routes/fiscal/nfe.routes'));
 app.use('/api/volume', volumeRoutes);
 app.use('/api/admin-volume', adminVolumeRoutes);

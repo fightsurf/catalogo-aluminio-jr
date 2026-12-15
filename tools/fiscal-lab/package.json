@@ -1,0 +1,1 @@
+{"name":"aluminio-jr-fiscal-lab","version":"0.0.1","private":true,"type":"commonjs","scripts":{"test":"node --test"},"dependencies":{"@brasil-fiscal/nfe":"2.0.9"}}

@@ -130,3 +130,20 @@ a.button { display: inline-block; text-decoration: none; }
   .fiscal-product { padding: 14px; }
   .fiscal-product-search { flex-direction: column; }
 }
+
+/* Prévia fiscal por pedido: controles e linhas de conferência. */
+.fiscal-pedido-busca { margin: 16px 0; }
+.fiscal-pedido-busca label, #rascunhoEscolha label { display: block; font-size: .9rem; font-weight: 650; margin-bottom: 6px; }
+.fiscal-pedido-controles { display: flex; align-items: stretch; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.fiscal-pedido-controles input, .fiscal-pedido-controles select { flex: 1 1 230px; min-width: 0; max-width: 100%; font: inherit; background: #0e1726; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.fiscal-pedido-controles button { flex: 0 0 auto; }
+.fiscal-pedido-itens { display: grid; gap: 12px; margin: 12px 0 18px; }
+.fiscal-pedido-item { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: #101b2b; min-width: 0; }
+.fiscal-pedido-item h4 { margin: 0; overflow-wrap: anywhere; }
+.fiscal-pedido-item .data-grid { margin: 12px 0; }
+.fiscal-pedido-item .checks { margin-top: 10px; }
+#rascunhoResultado { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .fiscal-pedido-controles { flex-direction: column; }
+  .fiscal-pedido-controles input, .fiscal-pedido-controles select { flex: auto; }
+}
