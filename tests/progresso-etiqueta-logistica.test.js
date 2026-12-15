@@ -211,7 +211,7 @@ function criarAmbiente({ perfis = [perfil(1), perfil(2)], semLocal = false, falh
   const modulo = { exports: {} };
   new Function('require', 'module', 'exports', 'console', fs.readFileSync(servicePath, 'utf8'))(
     nome => { assert.ok(nome in deps, `Dependência não simulada: ${nome}`); return deps[nome]; },
-    modulo, modulo.exports, { warn: (...args) => avisos.push(args), error: (...args) => avisos.push(args), log() {} }
+    modulo, modulo.exports, { warn: (...args) => avisos.push(args), error: (...args) => avisos.push(args), log() {}, info() {} }
   );
   return {
     service: modulo.exports, consultas, mensagens, avisos, recalculos,

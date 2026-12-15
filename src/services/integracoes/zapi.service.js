@@ -218,6 +218,7 @@ async function postZapi(endpoint, payload, options = {}) {
       body: JSON.stringify(payload)
     });
   } catch (error) {
+    if (signal?.aborted) throw Object.assign(new Error('Tempo de espera da Z-API esgotado. Confira o envio antes de repetir.'), { code: 'ZAPI_TIMEOUT' });
     throw new Error(`Falha ao conectar à Z-API (${url}): ${error.message}`);
   }
 
@@ -226,7 +227,7 @@ async function postZapi(endpoint, payload, options = {}) {
   catch (error) {
     // Se o limite ocorreu durante a leitura da resposta, a aceitação
     // também é desconhecida. Não registrar sucesso por engano.
-    if (signal?.aborted) throw new Error(`Tempo de espera da Z-API esgotado (${timeoutMs} ms); confirmar o envio antes de repetir.`);
+    if (signal?.aborted) throw Object.assign(new Error('Tempo de espera da Z-API esgotado. Confira o envio antes de repetir.'), { code: 'ZAPI_TIMEOUT' });
   }
 
   let responseData = null;

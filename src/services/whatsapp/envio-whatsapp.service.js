@@ -11,8 +11,8 @@ async function enviarMensagem({ telefone, mensagem }) {
   };
 }
 
-async function enviarImagem({ telefone, imagem, legenda }) {
-  const resultado = await zapiService.enviarImagem({ telefone, imagem, legenda });
+async function enviarImagem({ telefone, imagem, legenda }, options = {}) {
+  const resultado = await zapiService.enviarImagem({ telefone, imagem, legenda }, options);
 
   return {
     success: true,

@@ -387,9 +387,10 @@ async function excluirStatusCarrada(codigoCarrada) {
   await pool.query(`DELETE FROM carradas_status_resumo WHERE codigo_carrada = $1`, [codigo]);
 }
 
-async function calcularStatusCarrada(codigoCarradaParam) {
+async function calcularStatusCarrada(codigoCarradaParam, { carrada: carradaCarregada } = {}) {
   const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
-  const carrada = await buscarCarradaDoLegado(codigoCarrada);
+  const carrada = Number(carradaCarregada?.codigo) === codigoCarrada
+    ? carradaCarregada : await buscarCarradaDoLegado(codigoCarrada);
 
   if (!carrada) {
     throw criarErro('Carrada não encontrada.', 404);
@@ -425,57 +426,35 @@ async function calcularStatusCarrada(codigoCarradaParam) {
     buscarResumoLocalEntregaDosPedidos(pedidos)
   ]);
 
-  const resumosPedidos = await Promise.all(
-    pedidos.map(async (pedido) => {
-      const numeroPedido = String(pedido?.numero || '');
-      const chavePedido = criarChavePedido({ saida: pedido?.saida, numero: numeroPedido });
-      const booleanSet = booleanMap.get(chavePedido) || new Set();
-      const emProducao = booleanSet.has('EM_PRODUCAO');
-      const pedidoPronto = booleanSet.has('PEDIDO_PRONTO');
-      const qtdeVolumesConfirmada = booleanSet.has('QTDE_VOLUMES');
-      const videoFeito = booleanSet.has('VIDEO_FEITO');
-      const querNotaFiscal = booleanSet.has('QUER_NOTA_FISCAL');
-      const ligacaoPosVenda = booleanSet.has('LIGACAO_POS_VENDA');
-      const etiquetaConcluida = etiquetasSet.has(chavePedido);
-      const localEntregaConcluido = localEntregaSet.has(chavePedido);
-      const dataExpedicaoConcluida = Boolean(limparTexto(pedido?.dataExpedicao));
-
-      let pagamentoQuitado = booleanSet.has('PAGAMENTO_QUITADO');
-
-      if (!pagamentoQuitado && pedido?.saida) {
-        try {
-          const detalhePagamento = await pagamentosService.buscarPedidoComPagamentos({
-            empresa: pedido.empresa ?? -1,
-            saida: pedido.saida,
-            pdv: pedido.pdv ?? 0
-          });
-          pagamentoQuitado = calcularPagamentoQuitado(detalhePagamento);
-        } catch (error) {
-          pagamentoQuitado = false;
-        }
+  // Se qualquer fase não financeira está pendente, pagamentos não podem
+  // mudar o resultado da carrada: evita uma consulta financeira por pedido.
+  const fasesPorPedido = pedidos.map(pedido => {
+    const chave = criarChavePedido({ saida: pedido?.saida, numero: String(pedido?.numero || '') });
+    const booleanSet = booleanMap.get(chave) || new Set();
+    const demaisConcluidas = [
+      booleanSet.has('EM_PRODUCAO'), booleanSet.has('PEDIDO_PRONTO'),
+      booleanSet.has('QTDE_VOLUMES'), etiquetasSet.has(chave),
+      booleanSet.has('VIDEO_FEITO'), booleanSet.has('QUER_NOTA_FISCAL'),
+      localEntregaSet.has(chave), Boolean(limparTexto(pedido?.dataExpedicao))
+    ].every(Boolean);
+    return { pedido, booleanSet, demaisConcluidas };
+  });
+  let semicompleta = fasesPorPedido.every(item => item.demaisConcluidas);
+  if (semicompleta) {
+    const pagamentos = await Promise.all(fasesPorPedido.map(async ({ pedido, booleanSet }) => {
+      if (booleanSet.has('PAGAMENTO_QUITADO')) return true;
+      if (!pedido?.saida) return false;
+      try {
+        return calcularPagamentoQuitado(await pagamentosService.buscarPedidoComPagamentos({
+          empresa: pedido.empresa ?? -1, saida: pedido.saida, pdv: pedido.pdv ?? 0
+        }));
+      } catch (error) {
+        return false;
       }
-
-      const concluidasSemLigacao = [
-        emProducao,
-        pedidoPronto,
-        qtdeVolumesConfirmada,
-        etiquetaConcluida,
-        videoFeito,
-        querNotaFiscal,
-        localEntregaConcluido,
-        pagamentoQuitado,
-        dataExpedicaoConcluida
-      ].every(Boolean);
-
-      return {
-        semLigacaoConcluido: concluidasSemLigacao,
-        completo: concluidasSemLigacao && ligacaoPosVenda
-      };
-    })
-  );
-
-  const semicompleta = resumosPedidos.every((item) => item.semLigacaoConcluido);
-  const concluida = resumosPedidos.every((item) => item.completo);
+    }));
+    semicompleta = pagamentos.every(Boolean);
+  }
+  const concluida = semicompleta && fasesPorPedido.every(({ booleanSet }) => booleanSet.has('LIGACAO_POS_VENDA'));
   const statusLinha = concluida
     ? STATUS_COMPLETA
     : (semicompleta ? STATUS_SEMICOMPLETA : STATUS_INCOMPLETA);
@@ -489,8 +468,8 @@ async function calcularStatusCarrada(codigoCarradaParam) {
   };
 }
 
-async function recalcularStatusCarrada(codigoCarradaParam) {
-  const resumo = await calcularStatusCarrada(codigoCarradaParam);
+async function recalcularStatusCarrada(codigoCarradaParam, opcoes = {}) {
+  const resumo = await calcularStatusCarrada(codigoCarradaParam, opcoes);
   const salvo = await salvarStatusLinha(resumo.codigoCarrada, resumo.statusLinha);
 
   return {

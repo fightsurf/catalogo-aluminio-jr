@@ -1,5 +1,5 @@
 const pool = require('../../../../db/connection');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 const sharp = require('sharp');
 const carradasService = require('../carradas/carradas.service');
 const pagamentosService = require('../pagamentos/pagamentos.service');
@@ -1963,9 +1963,26 @@ function montarSvgEtiquetaImpressao(dados) {
   `;
 }
 
+// Reutiliza apenas imagem gerada no servidor com o mesmo SVG; o envio
+// continua validando e consultando o pedido atual, sem confiar no navegador.
+const cacheImagensEtiqueta = new Map();
 async function gerarImagemEtiquetaImpressao(dados) {
   const svg = montarSvgEtiquetaImpressao(dados);
-  return sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
+  const chave = createHash('sha256').update(svg).digest('hex');
+  const agora = Date.now();
+  for (const [id, entrada] of cacheImagensEtiqueta) {
+    if (entrada.expira <= agora) cacheImagensEtiqueta.delete(id);
+  }
+  const cache = cacheImagensEtiqueta.get(chave);
+  if (cache) return cache.imagem;
+  // PNG sem perdas, mesma resolução, compressão mais rápida.
+  const imagem = await sharp(Buffer.from(svg)).png({ compressionLevel: 5 }).toBuffer();
+  // Limite de 8 imagens de até 512 KiB (4 MiB), com validade de 60 segundos.
+  if (imagem.length <= 512 * 1024) {
+    if (cacheImagensEtiqueta.size >= 8) cacheImagensEtiqueta.delete(cacheImagensEtiqueta.keys().next().value);
+    cacheImagensEtiqueta.set(chave, { imagem, expira: Date.now() + 60000 });
+  }
+  return imagem;
 }
 
 async function montarDadosEtiquetaImpressao({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, permitirSemVolumes = false }) {
@@ -1987,12 +2004,12 @@ async function montarDadosEtiquetaImpressao({ codigoCarrada: codigoCarradaParam,
     throw criarErro('Faltou quantidade de volumes. Calcule ou informe a quantidade antes de montar as etiquetas.', 400);
   }
 
-  const detalhePagamento = await buscarDetalhePagamentoDoPedido(pedido);
-  const resumoPedido = montarResumoPedido(pedido, detalhePagamento);
-  const [locaisEntrega, booleanRowsMap] = await Promise.all([
+  const [detalhePagamento, locaisEntrega, booleanRowsMap] = await Promise.all([
+    buscarDetalhePagamentoDoPedido(pedido),
     buscarLocalEntregaRowsDosPedidos([pedido]),
     buscarBooleanRowsDosPedidos([pedido])
   ]);
+  const resumoPedido = montarResumoPedido(pedido, detalhePagamento);
   const chavePedido = criarChavePedido({ saida: pedido.saida, numero: numeroPedido });
   const localEntrega = locaisEntrega.get(chavePedido) || null;
   const quantidadeVolumesConfirmada = Boolean(booleanRowsMap.get(chavePedido)?.QTDE_VOLUMES?.valorBoolean);
@@ -2000,7 +2017,7 @@ async function montarDadosEtiquetaImpressao({ codigoCarrada: codigoCarradaParam,
   const perfilResult = await pool.query(
     `
       SELECT
-        p.etiqueta_cliente_id, p.nome_snapshot, p.telefone_snapshot, p.cidade_snapshot, p.uf_snapshot,
+        p.etiqueta_cliente_id, p.nome_snapshot, p.telefone_snapshot, p.cidade_snapshot, p.uf_snapshot, p.confirmado_boolean,
         c.apelido, c.nome_impressao, c.telefone_impressao, c.cidade_impressao, c.uf_impressao
       FROM carradas_pedidos_etiquetas_volumes p
       LEFT JOIN clientes_etiquetas_volumes c ON c.id = p.etiqueta_cliente_id
@@ -2028,6 +2045,9 @@ async function montarDadosEtiquetaImpressao({ codigoCarrada: codigoCarradaParam,
     clienteUf: ufPerfil || pedido?.cliente?.uf || '',
     perfilEtiquetaId: perfil?.etiqueta_cliente_id || null,
     perfilEtiquetaApelido: perfil?.apelido || '',
+    etiquetaConfirmada: Boolean(perfil?.confirmado_boolean),
+    etiquetaSilenciosa: Boolean(booleanRowsMap.get(chavePedido)?.ETIQUETA_VOLUMES?.valorBoolean),
+    etiquetaSilenciosaEm: booleanRowsMap.get(chavePedido)?.ETIQUETA_VOLUMES?.updatedAt || null,
     quantidadeVolumes: quantidadeVolumes > 0 ? quantidadeVolumes : 1,
     quantidadeVolumesInformada: quantidadeVolumes > 0,
     quantidadeVolumesConfirmada: quantidadeVolumes > 0 ? quantidadeVolumesConfirmada : false,
@@ -2065,8 +2085,11 @@ async function gerarPreviewEtiquetaImpressao(params) {
 
 async function enviarEtiquetaImpressaoWhatsapp(params) {
   // O envio ao cliente não deve depender da quantidade de volumes cadastrada.
+  const inicio = Date.now();
   const dados = await montarDadosEtiquetaImpressao({ ...params, permitirSemVolumes: true });
+  const fimDados = Date.now();
   const imagem = await gerarImagemEtiquetaImpressao(dados);
+  const fimImagem = Date.now();
   const imagemDataUrl = `data:image/png;base64,${imagem.toString('base64')}`;
   const textoVolumes = !dados.quantidadeVolumesInformada
     ? ''
@@ -2088,55 +2111,61 @@ async function enviarEtiquetaImpressaoWhatsapp(params) {
       ].join('\n');
 
   let notificacao;
+  let atualizacaoEtiqueta = null;
+  let envio;
+  const inicioEnvio = Date.now();
   try {
-    const envio = await whatsappService.enviarImagem({
-      telefone: dados.telefoneWhatsapp,
-      imagem: imagemDataUrl,
-      legenda
-    });
-
-    notificacao = {
-      success: true,
-      telefone: envio.telefone,
-      legenda,
-      response: envio
-    };
-
-    await registrarNotificacao({
-      faseCodigo: 'ETIQUETA_VOLUMES',
-      codigoCarrada: dados.codigoCarrada,
-      numeroPedido: dados.numeroPedido,
-      telefone: envio.telefone,
-      mensagem: legenda,
-      statusEnvio: 'sucesso',
-      respostaApi: envio.zapi || envio
-    });
-
-    await pool.query(`
-      UPDATE carradas_pedidos_etiquetas_volumes
-      SET enviado_em = NOW(), confirmado_boolean = FALSE, confirmado_em = NULL, updated_at = NOW()
-      WHERE codigo_carrada = $1 AND numero_pedido = $2
-    `, [dados.codigoCarrada, dados.numeroPedido]);
+    envio = await whatsappService.enviarImagem({
+      telefone: dados.telefoneWhatsapp, imagem: imagemDataUrl, legenda
+    }, { timeoutMs: 30000 });
+    notificacao = { success: true, telefone: envio.telefone, legenda, response: envio };
   } catch (error) {
-    notificacao = {
-      success: false,
-      telefone: dados.telefoneWhatsapp,
-      legenda,
-      error: error.message
-    };
-
-    await registrarNotificacao({
-      faseCodigo: 'ETIQUETA_VOLUMES',
-      codigoCarrada: dados.codigoCarrada,
-      numeroPedido: dados.numeroPedido,
-      telefone: dados.telefoneWhatsapp,
-      mensagem: legenda,
-      statusEnvio: 'erro',
-      respostaApi: { error: error.message }
-    });
+    const incerto = error.code === 'ZAPI_TIMEOUT';
+    notificacao = { success: false, incerto, telefone: dados.telefoneWhatsapp, legenda,
+      error: incerto ? 'Tempo de espera esgotado; verifique se a imagem foi enviada antes de repetir.' : error.message };
   }
-
-  return { notificacao };
+  const fimEnvio = Date.now();
+  try {
+    await registrarNotificacao({
+      faseCodigo: 'ETIQUETA_VOLUMES', codigoCarrada: dados.codigoCarrada, numeroPedido: dados.numeroPedido,
+      telefone: notificacao.telefone, mensagem: legenda, statusEnvio: envio ? 'sucesso' : 'erro',
+      respostaApi: envio ? (envio.zapi || envio) : { error: notificacao.error, incerto: notificacao.incerto }
+    });
+  } catch (error) {
+    notificacao.registroPendente = true;
+    console.warn('[etiqueta] Falha no histórico do envio:', error.message);
+  }
+  if (envio) {
+    // Aceitação do provedor e gravação local são resultados distintos.
+    // Erro posterior não deve induzir o usuário a duplicar a mensagem.
+    try {
+      const result = await pool.query(`
+        UPDATE carradas_pedidos_etiquetas_volumes
+        SET enviado_em = NOW(), confirmado_boolean = FALSE, confirmado_em = NULL, updated_at = NOW()
+        WHERE codigo_carrada = $1 AND numero_pedido = $2
+        RETURNING enviado_em, confirmado_boolean, confirmado_em, updated_at
+      `, [dados.codigoCarrada, dados.numeroPedido]);
+      const row = result.rows[0];
+      if (row) {
+        atualizacaoEtiqueta = {
+          confirmadoBoolean: Boolean(row.confirmado_boolean), enviadoEm: row.enviado_em,
+          confirmadoEm: row.confirmado_em, updatedAt: row.updated_at,
+          concluido: dados.etiquetaSilenciosa, confirmadoPeloCliente: false,
+          confirmadoEmFase: dados.etiquetaSilenciosa ? dados.etiquetaSilenciosaEm : null
+        };
+        if (dados.etiquetaConfirmada) await recalcularStatusAposSalvarEtiqueta(dados.codigoCarrada);
+      } else if (params?.mensagemResumida === true) {
+        notificacao.registroPendente = true;
+      }
+    } catch (error) {
+      notificacao.registroPendente = true;
+      console.warn('[etiqueta] Imagem aceita; falha ao atualizar etiqueta:', error.message);
+    }
+  }
+  console.info('[etiqueta:tempo]', { acao: 'enviar', dadosMs: fimDados - inicio,
+    imagemMs: fimImagem - fimDados, whatsappMs: fimEnvio - inicioEnvio, totalMs: Date.now() - inicio,
+    imagemBytes: imagem.length, sucesso: notificacao.success });
+  return { notificacao, atualizacaoEtiqueta };
 }
 
 async function buscarDadosEtiquetaPedido({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam }) {
@@ -2256,9 +2285,9 @@ async function executarTransacaoEtiqueta(operacao) {
   }
 }
 
-async function recalcularStatusAposSalvarEtiqueta(codigoCarrada) {
+async function recalcularStatusAposSalvarEtiqueta(codigoCarrada, carrada) {
   try {
-    await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
+    await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada, { carrada });
   } catch (error) {
     // A gravação já foi confirmada. Falha no resumo não pode sugerir ao usuário
     // que precisa repetir uma operação concluída, nem disparar novo salvamento.
@@ -2285,6 +2314,7 @@ async function gravarSnapshotPerfilEtiqueta({ codigoCarrada, numeroPedido, saida
 }
 
 async function salvarPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, etiquetaClienteId, apelido, textoEtiqueta, nomeImpressao, telefoneImpressao, cidadeImpressao, ufImpressao }) {
+  const inicio = Date.now();
   await garantirTabelasModulo();
 
   const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
@@ -2361,7 +2391,10 @@ async function salvarPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaParam, n
     return montarDadosEtiquetaPedido({ pedido, numeroPedido }, client);
   });
 
-  await recalcularStatusAposSalvarEtiqueta(codigoCarrada);
+  const fimGravacao = Date.now();
+  await recalcularStatusAposSalvarEtiqueta(codigoCarrada, carrada);
+  console.info('[etiqueta:tempo]', { acao: 'salvar', gravacaoMs: fimGravacao - inicio,
+    statusMs: Date.now() - fimGravacao, totalMs: Date.now() - inicio });
   return payload;
 }
 
@@ -2438,7 +2471,7 @@ async function selecionarPerfilEtiquetaPedido({ codigoCarrada: codigoCarradaPara
     return { ...dados, localEntregaAplicado };
   });
 
-  await recalcularStatusAposSalvarEtiqueta(codigoCarrada);
+  await recalcularStatusAposSalvarEtiqueta(codigoCarrada, carrada);
   return payload;
 }
 
@@ -2640,6 +2673,7 @@ async function enviarEtiquetaVolumes({ codigoCarrada: codigoCarradaParam, numero
 }
 
 async function confirmarEtiquetaVolumes({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, confirmado }) {
+  const inicio = Date.now();
   await garantirTabelasModulo();
 
   const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
@@ -2667,18 +2701,17 @@ async function confirmarEtiquetaVolumes({ codigoCarrada: codigoCarradaParam, num
   );
 
   if (!result.rows.length) {
-    const fallback = await salvarMarcacaoSilenciosaEspecial({
-      codigoCarrada,
-      numeroPedido,
-      faseCodigo: 'ETIQUETA_VOLUMES',
-      valor: confirmadoBoolean
+    const fallback = await sincronizarFaseBooleanaPorPedido({
+      codigoCarrada, numeroPedido, saida: identificadores.saida,
+      faseCodigo: 'ETIQUETA_VOLUMES', valorBoolean: confirmadoBoolean
     });
-
-    await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
+    await recalcularStatusAposSalvarEtiqueta(codigoCarrada, carrada);
+    console.info('[etiqueta:tempo]', { acao: 'confirmar-silencioso', totalMs: Date.now() - inicio });
 
     return {
       numeroPedido,
       confirmadoBoolean: Boolean(fallback?.valor_boolean),
+      confirmadoPeloCliente: false,
       enviadoEm: null,
       confirmadoEm: confirmadoBoolean ? fallback?.updated_at || null : null,
       updatedAt: fallback?.updated_at || null
@@ -2691,7 +2724,8 @@ async function confirmarEtiquetaVolumes({ codigoCarrada: codigoCarradaParam, num
     faseCodigo: 'ETIQUETA_VOLUMES'
   });
 
-  await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
+  await recalcularStatusAposSalvarEtiqueta(codigoCarrada, carrada);
+  console.info('[etiqueta:tempo]', { acao: 'confirmar', totalMs: Date.now() - inicio });
 
   const atualizada = result.rows
     .slice()
@@ -2700,6 +2734,7 @@ async function confirmarEtiquetaVolumes({ codigoCarrada: codigoCarradaParam, num
   return {
     numeroPedido,
     confirmadoBoolean: Boolean(atualizada.confirmado_boolean),
+    confirmadoPeloCliente: Boolean(atualizada.confirmado_boolean),
     enviadoEm: atualizada.enviado_em || null,
     confirmadoEm: atualizada.confirmado_em || null,
     updatedAt: atualizada.updated_at || null

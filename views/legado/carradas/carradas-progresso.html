@@ -3971,8 +3971,10 @@
           body: JSON.stringify({})
         });
         const notificacao = data?.notificacao;
+        if (data?.atualizacaoEtiqueta) aplicarEtiquetaNoEstado(numeroPedido, data.atualizacaoEtiqueta, { parcial: true });
         if (notificacao?.success) {
-          setFeedback(el.feedbackEtiquetaImpressao, `Imagem enviada com sucesso para ${notificacao.telefone || '-'}.`, 'success');
+          const mensagem = notificacao.registroPendente ? 'Imagem aceita, mas registro pendente. Confira o histórico antes de repetir.' : `Imagem enviada com sucesso para ${notificacao.telefone || '-'}.`;
+          setFeedback(el.feedbackEtiquetaImpressao, mensagem, notificacao.registroPendente ? '' : 'success');
         } else {
           setFeedback(el.feedbackEtiquetaImpressao, `Falha ao enviar WhatsApp: ${notificacao?.error || 'Erro desconhecido.'}`, 'error');
         }
@@ -3987,13 +3989,13 @@
       const numeroPedido = estado.etiquetaImpressaoModal.pedidoNumero;
       if (!numeroPedido) return;
       try {
-        await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes/confirmacao`, {
+        const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes/confirmacao`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ confirmado })
         });
+        aplicarEtiquetaNoEstado(numeroPedido, data, { parcial: true });
         setFeedback(el.feedbackEtiquetaImpressao, confirmado ? 'Etiqueta marcada como confirmada.' : 'Confirmação removida.', confirmado ? 'success' : '');
-        await carregarMatriz();
       } catch (error) {
         setFeedback(el.feedbackEtiquetaImpressao, error.message, 'error');
       }
@@ -4160,16 +4162,33 @@
     let timerPreviewEtiqueta = null;
     let sequenciaPreviewEtiqueta = 0;
     let sequenciaAberturaEtiqueta = 0;
+    let chavePreviewEtiqueta = null;
+
+    function chaveDaPreviaEtiqueta() {
+      const local = estado.etiquetaModal.payload?.localEntrega;
+      return JSON.stringify([estado.etiquetaModal.pedidoNumero,
+        el.inputEtiquetaNome.value.trim(), el.inputEtiquetaTelefone.value.trim(),
+        el.inputEtiquetaCidade.value.trim(), el.inputEtiquetaUf.value.trim().toUpperCase(),
+        local?.transportadoraNome, local?.transportadoraObservacao,
+        local?.redespachoTransportadoraNome, local?.agenciaRecebimentoNome, local?.agenciaCidade]);
+    }
 
     function agendarPreviewEtiqueta() {
       clearTimeout(timerPreviewEtiqueta);
-      timerPreviewEtiqueta = setTimeout(() => atualizarPreviewEtiqueta(), 220);
+      sequenciaPreviewEtiqueta++;
+      if (estado.etiquetaModal.ocupado) return;
+      if (chaveDaPreviaEtiqueta() === chavePreviewEtiqueta) {
+        el.statusEtiquetaGerenciadorPreview.textContent = 'Prévia atualizada. É esta composição que será usada na impressão.';
+        return;
+      }
+      timerPreviewEtiqueta = setTimeout(() => atualizarPreviewEtiqueta(), 450);
     }
 
     async function atualizarPreviewEtiqueta() {
       const numeroPedido = estado.etiquetaModal.pedidoNumero;
-      if (!numeroPedido || !el.imgEtiquetaGerenciadorPreview) return;
-
+      if (!numeroPedido || !el.imgEtiquetaGerenciadorPreview || estado.etiquetaModal.ocupado) return;
+      const chave = chaveDaPreviaEtiqueta();
+      if (chave === chavePreviewEtiqueta) return;
       const sequencia = ++sequenciaPreviewEtiqueta;
       el.statusEtiquetaGerenciadorPreview.textContent = 'Atualizando prévia...';
       try {
@@ -4185,6 +4204,7 @@
         });
         if (sequencia !== sequenciaPreviewEtiqueta) return;
         el.imgEtiquetaGerenciadorPreview.src = data.imagemDataUrl;
+        chavePreviewEtiqueta = chave;
         el.statusEtiquetaGerenciadorPreview.textContent = 'Prévia atualizada. É esta composição que será usada na impressão.';
       } catch (error) {
         if (sequencia !== sequenciaPreviewEtiqueta) return;
@@ -4236,6 +4256,8 @@
       if (modal.ocupado) return;
       sequenciaAberturaEtiqueta++;
       modal.ocupado = true;
+      clearTimeout(timerPreviewEtiqueta);
+      sequenciaPreviewEtiqueta++;
       fecharBuscaCidadeEtiqueta();
       atualizarEstadoBotoesEtiqueta();
       try {
@@ -4245,6 +4267,7 @@
       } finally {
         modal.ocupado = false;
         atualizarEstadoBotoesEtiqueta();
+        if (el.modalEtiquetaBackdrop.classList.contains('open')) agendarPreviewEtiqueta();
       }
     }
 
@@ -4372,6 +4395,8 @@
         const payload = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes`);
         if (abertura !== sequenciaAberturaEtiqueta || estado.etiquetaModal.ocupado) return;
         estado.etiquetaModal = { pedidoNumero: numeroPedido, payload, ocupado: false, perfilSelecionado: '__novo__' };
+        chavePreviewEtiqueta = null;
+        el.imgEtiquetaGerenciadorPreview.removeAttribute('src');
         const pedido = obterPedido(numeroPedido);
         el.modalEtiquetaTitulo.textContent = `Gerenciador de etiquetas • Pedido ${numeroPedido}`;
         el.modalEtiquetaSubtitulo.textContent = `${formatarNomeClienteExibicao(pedido?.cliente?.nome || payload?.pedido?.cliente?.nome || '-')} • ${formatarMoeda(pedido?.total || payload?.pedido?.total || 0)}`;
@@ -4406,6 +4431,64 @@
       };
     }
 
+    // Atualiza apenas a fase, seu indicador de impressão e os contadores,
+    // sem recarregar pedidos, pagamentos nem navegação entre carradas.
+    function aplicarEtiquetaNoEstado(numeroPedido, atual, { parcial = false } = {}) {
+      const pedido = obterPedido(numeroPedido);
+      if (!pedido || !atual) return;
+      pedido.fases = pedido.fases || {};
+      const anterior = pedido.fases.ETIQUETA_VOLUMES || {};
+      const fase = {
+        ...(parcial ? anterior : {}),
+        codigo: 'ETIQUETA_VOLUMES', tipo: 'especial',
+        ...(parcial ? {} : {
+          etiquetaClienteId: atual.etiquetaClienteId || null, apelido: atual.apelido || '',
+          nomeImpressao: atual.nomeImpressao || '', cidadeImpressao: atual.cidadeImpressao || '',
+          ufImpressao: atual.ufImpressao || '', textoSnapshot: atual.textoSnapshot || ''
+        }),
+        concluido: Boolean(atual.concluido ?? atual.confirmadoBoolean),
+        confirmadoPeloCliente: Boolean(atual.confirmadoPeloCliente ?? atual.confirmadoBoolean),
+        enviadoEm: atual.enviadoEm || null,
+        confirmadoEm: Object.prototype.hasOwnProperty.call(atual, 'confirmadoEmFase') ? atual.confirmadoEmFase : (atual.confirmadoEm || null)
+      };
+      pedido.fases.ETIQUETA_VOLUMES = fase;
+      const numero = String(numeroPedido);
+      const botao = Array.from(el.tbodyMatriz.querySelectorAll('[data-fase-codigo="ETIQUETA_VOLUMES"]'))
+        .find(item => item.dataset.numeroPedido === numero);
+      if (botao) {
+        botao.classList.toggle('done', fase.concluido);
+        const titulo = tituloCelulaEspecial('ETIQUETA_VOLUMES', fase);
+        const subtitulo = subtituloCelulaEspecial('ETIQUETA_VOLUMES', fase);
+        botao.innerHTML = '<span>' + escapeHtml(titulo) + (subtitulo ? '<span class="subtext">' + escapeHtml(subtitulo) + '</span>' : '') + '</span>';
+        const link = botao.parentElement.querySelector('[data-silent-fase="ETIQUETA_VOLUMES"]');
+        if (link) link.textContent = fase.concluido ? '↺ desmarcar sem msg' : '↺ marcar sem msg';
+      }
+      const impressora = Array.from(el.tbodyMatriz.querySelectorAll('[data-imprimir-pedido]'))
+        .find(item => item.dataset.imprimirPedido === numero);
+      if (impressora) {
+        impressora.disabled = !fase.confirmadoPeloCliente;
+        impressora.title = fase.confirmadoPeloCliente ? 'Imprimir etiqueta A4 deste pedido' : 'Aguardando confirmação da etiqueta pelo cliente';
+        impressora.setAttribute('aria-label', (fase.confirmadoPeloCliente ? 'Imprimir etiqueta A4' : 'Impressão desabilitada até a confirmação da etiqueta') + ' do pedido ' + numero);
+      }
+      recalcularTotaisFasesLocalmente();
+      renderCardsFases();
+    }
+
+    function perfilEtiquetaSemAlteracoes() {
+      const payload = estado.etiquetaModal.payload;
+      const atual = payload?.atual;
+      const form = montarPayloadPerfilEtiqueta();
+      const perfil = payload?.etiquetas?.find(item => String(item.id) === String(form.etiquetaClienteId));
+      if (!perfil || !atual || String(atual.etiquetaClienteId) !== String(form.etiquetaClienteId)) return false;
+      const iguais = ['apelido', 'nomeImpressao', 'telefoneImpressao', 'cidadeImpressao', 'ufImpressao']
+        .every(campo => String(form[campo] || '') === String(atual[campo] || '') && String(form[campo] || '') === String(perfil[campo] || ''));
+      const logistica = payload.localEntrega;
+      return iguais && form.textoEtiqueta === String(atual.textoSnapshot || '') && form.textoEtiqueta === String(perfil.textoEtiqueta || '')
+        && Boolean(perfil.logisticaSalva) === Boolean(logistica?.transportadoraId)
+        && String(perfil.transportadoraId || '') === String(logistica?.transportadoraId || '')
+        && String(perfil.agenciaRecebimentoCodigo || '') === String(logistica?.agenciaRecebimentoCodigo || '');
+    }
+
     async function salvarPerfilEtiquetaModal({ silencioso = false } = {}) {
       const numeroPedido = estado.etiquetaModal.pedidoNumero;
       if (!numeroPedido) return null;
@@ -4419,8 +4502,8 @@
 
       estado.etiquetaModal.payload = data;
       popularSelectEtiquetas(data);
+      aplicarEtiquetaNoEstado(numeroPedido, data.atual);
       if (!silencioso) setFeedback(el.feedbackEtiqueta, 'Perfil salvo.', 'success');
-      await carregarMatriz();
       return data;
     }
 
@@ -4455,25 +4538,32 @@
       if (!numeroPedido) return;
 
       try {
+        setFeedback(el.feedbackEtiqueta, 'Salvando perfil da etiqueta...');
         const salvo = await salvarPerfilEtiquetaModal({ silencioso: true });
         if (!salvo) return;
+        setFeedback(el.feedbackEtiqueta, 'Perfil salvo. Enviando a imagem ao cliente...');
         const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-impressao/whatsapp`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mensagemResumida: true })
         });
         const notificacao = data.notificacao;
+        if (data.atualizacaoEtiqueta) {
+          Object.assign(estado.etiquetaModal.payload.atual, data.atualizacaoEtiqueta);
+          aplicarEtiquetaNoEstado(numeroPedido, data.atualizacaoEtiqueta, { parcial: true });
+        }
         if (notificacao?.success) {
-          setFeedback(el.feedbackEtiqueta, `Imagem da etiqueta enviada com sucesso para ${notificacao.telefone || '-'}.`, 'success');
+          const mensagem = notificacao.registroPendente
+            ? 'Imagem aceita pelo WhatsApp, mas há registro pendente. Confira o histórico antes de repetir.'
+            : `Imagem da etiqueta enviada com sucesso para ${notificacao.telefone || '-'}.`;
+          setFeedback(el.feedbackEtiqueta, mensagem, notificacao.registroPendente ? '' : 'success');
         } else {
-          const mensagemErro = `Falha ao enviar WhatsApp: ${notificacao?.error || 'Erro desconhecido.'}`;
+          const mensagemErro = notificacao?.incerto
+            ? 'Perfil salvo. Envio ainda não confirmado. Confira o WhatsApp antes de repetir.'
+            : `Perfil salvo. Falha ao enviar WhatsApp: ${notificacao?.error || 'Erro desconhecido.'}`;
           setFeedback(el.feedbackEtiqueta, mensagemErro, 'error');
           window.alert(mensagemErro);
         }
-        const atualizado = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes`);
-        estado.etiquetaModal.payload = atualizado;
-        popularSelectEtiquetas(atualizado);
-        await carregarMatriz();
       } catch (error) {
         alertarErroEtiqueta(error);
       }
@@ -4493,8 +4583,11 @@
 
       try {
         if (confirmado) {
-          const salvo = await salvarPerfilEtiquetaModal({ silencioso: true });
-          if (!salvo) return;
+          if (!validarPerfilEtiqueta()) return;
+          if (!perfilEtiquetaSemAlteracoes()) {
+            const salvo = await salvarPerfilEtiquetaModal({ silencioso: true });
+            if (!salvo) return;
+          }
         } else if (!perfilSelecionadoEVinculadoAoPedido()) {
           const mensagem = 'O perfil selecionado ainda não está vinculado a este pedido.';
           window.alert(mensagem);
@@ -4502,14 +4595,13 @@
           return;
         }
 
-        await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes/confirmacao`, {
+        const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/etiqueta-volumes/confirmacao`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ confirmado })
         });
-
+        aplicarEtiquetaNoEstado(numeroPedido, data, { parcial: true });
         fecharModal(el.modalEtiquetaBackdrop, { forcar: true });
-        await carregarMatriz();
       } catch (error) {
         alertarErroEtiqueta(error);
       }
