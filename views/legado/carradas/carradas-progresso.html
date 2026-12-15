@@ -1839,7 +1839,9 @@
         pedidoNumero: null,
         payload: null,
         salvarPendente: null,
-        telefonesPendentes: []
+        telefonesPendentes: [],
+        consultaUltimaEntrega: 0,
+        consultandoUltimaEntrega: false
       },
       telefonePrincipalTransportadoraModal: {
         alvo: null
@@ -4572,8 +4574,11 @@
           pedidoNumero: numeroPedido,
           payload: pedido.fases?.LOCAL_ENTREGA || null,
           salvarPendente: null,
-          telefonesPendentes: []
+          telefonesPendentes: [],
+          consultaUltimaEntrega: 0,
+          consultandoUltimaEntrega: false
         };
+        bloquearSugestaoLocalEntrega(false);
 
         el.modalLocalEntregaTitulo.textContent = `Local de entrega • Pedido ${numeroPedido}`;
         el.modalLocalEntregaSubtitulo.textContent = `${formatarNomeClienteExibicao(pedido?.cliente?.nome || '-')} • ${formatarMoeda(pedido?.total || 0)}`;
@@ -4618,6 +4623,57 @@
         abrirModal(el.modalLocalEntregaBackdrop);
       } catch (error) {
         window.alert(error.message);
+      }
+    }
+
+    function bloquearSugestaoLocalEntrega(bloquear) {
+      estado.localEntregaModal.consultandoUltimaEntrega = bloquear;
+      el.selectRedespachoTransportadora.disabled = bloquear;
+      el.selectAgenciaRecebimento.disabled = bloquear;
+      el.btnLocalEntregaSalvar.disabled = bloquear;
+      el.btnLocalEntregaRemover.disabled = bloquear;
+    }
+
+    async function sugerirUltimaEntregaTransportadora() {
+      const modal = estado.localEntregaModal;
+      const transportadoraId = el.selectTransportadora.value;
+      const consulta = ++modal.consultaUltimaEntrega;
+      const consultaAtual = () => estado.localEntregaModal === modal
+        && modal.consultaUltimaEntrega === consulta
+        && el.selectTransportadora.value === transportadoraId
+        && el.modalLocalEntregaBackdrop.classList.contains('open');
+
+      // Nunca manter destinos de outra transportadora após trocar a seleção.
+      el.selectRedespachoTransportadora.value = '';
+      el.selectAgenciaRecebimento.value = '';
+      bloquearSugestaoLocalEntrega(Boolean(transportadoraId));
+      if (!transportadoraId) {
+        setFeedback(el.feedbackLocalEntrega, 'Defina a transportadora. Redespacho e Agência de Recebimento são opcionais.');
+        return;
+      }
+
+      setFeedback(el.feedbackLocalEntrega, 'Buscando a última entrega da transportadora...');
+      try {
+        const ultima = await request(`/api/legado/carradas-progresso/local-entrega/transportadoras/${encodeURIComponent(transportadoraId)}/ultima`, { cache: 'no-store' });
+        if (!consultaAtual()) return;
+        if (!ultima) {
+          setFeedback(el.feedbackLocalEntrega, 'Sem entrega anterior para esta transportadora. Selecione os destinos, se necessário.');
+          return;
+        }
+        // Somente selecionar registros que ainda constam nas opções do formulário.
+        const selecionar = (campo, id) => {
+          const valor = String(id ?? '');
+          campo.value = Array.from(campo.options).some(opcao => opcao.value === valor) ? valor : '';
+        };
+        selecionar(el.selectRedespachoTransportadora, ultima.redespachoTransportadoraId);
+        selecionar(el.selectAgenciaRecebimento, ultima.agenciaRecebimentoCodigo);
+        setFeedback(el.feedbackLocalEntrega, 'Dados da última entrega selecionados. Confira ou altere antes de salvar.', 'success');
+      } catch (error) {
+        if (consultaAtual()) {
+          setFeedback(el.feedbackLocalEntrega, 'Não foi possível consultar a última entrega. Selecione os destinos manualmente.', 'error');
+        }
+      } finally {
+        if (consultaAtual()) bloquearSugestaoLocalEntrega(false);
       }
     }
 
@@ -4836,7 +4892,7 @@
 
     async function salvarLocalEntregaModal(remover = false) {
       const numeroPedido = estado.localEntregaModal.pedidoNumero;
-      if (!numeroPedido) return;
+      if (!numeroPedido || estado.localEntregaModal.consultandoUltimaEntrega) return;
 
       const payload = {
         transportadoraId: remover ? '' : el.selectTransportadora.value,
@@ -5675,6 +5731,7 @@
     el.btnEtiquetaImpressaoImprimir.addEventListener('click', imprimirEtiquetasA4);
     el.btnEtiquetaImpressaoConfirmar.addEventListener('click', () => confirmarEtiquetaImpressao(true));
     el.btnEtiquetaImpressaoDesconfirmar.addEventListener('click', () => confirmarEtiquetaImpressao(false));
+    el.selectTransportadora.addEventListener('change', sugerirUltimaEntregaTransportadora);
     el.btnLocalEntregaPerguntar.addEventListener('click', perguntarRepeticaoLocalEntregaModal);
     el.btnLocalEntregaHistorico.addEventListener('click', exibirHistoricoLocalEntregaModal);
     el.btnLocalEntregaSalvar.addEventListener('click', () => salvarLocalEntregaModal(false));

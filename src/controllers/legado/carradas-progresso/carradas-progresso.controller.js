@@ -276,6 +276,15 @@ async function salvarLocalEntrega(req, res) {
   }
 }
 
+async function buscarUltimaEntregaTransportadora(req, res) {
+  try {
+    const data = await service.buscarUltimaEntregaTransportadora(req.params.transportadoraId);
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return responderErro(res, error, 'Erro ao buscar a última entrega da transportadora.');
+  }
+}
+
 async function buscarHistoricoLocalEntrega(req, res) {
   try {
     const data = await service.buscarHistoricoLocalEntrega({
@@ -337,6 +346,7 @@ module.exports = {
   confirmarEtiquetaVolumes,
   salvarLocalEntrega,
   buscarHistoricoLocalEntrega,
+  buscarUltimaEntregaTransportadora,
   perguntarRepeticaoLocalEntrega,
   enviarWhatsappCarradaLote
 };

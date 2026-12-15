@@ -3036,6 +3036,32 @@ function montarMensagemDestinoLocalEntrega({ pedido, numeroPedido, carrada, tele
 }
 
 // Consulta individual do mesmo vínculo exibido na matriz de Progresso.
+// Sugestão global por transportadora, baseada na última combinação realmente salva.
+async function buscarUltimaEntregaTransportadora(transportadoraId) {
+  const id = Number(transportadoraId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw criarErro('Transportadora inválida.', 400);
+  }
+  await garantirTabelasModulo();
+  const result = await pool.query(
+    `
+      SELECT redespacho_transportadora_id, agencia_recebimento_codigo
+      FROM carradas_pedidos_local_entrega
+      WHERE transportadora_id = $1
+      ORDER BY COALESCE(updated_at, created_at) DESC NULLS LAST,
+        codigo_carrada DESC, numero_pedido DESC
+      LIMIT 1
+    `,
+    [id]
+  );
+  const ultima = result.rows[0];
+  if (!ultima) return null;
+  return {
+    redespachoTransportadoraId: ultima.redespacho_transportadora_id ?? null,
+    agenciaRecebimentoCodigo: ultima.agencia_recebimento_codigo ?? null
+  };
+}
+
 async function buscarLocalEntregaPedido({ codigoCarrada, numeroPedido, idMestre }) {
   await garantirTabelasModulo();
   const codigo = parseCodigoCarrada(codigoCarrada);
@@ -3402,6 +3428,7 @@ module.exports = {
   enviarEtiquetaVolumes,
   confirmarEtiquetaVolumes,
   buscarLocalEntregaPedido,
+  buscarUltimaEntregaTransportadora,
   salvarLocalEntrega,
   buscarHistoricoLocalEntrega,
   perguntarRepeticaoLocalEntrega,

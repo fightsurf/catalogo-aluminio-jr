@@ -4,6 +4,7 @@ const controller = require('../../../controllers/legado/carradas-progresso/carra
 const router = express.Router();
 
 router.get('/resumo/lista', controller.buscarResumoListaCarradas);
+router.get('/local-entrega/transportadoras/:transportadoraId/ultima', controller.buscarUltimaEntregaTransportadora);
 router.get('/:codigo', controller.buscarMatriz);
 router.post('/:codigo/whatsapp/lote', controller.enviarWhatsappCarradaLote);
 router.post('/:codigo/pedidos/:numeroPedido/quantidade-volumes/calcular', controller.calcularQuantidadeVolumesPedido);
