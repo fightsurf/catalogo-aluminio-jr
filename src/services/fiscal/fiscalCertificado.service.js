@@ -154,8 +154,56 @@ function validarResposta(xml) {
   };
   try {
     parser.write(xml).close();
-    return !invalido && respostas === 1 && values.tpAmb === '2' && /^\d{3}$/.test(values.cStat || '');
-  } catch { return false; }
+    return !invalido && respostas === 1 && values.tpAmb === '2' && /^\d{3}$/.test(values.cStat || '') ? values.cStat : null;
+  } catch { return null; }
+}
+
+// Mapeamento estrito: jamais repassar a mensagem de exceção, stack, corpo
+// HTTP, conteúdo do PFX, segredo, IP ou informações da conexão.
+const ERROS_CONEXAO = {
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: ['SEFAZ_TLS_CADEIA', 'Cadeia TLS da SEFAZ incompleta ou não confiável no servidor.'],
+  UNABLE_TO_GET_ISSUER_CERT: ['SEFAZ_TLS_CADEIA', 'Certificado emissor da cadeia TLS da SEFAZ não encontrado.'],
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: ['SEFAZ_TLS_CADEIA', 'Certificado emissor da cadeia TLS da SEFAZ não encontrado na confiança local.'],
+  SELF_SIGNED_CERT_IN_CHAIN: ['SEFAZ_TLS_CADEIA', 'Cadeia TLS da SEFAZ contém certificado não confiável.'],
+  DEPTH_ZERO_SELF_SIGNED_CERT: ['SEFAZ_TLS_CADEIA', 'Certificado TLS da SEFAZ não é confiável.'],
+  CERT_UNTRUSTED: ['SEFAZ_TLS_CADEIA', 'Cadeia TLS da SEFAZ não é confiável para este uso.'],
+  CERT_SIGNATURE_FAILURE: ['SEFAZ_TLS_CADEIA', 'Falha na verificação da assinatura de um certificado da cadeia TLS.'],
+  ERR_SSL_CERTIFICATE_VERIFY_FAILED: ['SEFAZ_TLS_CADEIA', 'Falhou a verificação de certificado durante a conexão TLS.'],
+  ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE: ['SEFAZ_TLS_NEGOCIACAO', 'A negociação TLS não foi aceita pelo serviço remoto.'],
+  ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR: ['SEFAZ_TLS_NEGOCIACAO', 'O serviço remoto informou erro interno na negociação TLS.'],
+  ERR_SSL_WRONG_VERSION_NUMBER: ['SEFAZ_TLS_NEGOCIACAO', 'A negociação TLS retornou versão ou protocolo inválido.'],
+  ERR_SSL_NO_SHARED_CIPHER: ['SEFAZ_TLS_NEGOCIACAO', 'Não houve conjunto criptográfico em comum na negociação TLS.'],
+  CERT_HAS_EXPIRED: ['SEFAZ_TLS_VIGENCIA', 'Certificado na cadeia TLS da SEFAZ está vencido.'],
+  CERT_NOT_YET_VALID: ['SEFAZ_TLS_VIGENCIA', 'Certificado na cadeia TLS da SEFAZ ainda não está válido.'],
+  CERT_REVOKED: ['SEFAZ_TLS_REVOGADO', 'Certificado na cadeia TLS foi identificado como revogado.'],
+  ERR_TLS_CERT_ALTNAME_INVALID: ['SEFAZ_TLS_NOME', 'Identidade TLS da SEFAZ não corresponde ao domínio esperado.'],
+  ERR_SSL_TLSV1_ALERT_UNKNOWN_CA: ['SEFAZ_TLS_CLIENTE', 'A conexão TLS recebeu alerta de autoridade certificadora desconhecida.'],
+  ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE: ['SEFAZ_TLS_CLIENTE', 'A conexão TLS recebeu alerta de certificado rejeitado.'],
+  ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED: ['SEFAZ_TLS_CLIENTE', 'A conexão TLS recebeu alerta de certificado de cliente obrigatório.'],
+  ERR_SSL_SSLV3_ALERT_CERTIFICATE_EXPIRED: ['SEFAZ_TLS_CLIENTE', 'A conexão TLS recebeu alerta de certificado vencido.'],
+  ERR_SSL_TLSV1_ALERT_CERTIFICATE_EXPIRED: ['SEFAZ_TLS_CLIENTE', 'A conexão TLS recebeu alerta de certificado vencido.'],
+  ERR_SSL_SSLV3_ALERT_CERTIFICATE_REVOKED: ['SEFAZ_TLS_CLIENTE', 'A conexão TLS recebeu alerta de certificado revogado.'],
+  ERR_OSSL_EVP_UNSUPPORTED: ['SEFAZ_TLS_PFX', 'O runtime TLS não suporta um algoritmo do PFX ou da conexão.'],
+  ERR_OSSL_PKCS12_MAC_VERIFY_FAILURE: ['SEFAZ_TLS_PFX', 'O runtime TLS não conseguiu verificar o PFX.'],
+  ENOTFOUND: ['SEFAZ_DNS', 'O servidor não conseguiu localizar o domínio oficial da SEFAZ.'],
+  EAI_AGAIN: ['SEFAZ_DNS', 'Falha temporária na resolução DNS da SEFAZ.'],
+  ECONNREFUSED: ['SEFAZ_CONEXAO', 'A conexão com a SEFAZ foi recusada.'],
+  ECONNRESET: ['SEFAZ_CONEXAO', 'A conexão com a SEFAZ foi encerrada inesperadamente.'],
+  ETIMEDOUT: ['SEFAZ_TIMEOUT', 'Tempo limite de conexão com a SEFAZ.'],
+  EHOSTUNREACH: ['SEFAZ_CONEXAO', 'Servidor SEFAZ inacessível pela rede.'],
+  ENETUNREACH: ['SEFAZ_CONEXAO', 'Rede para a SEFAZ inacessível.'],
+};
+function erroConexao(e) {
+  const code = typeof e?.code === 'string' ? e.code : '';
+  const info = Object.hasOwn(ERROS_CONEXAO, code) ? ERROS_CONEXAO[code] : null;
+  if (info) return erro(info[0], info[1] + ' (' + code + ')', 502);
+  // Alguns erros OpenSSL em Node têm mensagem sem código estável. Somente
+  // reconhecemos expressões conhecidas; nunca ecoamos o conteúdo recebido.
+  const mensagem = typeof e?.message === 'string' ? e.message : '';
+  if (/mac verify failure|unsupported.*(pkcs12|algorithm)|PKCS12 routines/i.test(mensagem)) {
+    return erro('SEFAZ_TLS_PFX', 'O runtime TLS não conseguiu carregar o PFX para a conexão.', 502);
+  }
+  return erro('SEFAZ_CONEXAO_DESCONHECIDA', 'Falha não classificada na conexão segura com a SEFAZ. A emissão continua bloqueada.', 502);
 }
 
 // Transporte exclusivo para consulta de status. Sem URL fornecida pelo usuário,
@@ -167,35 +215,56 @@ function enviarStatus(req) {
   return new Promise((resolve, reject) => {
     const body = Buffer.from(req.xml, 'utf8');
     let fim = false, timer;
-    const fail = () => {
+    const fail = (diagnostico) => {
       if (fim) return;
       fim = true; clearTimeout(timer);
-      reject(erro('SEFAZ_INDISPONIVEL', 'Não foi possível consultar a SEFAZ de homologação com TLS válido. Confira a conexão e tente novamente.', 502));
+      reject(diagnostico || erro('SEFAZ_CONEXAO_DESCONHECIDA', 'Falha não classificada na conexão segura com a SEFAZ.', 502));
     };
-    const request = https.request(URL_HOMOLOGACAO, {
-      method: 'POST', pfx: req.pfx, passphrase: req.password,
-      rejectUnauthorized: true, minVersion: 'TLSv1.2', agent: false,
-      headers: { 'Content-Type': 'application/soap+xml; charset=UTF-8; action="' + req.soapAction + '"',
-        'SOAPAction': req.soapAction, 'Content-Length': body.length },
-    }, res => {
-      const partes = []; let total = 0;
-      res.on('error', fail); res.on('aborted', fail);
-      res.on('data', c => {
-        total += c.length;
-        if (total > MAX_RESPOSTA) { fail(); res.destroy(); request.destroy(); }
-        else if (!fim) partes.push(c);
+    let request;
+    try {
+      request = https.request(URL_HOMOLOGACAO, {
+        method: 'POST', pfx: req.pfx, passphrase: req.password,
+        rejectUnauthorized: true, minVersion: 'TLSv1.2', agent: false,
+        headers: { 'Content-Type': 'application/soap+xml; charset=UTF-8; action="' + req.soapAction + '"',
+          'SOAPAction': req.soapAction, 'Content-Length': body.length },
+      }, res => {
+        const partes = []; let total = 0;
+        res.on('error', e => fail(erroConexao(e)));
+        res.on('aborted', () => fail(erro('SEFAZ_RESPOSTA_INTERROMPIDA', 'A SEFAZ interrompeu a resposta.', 502)));
+        res.on('data', c => {
+          total += c.length;
+          if (total > MAX_RESPOSTA) {
+            fail(erro('SEFAZ_RESPOSTA_GRANDE', 'A resposta da SEFAZ excedeu o limite permitido.', 502));
+            res.destroy(); request.destroy();
+          } else if (!fim) partes.push(c);
+        });
+        res.on('end', () => {
+          if (fim) return;
+          const status = Number.isInteger(res.statusCode) && res.statusCode >= 100 && res.statusCode <= 599 ? res.statusCode : null;
+          if (status !== 200) return fail(erro('SEFAZ_HTTP', status === null ? 'Resposta HTTP inválida da SEFAZ.' :
+            'A SEFAZ respondeu HTTP ' + status + ' em homologação. O conteúdo da resposta não será exibido.', 502));
+          const xml = Buffer.concat(partes).toString('utf8');
+          // Impede confundir ambiente ou resposta de outro serviço.
+          const cStat = validarResposta(xml);
+          if (!cStat) return fail(erro('SEFAZ_RESPOSTA_INVALIDA', 'A SEFAZ respondeu HTTP 200, mas o XML de status em homologação não passou na validação.', 502));
+          // Entrega à biblioteca somente o status efetivamente validado. Aceita
+          // prefixos XML e não confunde outro cStat fora de retConsStatServ.
+          const respostaValidada = '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body>' +
+            '<retConsStatServ xmlns="http://www.portalfiscal.inf.br/nfe"><tpAmb>2</tpAmb><cStat>' + cStat +
+            '</cStat></retConsStatServ></soap:Body></soap:Envelope>';
+          fim = true; clearTimeout(timer); resolve({ xml: respostaValidada, statusCode: 200 });
+        });
       });
-      res.on('end', () => {
-        if (fim) return;
-        const xml = Buffer.concat(partes).toString('utf8');
-        // Impede confundir ambiente ou resposta de outro serviço.
-        if (res.statusCode !== 200 || !validarResposta(xml)) return fail();
-        fim = true; clearTimeout(timer); resolve({ xml, statusCode: 200 });
-      });
-    });
-    request.on('error', fail);
-    timer = setTimeout(() => { fail(); request.destroy(); }, 12000);
-    request.end(body);
+      request.on('error', e => fail(erroConexao(e)));
+      timer = setTimeout(() => {
+        fail(erro('SEFAZ_TIMEOUT', 'Tempo limite de 12 segundos na consulta à SEFAZ.', 502));
+        request.destroy();
+      }, 12000);
+      request.end(body);
+    } catch (e) {
+      fail(erroConexao(e));
+      request?.destroy();
+    }
   });
 }
 

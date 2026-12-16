@@ -36,7 +36,10 @@
     }
     const res = await fetch(base + sufixo, opts);
     const resp = await res.json();
-    if (!res.ok || !resp.ok) throw new Error(resp.erro || 'Não foi possível concluir o diagnóstico.');
+    if (!res.ok || !resp.ok) {
+      const codigo = typeof resp.codigo === 'string' && /^[A-Z_]{3,64}$/.test(resp.codigo) ? ' [' + resp.codigo + ']' : '';
+      throw new Error((resp.erro || 'Não foi possível concluir o diagnóstico.') + codigo);
+    }
     return resp;
   }
   async function executar(acao = '') {
