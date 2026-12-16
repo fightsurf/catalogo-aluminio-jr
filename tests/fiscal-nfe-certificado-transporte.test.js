@@ -3,6 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const https = require('node:https');
 const { EventEmitter } = require('node:events');
+const { X509Certificate } = require('node:crypto');
+const { FINGERPRINTS } = require('../src/services/fiscal/fiscalSefazTrust');
 const { enviarStatus, URL_HOMOLOGACAO } = require('../src/services/fiscal/fiscalCertificado.service');
 const req = {
   url: URL_HOMOLOGACAO,
@@ -38,6 +40,10 @@ test('transporte exige TLS válido, limita resposta e rejeita redirecionamento, 
   });
   assert.equal((await enviarStatus(req)).statusCode, 200);
   assert.equal(opcoes.rejectUnauthorized, true);
+  assert.equal(opcoes.allowPartialTrustChain, false);
+  const fingerprints = opcoes.ca.map(pem => new X509Certificate(pem).fingerprint256.replace(/:/g, ''));
+  assert.ok(FINGERPRINTS.every(f => fingerprints.includes(f)));
+  assert.equal(opcoes.checkServerIdentity, undefined); // validação de hostname padrão do Node
   assert.equal(opcoes.minVersion, 'TLSv1.2');
   assert.equal(opcoes.agent, false);
   assert.equal(opcoes.method, 'POST');

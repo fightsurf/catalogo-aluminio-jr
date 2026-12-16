@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const { X509Certificate, createPrivateKey, randomBytes, sign, verify } = require('node:crypto');
 const https = require('node:https');
 const sax = require('sax');
+const { cadeiaSefaz } = require('./fiscalSefazTrust');
 const { getSefazUrl, StatusServicoUseCase } = require('@brasil-fiscal/nfe');
 
 const ARQUIVO = '/etc/secrets/fiscal-a1.pfx.b64';
@@ -220,10 +221,14 @@ function enviarStatus(req) {
       fim = true; clearTimeout(timer);
       reject(diagnostico || erro('SEFAZ_CONEXAO_DESCONHECIDA', 'Falha não classificada na conexão segura com a SEFAZ.', 502));
     };
+    let ca;
+    try { ca = cadeiaSefaz(); }
+    catch { return fail(erro('SEFAZ_CA_CONFIGURACAO', 'Não foi possível confirmar a integridade dos certificados públicos da SVRS no servidor.', 502)); }
     let request;
     try {
       request = https.request(URL_HOMOLOGACAO, {
         method: 'POST', pfx: req.pfx, passphrase: req.password,
+        ca, allowPartialTrustChain: false,
         rejectUnauthorized: true, minVersion: 'TLSv1.2', agent: false,
         headers: { 'Content-Type': 'application/soap+xml; charset=UTF-8; action="' + req.soapAction + '"',
           'SOAPAction': req.soapAction, 'Content-Length': body.length },
