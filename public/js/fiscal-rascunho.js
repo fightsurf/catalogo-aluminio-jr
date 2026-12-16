@@ -10,6 +10,98 @@
   const resumo = $('rascunhoResumo'), itens = $('rascunhoItens'), pendencias = $('rascunhoPendencias');
   const api = '/api/fiscal/nfe/rascunho/pedidos';
   let encontrados = [], versao = 0, controller = null;
+  const teste = $('xmlTesteSecao'), testeForm = $('xmlTesteForm'), testeMsg = $('xmlTesteMensagem');
+  const testeDados = $('xmlTesteDados'), testeBaixar = $('xmlTesteBaixar'), testeGerar = $('xmlTesteGerar');
+  let testeSnapshot = null, testeXml = null, testeController = null, testeVersao = 0;
+  function limparXml() {
+    testeVersao++; testeController?.abort(); testeController = null; testeXml = null;
+    if (!teste) return;
+    testeDados.hidden = true; testeDados.replaceChildren(); testeBaixar.hidden = true; testeGerar.disabled = false;
+    testeMsg.hidden = true; testeMsg.textContent = '';
+  }
+  function msgXml(texto, erro = false) {
+    testeMsg.hidden = false; testeMsg.textContent = texto; testeMsg.className = 'message' + (erro ? ' error' : '');
+  }
+  function campoTeste(container, nome, label, { options, pattern, max = 60, placeholder, required = true } = {}) {
+    const wrapper = el('label', label);
+    const input = el(options ? 'select' : 'input');
+    input.name = nome; input.required = required;
+    if (options) {
+      const vazio = el('option', 'Selecione'); vazio.value = ''; input.append(vazio);
+      for (const [v,t] of options) { const opt = el('option', t); opt.value = v; input.append(opt); }
+    } else { input.type = 'text'; input.maxLength = max; if (pattern) input.pattern = pattern; if (placeholder) input.placeholder = placeholder; }
+    wrapper.append(input); container.append(wrapper);
+    return input;
+  }
+  function prepararXml(d) {
+    if (!teste) return;
+    limparXml(); testeSnapshot = null; teste.hidden = true;
+    if (!d.revisaoXml) return;
+    teste.hidden = false;
+    const destinatario = $('xmlTesteDest'), linhas = $('xmlTesteItens'), cond = $('xmlTesteCondicoes');
+    destinatario.replaceChildren(); linhas.replaceChildren(); cond.replaceChildren(); $('xmlTesteConfirmar').checked = false;
+    const apto = d.emitente?.crt === '1' && d.totais.conciliado && d.pedido.situacao &&
+      d.pedido.cliente.codigoMunicipio && d.operacao && d.itens.length <= 100 &&
+      d.itens.every(i => i.status === 'pendente_revisao' && i.perfil && i.subtotal === i.subtotalCalculado);
+    testeForm.hidden = !apto;
+    if (!apto) { msgXml('Revise a situação, o regime, o município, os vínculos e os subtotais antes de gerar o XML.', true); return; }
+    testeSnapshot = d;
+    campoTeste(destinatario,'documento','CPF/CNPJ (somente números)',{pattern:'[0-9]{11}|[0-9]{14}',max:14});
+    const indicador = campoTeste(destinatario,'indicadorIE','Indicador de IE',{options:[['1','Contribuinte com IE'],['2','Contribuinte isento'],['9','Não contribuinte']]});
+    const ie = campoTeste(destinatario,'ie','Inscrição estadual (se contribuinte)',{pattern:'[0-9]{2,14}',max:14,required:false});
+    ie.disabled = true; indicador.addEventListener('change',()=>{ie.required = indicador.value === '1'; ie.disabled = !ie.required; if (!ie.required) ie.value = '';});
+    campoTeste(destinatario,'logradouro','Logradouro'); campoTeste(destinatario,'numero','Número'); campoTeste(destinatario,'bairro','Bairro');
+    campoTeste(destinatario,'cep','CEP (somente números)',{pattern:'[0-9]{8}',max:8});
+    for (const i of d.itens) {
+      const card = el('article',null,'fiscal-pedido-item'), grid = el('div',null,'fiscal-form-grid');
+      card.append(el('h4',i.linha + '. ' + valor(i.descricao)),grid); linhas.append(card);
+      campoTeste(grid,'ncm_'+i.linha,'NCM',{pattern:'[0-9]{8}',max:8,placeholder:i.perfil.ncm ? 'Observado: '+i.perfil.ncm : ''});
+      campoTeste(grid,'cfop_'+i.linha,'CFOP',{options:d.operacao==='interna' ? [['5101','5101 · produção própria'],['5102','5102 · revenda']] : [['6101','6101 · produção própria'],['6102','6102 · revenda'],['6107','6107 · produção própria para não contribuinte'],['6108','6108 · revenda para não contribuinte']]});
+      campoTeste(grid,'origem_'+i.linha,'Origem',{options:[['0','0 · Nacional'],['1','1 · Estrangeira, importação direta'],['2','2 · Estrangeira, mercado interno'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7'],['8','8']]});
+      campoTeste(grid,'unidade_'+i.linha,'Unidade comercial/tributável',{pattern:'[A-Za-z0-9]{1,6}',max:6,placeholder:i.perfil.unidade ? 'Observada: '+i.perfil.unidade : ''});
+    }
+    campoTeste(cond,'consumidorFinal','Consumidor final',{options:[['0','Não'],['1','Sim']]});
+    campoTeste(cond,'presenca','Presença do comprador',{options:[['0','Não se aplica'],['1','Presencial'],['2','Internet'],['3','Telefone'],['5','Fora do estabelecimento'],['9','Outros']]});
+    campoTeste(cond,'frete','Modalidade de frete (sem valor cobrado)',{options:[['0','Emitente'],['1','Destinatário'],['2','Terceiros'],['3','Próprio emitente'],['4','Próprio destinatário'],['9','Sem transporte']]});
+    campoTeste(cond,'pagamento','Pagamento',{options:[['01','Dinheiro'],['14','Duplicata mercantil'],['15','Boleto']]});
+    campoTeste(cond,'prazo','Prazo',{options:[['0','À vista'],['1','A prazo']]});
+  }
+  if (testeForm) {
+    testeForm.addEventListener('input', limparXml);
+    testeForm.addEventListener('change', limparXml);
+    testeForm.addEventListener('submit', async e => {
+      e.preventDefault(); if (!testeSnapshot || !testeForm.reportValidity()) return;
+      limparXml();
+      const d = testeSnapshot, formData = new FormData(testeForm), get = k => String(formData.get(k) || '').trim();
+      const body = { revisaoXml:d.revisaoXml, confirmado:$('xmlTesteConfirmar').checked,
+        destinatario:Object.fromEntries(['documento','indicadorIE','ie','logradouro','numero','bairro','cep'].map(k=>[k,get(k)])),
+        itens:d.itens.map(i=>({linha:i.linha,...Object.fromEntries(['ncm','cfop','origem','unidade'].map(k=>[k,get(k+'_'+i.linha)]))})),
+        ...Object.fromEntries(['consumidorFinal','presenca','frete','pagamento','prazo'].map(k=>[k,get(k)])) };
+      const ctrl = new AbortController(), seq = testeVersao; testeController = ctrl; testeGerar.disabled = true;
+      msgXml('Gerando, assinando e validando o XML localmente…');
+      try {
+        const resp = await fetch(api+'/'+encodeURIComponent(d.pedido.id)+'/xml-homologacao?numero='+encodeURIComponent(d.pedido.numero),
+          {method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Accept:'application/json','X-Fiscal-Request':'1'},body:JSON.stringify(body),signal:ctrl.signal});
+        const data = await resp.json();
+        if (seq !== testeVersao) return;
+        const r = data.resultado;
+        if (!resp.ok || !data.ok) throw new Error(data.erro || 'Não foi possível gerar o XML.');
+        if (r?.ambiente !== '2' || r.autorizado !== false || r.transmitido !== false || !r.xsdValidado ||
+            !r.assinaturaVerificada || r.emissaoHabilitada !== false || typeof r.xml !== 'string' || !/^\d{44}$/.test(r.chave)) throw new Error('Resultado de teste inválido.');
+        testeXml = r; campos(testeDados,[['Chave de teste',r.chave],['Série / número (não consumidos)',r.serie+' / '+r.numero],
+          ['XSD oficial',r.schema+' · válido'],['Assinatura local','Verificada'],['Autorização','Não transmitido / não autorizado']]);
+        testeDados.hidden = false; testeBaixar.hidden = false;
+        msgXml('XML de homologação assinado e validado. Nenhuma NF-e foi transmitida ou autorizada.');
+      } catch (e) { if (seq === testeVersao && e.name !== 'AbortError') msgXml(e.message,true); }
+      finally { if (seq === testeVersao) { testeController = null; testeGerar.disabled = false; } }
+    });
+    testeBaixar.addEventListener('click', () => {
+      if (!testeXml) return;
+      const url = URL.createObjectURL(new Blob([testeXml.xml],{type:'application/xml;charset=utf-8'}));
+      const a = el('a'); a.href = url; a.download = 'homologacao-sem-autorizacao-'+testeXml.chave+'.xml';
+      document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
+  }
 
   function el(tipo, texto, classe) {
     const node = document.createElement(tipo);
@@ -36,6 +128,7 @@
   }
   function limparResultado() {
     resultado.hidden = true;
+    limparXml(); testeSnapshot = null; if (teste) { teste.hidden = true; testeForm.reset(); }
     resumo.replaceChildren(); itens.replaceChildren(); pendencias.replaceChildren();
   }
   function invalidar() {
@@ -105,6 +198,7 @@
       itens.append(art);
     }
     for (const p of d.pendencias) pendencias.append(el('li', p.mensagem));
+    prepararXml(d);
     resultado.hidden = false;
   }
 

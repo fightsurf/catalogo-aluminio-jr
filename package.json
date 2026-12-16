@@ -21,7 +21,9 @@
     "@bryllim/workout-guide": "1.0.0",
     "cheerio": "1.0.0",
     "sax": "1.6.1",
-    "@brasil-fiscal/nfe": "2.0.9"
+    "@brasil-fiscal/nfe": "2.0.9",
+    "xmllint-wasm": "5.2.0",
+    "xml-crypto": "6.4.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14",

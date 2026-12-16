@@ -28,7 +28,7 @@
         <span class="pill">Homologação · ambiente de testes</span>
       </div>
       <p>Cadastre a empresa e relacione os produtos das notas ao cadastro do sistema.</p>
-      <p class="hint">A emissão ainda está indisponível. O certificado A1 pode ser diagnosticado na seção Certificado digital.</p>
+      <p class="hint">A emissão ainda está indisponível. Use a prévia por pedido para o ensaio de XML assinado, sem transmissão.</p>
       <div id="preparacaoMensagem" class="message" role="status" aria-live="polite" hidden></div>
       <ul id="preparacaoPendencias" class="checks preparation-checks"></ul>
       <div class="actions"><button id="recarregarPreparacao" class="button secondary" type="button">Recarregar dados salvos</button></div>
@@ -44,7 +44,7 @@
         <button id="certificadoValidar" class="button primary" type="button" disabled>Validar certificado</button>
         <button id="certificadoSefaz" class="button secondary" type="button" disabled>Consultar status da SEFAZ</button>
       </div>
-      <p class="hint">O teste de assinatura usa dados aleatórios, sem gerar ou assinar NF-e. A consulta usa somente o serviço de status da Paraíba em homologação. A assinatura local não verifica cadeia de certificação nem revogação.</p>
+      <p class="hint">O diagnóstico de assinatura usa dados aleatórios, sem gerar ou assinar NF-e. A consulta usa somente o serviço de status da Paraíba em homologação. A assinatura local não verifica cadeia de certificação nem revogação.</p>
     </section>
 
     <section class="card" aria-labelledby="rascunhoTitulo">
@@ -75,6 +75,25 @@
         <div id="rascunhoItens" class="fiscal-pedido-itens"></div>
         <h3 class="form-subtitle">Pendências antes da emissão</h3>
         <ul id="rascunhoPendencias" class="checks"></ul>
+        <section aria-labelledby="xmlTesteTitulo" id="xmlTesteSecao" hidden>
+          <h3 class="form-subtitle" id="xmlTesteTitulo">XML assinado de homologação</h3>
+          <p class="hint">Ensaio técnico local: sem autorização, sem transmissão, sem consumir a numeração. Não use este arquivo para circulação de mercadorias ou escrituração.</p>
+          <p id="xmlTesteMensagem" class="message" role="status" aria-live="polite" hidden></p>
+          <form id="xmlTesteForm">
+            <h4>Destinatário</h4>
+            <p class="hint">Município e UF vêm do pedido; confira o endereço fiscal. O nome no XML será o texto obrigatório de homologação.</p>
+            <div class="fiscal-form-grid" id="xmlTesteDest"></div>
+            <h4>Classificação de cada item para o ensaio</h4>
+            <div id="xmlTesteItens" class="fiscal-pedido-itens"></div>
+            <h4>Condições simuladas da venda</h4>
+            <div id="xmlTesteCondicoes" class="fiscal-form-grid"></div>
+            <p class="message">Cenário limitado: CRT 1 e IBS/CBS no Simples, CSOSN 102, IPI 99, PIS/COFINS 49 com valores zerados, sem IBS/CBS, sem GTIN, sem substituição tributária, sem descontos, acréscimos, frete cobrado ou intermediador. Não representa aprovação tributária.</p>
+            <label><input type="checkbox" id="xmlTesteConfirmar" required> Confirmo que os dados e o cenário são para teste técnico, sem valor fiscal e sem transmissão.</label>
+            <div class="actions"><button type="submit" class="button primary" id="xmlTesteGerar">Gerar XML, assinar e validar</button></div>
+          </form>
+          <dl id="xmlTesteDados" class="data-grid" hidden></dl>
+          <div class="actions"><button type="button" class="button secondary" id="xmlTesteBaixar" hidden>Baixar XML de teste assinado</button></div>
+        </section>
       </div>
     </section>
 

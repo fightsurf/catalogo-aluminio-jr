@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { FiscalPreparacaoError } = require('./fiscalPreparacao.validator');
 const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
 const MAX_ITENS = 2000;
@@ -115,7 +116,7 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
     { codigo: 'CLIENTE_FISCAL', mensagem: 'Conferir razão social, CPF/CNPJ, inscrição estadual, indicador de IE e endereço fiscal completo do destinatário. O pedido não confirma esses campos.' },
     { codigo: 'CONDICOES_FISCAIS', mensagem: 'Revisar finalidade, contribuinte/consumidor final, frete, descontos, pagamento e eventuais tributos. O total comercial não é o valor fiscal aprovado.' },
     { codigo: 'REVISAO_TRIBUTARIA', mensagem: 'Revisar os perfis observados e aprovar as regras para esta operação, regime e vigência. Nenhum imposto foi calculado.' },
-    { codigo: 'EMISSAO_BLOQUEADA', mensagem: 'Prévia somente para conferência. Sem número fiscal, XML, uso de certificado, transmissão ou gravação de NF-e neste rascunho.' },
+    { codigo: 'EMISSAO_BLOQUEADA', mensagem: 'Esta prévia é somente para conferência. O ensaio de XML abaixo não reserva número, transmite ou grava NF-e.' },
   ];
   for (const p of (preparacao?.pendencias || [])) {
     // Alertas existentes de cadastro; evita duplicar o aviso genérico de emissão.
@@ -206,7 +207,7 @@ function criarServico({ bridge, obterPreparacao, municipiosDaUf } = {}) {
     if (resultados.length > MAX_RESULTADOS) throw erro('Há muitos pedidos com este número. Revise a origem.', 409, 'PEDIDO_AMBIGUO');
     return resultados;
   }
-  async function gerar(id, numero) {
+  async function gerarContexto(id, numero) {
     const idValido = chaveNumerica(numeroValido(id, 'identificador do pedido'));
     const numeroEsperado = chaveNumerica(numeroValido(numero));
     const resposta = await consultar('/api/legado/pedidos/' + idValido + '/detalhe');
@@ -217,8 +218,11 @@ function criarServico({ bridge, obterPreparacao, municipiosDaUf } = {}) {
     }
     if (pedido.cancelado) throw erro('Pedido cancelado não pode gerar rascunho fiscal.', 409, 'PEDIDO_CANCELADO');
     const preparacao = await obterPreparacao();
-    return criarRascunho({ pedidoBruto: resposta.data, preparacao, municipiosDaUf });
+    const rascunho = criarRascunho({ pedidoBruto: resposta.data, preparacao, municipiosDaUf });
+    const emitente = preparacao?.emitente?.dados;
+    rascunho.revisaoXml = createHash('sha256').update(JSON.stringify({ rascunho, emitente })).digest('hex');
+    return { rascunho, emitente };
   }
-  return { pesquisar, gerar };
+  return { pesquisar, gerar: async (id, numero) => (await gerarContexto(id, numero)).rascunho, gerarContexto };
 }
 module.exports = { criarServico, criarRascunho, decimal, formatar, multiplicarCentavos };
