@@ -283,7 +283,7 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
     return { configurado: arquivoPresente && senhaPresente, arquivoPresente, senhaPresente,
       ambiente: 'homologacao', emissaoHabilitada: false };
   }
-  async function executar(consultarSefaz = false) {
+  async function executar(consultarSefaz = false, assinar = null) {
     const config = await configuracao();
     if (!config.configurado) throw erro('CERTIFICADO_AUSENTE', 'Configure o arquivo secreto e a senha do A1 no Render.', 409);
     const emitente = await obterEmitente();
@@ -315,6 +315,22 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
       const resultado = { ...config, cnpjConfere: true, senhaValida: true, assinaturaLocal: true,
         validoDe: inicio.toISOString(), validoAte: vencimento.toISOString(), diasParaVencer: Math.floor((vencimento - instante) / DIA),
         validadoEm: instante.toISOString(), cadeiaRevogacaoVerificada: false, sefaz: null };
+      if (assinar) {
+        // Entrada exclusivamente do gerador local. Nunca assina XML enviado pelo navegador.
+        if (assinar.cnpj !== emitente.cnpj ||
+            !/^<\?xml version="1\.0" encoding="UTF-8"\?><NFe xmlns="http:\/\/www\.portalfiscal\.inf\.br\/nfe"><infNFe versao="4\.00" Id="NFe\d{44}">/.test(assinar.xml) ||
+            !/<ide>[\s\S]*?<mod>55<\/mod>[\s\S]*?<tpAmb>2<\/tpAmb>[\s\S]*?<\/ide>/.test(assinar.xml) ||
+            !assinar.xml.includes('<emit><CNPJ>' + cnpj + '</CNPJ>') ||
+            /<Signature\b|<protNFe\b|<!DOCTYPE|<!ENTITY/.test(assinar.xml)) {
+          throw erro('XML_BLOQUEADO', 'Somente XML local de homologação do emitente pode ser assinado.');
+        }
+        try {
+          const assinatura = require('./fiscalXmlAssinatura');
+          const xml = assinatura.assinar(assinar.xml, key, cert.toString());
+          if (!assinatura.verificar(xml, cert.toString())) throw new Error('Assinatura inválida');
+          return xml;
+        } catch { throw erro('XML_ASSINATURA', 'Não foi possível assinar e verificar o XML localmente.'); }
+      }
       if (!consultarSefaz) return resultado;
       if (getSefazUrl('PB', 'homologacao', 'NFeStatusServico') !== URL_HOMOLOGACAO) throw erro('CONSULTA_BLOQUEADA', 'Endereço de homologação não coincide com o autorizado.');
       try {
@@ -331,6 +347,6 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
       return resultado;
     } finally { pfx?.fill(0); }
   }
-  return { configuracao, validar: () => executar(), consultarSefaz: () => executar(true) };
+  return { configuracao, validar: () => executar(), consultarSefaz: () => executar(true), assinarXmlHomologacao: (xml, cnpj) => executar(false, { xml, cnpj }) };
 }
 module.exports = { criarServico, CertificadoError, cnpjDoCertificado, enviarStatus, ARQUIVO, SENHA, URL_HOMOLOGACAO };
