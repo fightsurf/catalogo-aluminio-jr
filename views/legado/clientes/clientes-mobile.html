@@ -31,7 +31,7 @@
     .meta { color: #4b5563; font-size: 13px; }
     .vazio { padding: 14px; border: 1px dashed #d1d5db; border-radius: 14px; background: #fff; color: #6b7280; text-align: center; }
   </style>
-  <link rel="stylesheet" href="/css/cliente-fiscal.css" />
+  <link rel="stylesheet" href="/css/cliente-fiscal.css?v=20261217-modal" />
 </head>
 <body>
   <main class="page">
@@ -65,9 +65,9 @@
         <option value="true">Ativo</option>
         <option value="false">Inativo</option>
       </select>
-      <section id="clienteFiscal" aria-label="Dados fiscais"></section>
       <div class="acoes">
         <button id="btnSalvar" type="button">Salvar</button>
+        <button id="btnAbrirClienteFiscal" type="button" class="sec" aria-haspopup="dialog" aria-controls="clienteFiscal">Dados fiscais para NFE</button>
         <button id="btnNovo" type="button" class="sec">Novo</button>
       </div>
     </section>
@@ -83,7 +83,8 @@
     <section id="lista" class="lista"></section>
   </main>
 
-  <script src="/js/cliente-fiscal.js"></script>
+  <dialog id="clienteFiscal" aria-labelledby="cf-titulo"></dialog>
+  <script src="/js/cliente-fiscal.js?v=20261217-modal"></script>
   <script>
     const mensagem = document.getElementById('mensagem');
     const tituloForm = document.getElementById('tituloForm');
