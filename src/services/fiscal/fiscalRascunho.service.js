@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { FiscalPreparacaoError } = require('./fiscalPreparacao.validator');
+const { validarDados, CAMPOS } = require('./fiscalClientes.service');
 const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
 const MAX_ITENS = 2000;
 const MAX_RESULTADOS = 30;
@@ -97,7 +98,20 @@ function perfilObservado(v) {
     cClassTrib: texto(p.cClassTribObservada, 6), dataEmissao: texto(p.dataEmissaoObservada, 35)
   };
 }
-function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
+function prepararDestinatarioFiscal(cadastro, municipiosDaUf) {
+  if (!cadastro) return { status: 'ausente' };
+  let dados;
+  try { dados = validarDados(cadastro.dados, municipiosDaUf); }
+  catch { return { status: 'incompleto', versao: cadastro.versao, pendencias: ['Dados fiscais inválidos. Confira o cadastro do cliente.'] }; }
+  const obrigatorios = ['documento','razaoSocial','indicadorIE','logradouro','numero','bairro','cep','municipio','uf','codigoMunicipio'];
+  if (dados.indicadorIE === '1') obrigatorios.push('ie');
+  const pendencias = obrigatorios.filter(k => !dados[k]).map(k => 'Informe '+CAMPOS[k][0]+'.');
+  if (dados.documento && !/^\d{11}$|^\d{14}$/.test(dados.documento)) pendencias.push('O ensaio ainda não suporta documento alfanumérico.');
+  for (const k of ['logradouro','bairro','municipio']) if (dados[k] && dados[k].length < 2) pendencias.push('Confira '+CAMPOS[k][0]+'.');
+  if (dados.emailNfe && dados.emailNfe.length > 60) pendencias.push('O e-mail da NF-e deve ter até 60 caracteres.');
+  return { status: pendencias.length ? 'incompleto' : 'disponivel', versao: cadastro.versao, dados, pendencias };
+}
+function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf, destinatarioFiscal }) {
   const pedido = resumirPedido(pedidoBruto);
   if (pedido.cancelado) throw erro('Pedido cancelado não pode gerar rascunho fiscal.', 409, 'PEDIDO_CANCELADO');
   if (!Array.isArray(pedidoBruto.itens) || !pedidoBruto.itens.length) {
@@ -107,13 +121,18 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
   const e = preparacao?.emitente;
   const dados = e?.dados || {};
   const origem = uf(dados.endereco?.uf);
-  const destino = pedido.cliente.uf;
+  const ufComercial = pedido.cliente.uf;
   const municipioNome = nomeNormalizado(pedido.cliente.cidade);
-  const municipios = destino && municipioNome
-    ? municipiosDaUf(destino).filter(m => nomeNormalizado(m.nome) === municipioNome) : [];
+  const municipios = ufComercial && municipioNome
+    ? municipiosDaUf(ufComercial).filter(m => nomeNormalizado(m.nome) === municipioNome) : [];
   pedido.cliente.codigoMunicipio = municipios.length === 1 ? municipios[0].codigo : null;
+  const enderecoFiscal = destinatarioFiscal?.dados;
+  // A cidade do pedido é comercial: nunca é a fonte do endereço do XML.
+  // Sem a dependência fiscal, a função pura ainda permite conferir o pedido comercial.
+  const destino = destinatarioFiscal === undefined ? ufComercial
+    : enderecoFiscal?.codigoMunicipio ? uf(enderecoFiscal.uf) : null;
   const pendencias = [
-    { codigo: 'CLIENTE_FISCAL', mensagem: 'Conferir razão social, CPF/CNPJ, inscrição estadual, indicador de IE e endereço fiscal completo do destinatário. O pedido não confirma esses campos.' },
+    { codigo: 'CLIENTE_FISCAL', mensagem: 'Conferir os dados fiscais cadastrados do destinatário. O município comercial do pedido não define o endereço da NF-e.' },
     { codigo: 'CONDICOES_FISCAIS', mensagem: 'Revisar finalidade, contribuinte/consumidor final, frete, descontos, pagamento e eventuais tributos. O total comercial não é o valor fiscal aprovado.' },
     { codigo: 'REVISAO_TRIBUTARIA', mensagem: 'Revisar os perfis observados e aprovar as regras para esta operação, regime e vigência. Nenhum imposto foi calculado.' },
     { codigo: 'EMISSAO_BLOQUEADA', mensagem: 'Esta prévia e o ensaio local não reservam número nem transmitem. A autorização de homologação exige preparação e confirmação separadas.' },
@@ -122,7 +141,21 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
     // Alertas existentes de cadastro; evita duplicar o aviso genérico de emissão.
     if (p.codigo !== 'EMISSAO_EM_DESENVOLVIMENTO') pendencias.push(p);
   }
-  if (!pedido.cliente.codigoMunicipio) pendencias.push({ codigo: 'MUNICIPIO_PENDENTE', mensagem: 'Não foi possível identificar inequivocamente o município do destinatário na tabela IBGE.' });
+  if (destinatarioFiscal === undefined && !pedido.cliente.codigoMunicipio) pendencias.push({ codigo: 'MUNICIPIO_PENDENTE', mensagem: 'Não foi possível identificar inequivocamente o município comercial na tabela IBGE.' });
+  if (destinatarioFiscal) {
+    if (destinatarioFiscal.status === 'disponivel') {
+      pendencias.push({ codigo: 'CADASTRO_FISCAL_CLIENTE', mensagem: 'O endereço e os dados do destinatário serão obtidos do cadastro fiscal salvo. Confira antes de autorizar o teste.' });
+    } else {
+      const msg = destinatarioFiscal.status === 'ausente' ? 'Cadastre os dados fiscais do cliente antes de gerar o XML.'
+        : destinatarioFiscal.status === 'indisponivel' ? 'Não foi possível carregar o cadastro fiscal. Tente novamente; o XML não será gerado com dados comerciais.'
+        : 'Complete o cadastro fiscal do cliente antes de gerar o XML: '+(destinatarioFiscal.pendencias || []).join(' ');
+      pendencias.push({ codigo:'CADASTRO_FISCAL_PENDENTE', mensagem:msg });
+    }
+    if (enderecoFiscal?.codigoMunicipio && (ufComercial !== enderecoFiscal.uf || String(pedido.cliente.codigoMunicipio || '') !== String(enderecoFiscal.codigoMunicipio))) {
+      pendencias.push({ codigo:'ENDERECO_FISCAL_DIFERENTE', mensagem:'Município comercial e destino fiscal são diferentes. O XML utilizará o endereço fiscal cadastrado; o pedido comercial não será alterado. Confira separadamente o local da entrega.' });
+      if (ufComercial && ufComercial !== enderecoFiscal.uf) pendencias.push({ codigo:'UF_FISCAL_DIFERENTE', mensagem:'As UFs comercial e fiscal são diferentes. Revise local de entrega e tratamento tributário com a contabilidade; este ensaio não calcula tributos nem informa local de entrega separado.' });
+    }
+  }
   if (!pedido.situacao) pendencias.push({ codigo: 'SITUACAO_AUSENTE', mensagem: 'Situação do pedido não informada pela origem; revisar antes de emitir.' });
 
   const linksPorItem = new Map();
@@ -176,7 +209,7 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
   return {
     status: 'rascunho_conferencia', ambiente: '2', modelo: '55', emissaoHabilitada: false,
     xmlDisponivel: false, persistido: false,
-    pedido, emitente: e ? { razaoSocial: texto(dados.razaoSocial), uf: origem, crt: texto(dados.crt, 1), versao: e.versao } : null,
+    pedido, ...(destinatarioFiscal !== undefined ? { destinatarioFiscal } : {}), emitente: e ? { razaoSocial: texto(dados.razaoSocial), uf: origem, crt: texto(dados.crt, 1), versao: e.versao } : null,
     operacao: origem && destino ? (origem === destino ? 'interna' : 'interestadual') : null,
     itens, totais: { totalPedido: pedido.total, somaItens, conciliado: somaCompleta && totalPedido !== null && soma === totalPedido, valorNfe: null },
     pendencias,
@@ -218,24 +251,14 @@ function criarServico({ bridge, obterPreparacao, municipiosDaUf, obterCadastroFi
     }
     if (pedido.cancelado) throw erro('Pedido cancelado não pode gerar rascunho fiscal.', 409, 'PEDIDO_CANCELADO');
     const preparacao = await obterPreparacao();
-    const rascunho = criarRascunho({ pedidoBruto: resposta.data, preparacao, municipiosDaUf });
-    if (typeof obterCadastroFiscal === 'function' && rascunho.pedido.cliente.codigo) {
-      const c = rascunho.pedido.cliente;
+    let destinatarioFiscal;
+    if (typeof obterCadastroFiscal === 'function') {
       try {
-        const fiscal = await obterCadastroFiscal(c.codigo);
-        if (fiscal) {
-          const d = fiscal.dados;
-          const compativel = Boolean(c.codigoMunicipio && d.uf === c.uf && String(d.codigoMunicipio || '') === String(c.codigoMunicipio));
-          rascunho.destinatarioFiscal = { status: compativel ? 'compativel' : 'revisar_endereco', versao: fiscal.versao, dados: d };
-          rascunho.pendencias.push({ codigo:'CADASTRO_FISCAL_CLIENTE', mensagem: compativel
-            ? 'Dados fiscais do cliente disponíveis. Confira o documento, endereço e indicador de IE antes de confirmar o teste.'
-            : 'Município ou UF fiscal não confirmados em relação ao pedido. Revise os cadastros; o preenchimento automático foi bloqueado.' });
-        }
-      } catch {
-        rascunho.destinatarioFiscal = { status:'indisponivel' };
-        rascunho.pendencias.push({ codigo:'CADASTRO_FISCAL_INDISPONIVEL', mensagem:'Não foi possível carregar os dados fiscais do cliente. Confira o cadastro antes de preparar a NF-e.' });
-      }
+        const fiscal = pedido.cliente.codigo ? await obterCadastroFiscal(pedido.cliente.codigo) : null;
+        destinatarioFiscal = prepararDestinatarioFiscal(fiscal, municipiosDaUf);
+      } catch { destinatarioFiscal = { status:'indisponivel' }; }
     }
+    const rascunho = criarRascunho({ pedidoBruto: resposta.data, preparacao, municipiosDaUf, destinatarioFiscal });
     const emitente = preparacao?.emitente?.dados;
     rascunho.revisaoXml = createHash('sha256').update(JSON.stringify({ rascunho, emitente })).digest('hex');
     return { rascunho, emitente };

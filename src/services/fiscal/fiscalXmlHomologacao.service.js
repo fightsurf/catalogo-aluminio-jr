@@ -57,15 +57,25 @@ function valorExato(s, escala, nome) {
 function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
   objeto(entrada, ['revisaoXml','confirmado','destinatario','itens','consumidorFinal','presenca','frete','pagamento','prazo']);
   if (entrada.confirmado !== true || entrada.revisaoXml !== r.revisaoXml) falhar('Confirme o cenário de teste ou gere novamente a prévia atualizada.', 'REVISAO_XML', 409);
+  const fiscal = r.destinatarioFiscal;
+  if (fiscal?.status !== 'disponivel' || !fiscal.dados?.codigoMunicipio) falhar('Complete e confira o cadastro fiscal do destinatário. O endereço comercial não será usado no XML.', 'DESTINATARIO_FISCAL_PENDENTE', 409);
+  const f = fiscal.dados;
   if (r.ambiente !== '2' || r.modelo !== '55' || r.pedido.cancelado || !r.pedido.situacao || !r.totais.conciliado ||
-      !r.operacao || !r.pedido.cliente.codigoMunicipio || !r.itens.length || r.itens.length > 100) falhar('Pedido não apto ao ensaio técnico. Confira situação, município, itens e total.');
+      !r.operacao || !r.itens.length || r.itens.length > 100) falhar('Pedido não apto ao ensaio técnico. Confira situação, município fiscal, itens e total.');
   if (!e || e.crt !== '1' || e.regimeIbsCbs !== 'simples' || e.endereco?.uf !== 'PB' ||
       !e.serieHomologacao || !e.numeroInicialHomologacao || !e.vigenciaInicio ||
       e.vigenciaInicio > new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(agora)) {
     falhar('Configure emitente PB, CRT 1, IBS/CBS no Simples, série, número inicial e vigência de homologação. Este ensaio não atende outros regimes.', 'EMITENTE_PENDENTE', 409);
   }
   const emit = validarEmitente({ versao: 0, dados: e }).dados;
-  const d = objeto(entrada.destinatario, ['documento','indicadorIE','ie','logradouro','numero','bairro','cep']);
+  const camposDest = ['documento','indicadorIE','ie','logradouro','numero','bairro','cep'];
+  const informado = objeto(entrada.destinatario, camposDest);
+  if (camposDest.some(k => typeof informado[k] !== 'string' || informado[k].trim() !== (f[k] || ''))) {
+    falhar('Os dados informados não coincidem com o cadastro fiscal salvo. Atualize o cadastro e gere nova prévia.', 'DESTINATARIO_FISCAL_DIVERGENTE', 409);
+  }
+  const d = f;
+  const operacaoFiscal = emit.endereco.uf === f.uf ? 'interna' : 'interestadual';
+  if (r.operacao !== operacaoFiscal) falhar('Operação incompatível com a UF fiscal. Gere nova prévia.', 'DESTINATARIO_FISCAL_DIVERGENTE', 409);
   const doc = documento(d.documento);
   if (doc.cnpj === emit.cnpj) falhar('Destinatário e emitente devem ser distintos neste ensaio.');
   const ind = opcao(d.indicadorIE, 'indicador de IE', ['1','2','9']);
@@ -100,7 +110,9 @@ function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
       endereco: { ...endereco(emit.endereco,emit.endereco.municipio,'PB',emit.endereco.codigoMunicipio), complemento: emit.endereco.complemento || undefined } },
     destinatario: { ...doc, nome: 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL', indicadorIE: Number(ind),
       inscricaoEstadual: ind === '1' ? campo(d.ie,'IE do destinatário',14,/^\d{2,14}$/) : undefined,
-      endereco: endereco(d,r.pedido.cliente.cidade,r.pedido.cliente.uf,r.pedido.cliente.codigoMunicipio) },
+      endereco: { ...endereco(d,f.municipio,f.uf,f.codigoMunicipio),
+        complemento: f.complemento ? campo(f.complemento,'complemento fiscal',60) : undefined },
+      email: f.emailNfe ? campo(f.emailNfe,'e-mail fiscal',60) : undefined },
     produtos, transporte: { modalidadeFrete: Number(opcao(entrada.frete,'modalidade do frete',['0','1','2','3','4','9'])) },
     pagamento: { pagamentos: [{ formaPagamento: opcao(entrada.pagamento,'pagamento',['01','14','15']), indicadorPagamento: Number(opcao(entrada.prazo,'prazo',['0','1'])), valor: total }] },
     informacoesComplementares: 'ENSAIO TECNICO - SEM VALOR FISCAL - NAO TRANSMITIR - TRIBUTOS NAO APROVADOS',

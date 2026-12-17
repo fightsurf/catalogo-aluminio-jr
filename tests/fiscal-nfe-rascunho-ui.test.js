@@ -7,6 +7,7 @@ const { JSDOM } = require('jsdom');
 const raiz = path.join(__dirname, '..');
 const html = readFileSync(path.join(raiz, 'views/fiscal/nfe.html'), 'utf8');
 const js = readFileSync(path.join(raiz, 'public/js/fiscal-rascunho.js'), 'utf8');
+const fiscalDisponivel = () => ({status:'disponivel',versao:1,dados:{documento:'12345678000195',razaoSocial:'EMPRESA FICTÍCIA',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',municipio:'Estreito',uf:'MA',codigoMunicipio:'2104057'}});
 const esperado = {id:'123',numero:'0000123',total:'123.45',cliente:{nome:'<img src=x onerror=alert(1)>',cidade:'Teste',uf:'PB'},cancelado:false};
 function resposta(data) { return { ok: true, json: async () => data }; }
 function fixture() {
@@ -84,7 +85,7 @@ test('pedido cancelado não habilita geração e pedido ambíguo exige seleção
 test('ensaio exige confirmação e envia somente campos de teste; editar ou trocar pedido invalida download', async ()=>{
   const f=fixture();const d=f.rascunho;
   d.revisaoXml='teste';d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
-  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};
+  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};d.destinatarioFiscal=fiscalDisponivel();
   const posts=[];
   const {dom,$,digitar,enviar}=criarDOM(async (url,opts)=>{
     if(opts?.method==='POST'){
@@ -111,7 +112,7 @@ test('ensaio exige confirmação e envia somente campos de teste; editar ou troc
 });
 test('autorização pela interface exige preparação e confirmação separada de transmissão',async()=>{
   const f=fixture(),d=f.rascunho;d.revisaoXml='a'.repeat(64);d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
-  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};
+  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};d.destinatarioFiscal=fiscalDisponivel();
   const calls=[],chave='25'+'1'.repeat(42);
   const {dom,$,digitar,enviar}=criarDOM(async(url,opts)=>{
     if(opts?.method==='POST'){
@@ -136,19 +137,24 @@ test('autorização pela interface exige preparação e confirmação separada d
     digitar('456');assert.equal($('autSecao').hidden,true);
   }finally{dom.window.close();}
 });
-test('cadastro fiscal compatível preenche destinatário, divergência não preenche nem confirma',async()=>{
-  for(const status of ['compativel','revisar_endereco']){
+test('dados fiscais aparecem como somente leitura, inclusive município diferente do comercial; ausências bloqueiam',async()=>{
+  for(const status of ['disponivel','incompleto','ausente','indisponivel']){
     const f=fixture(), d=f.rascunho;
     d.revisaoXml='teste';d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
+    d.pedido.cliente.cidade='Senador La Rocque';d.pedido.cliente.uf='MA';d.pedido.cliente.codigoMunicipio='2111763';
     d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};
-    d.destinatarioFiscal={status,versao:1,dados:{documento:'12345678000195',razaoSocial:'EMPRESA FICTÍCIA',indicadorIE:'1',ie:'123456789',logradouro:'RUA EXEMPLO',numero:'2',bairro:'CENTRO',cep:'65935000'}};
+    d.destinatarioFiscal=status==='disponivel'?fiscalDisponivel():{status};
     const {dom,$,digitar,enviar}=criarDOM(async url=>resposta(url.includes('/pedidos/')?f:{ok:true,pedidos:[esperado]}));
     try{
       digitar('123');enviar();await tick();$('rascunhoGerar').click();await tick();
-      const fields=$('xmlTesteForm').elements;
-      assert.equal(fields.documento.value,status==='compativel'?'12345678000195':'');
-      assert.equal(fields.ie.value,status==='compativel'?'123456789':'');
-      assert.equal(fields.cep.value,status==='compativel'?'65935000':'');
+      assert.equal($('xmlTesteForm').hidden,status!=='disponivel');
+      if(status==='disponivel'){
+        const fields=$('xmlTesteForm').elements;
+        assert.equal(fields.documento.value,'12345678000195');assert.equal(fields.ie.value,'123456789');
+        assert.equal(fields.cep.value,'58884000');assert.equal(fields.municipio.value,'Estreito');
+        assert.equal(fields.codigoMunicipio.value,'2104057');assert.equal(fields.documento.readOnly,true);
+        assert.match($('rascunhoResumo').textContent,/Senador La Rocque/);assert.match($('rascunhoResumo').textContent,/Estreito/);
+      }
       assert.equal($('autConfirmarDest').checked,false);
     }finally{dom.window.close();}
   }

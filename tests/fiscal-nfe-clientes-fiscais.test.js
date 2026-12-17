@@ -76,15 +76,29 @@ test('API exige sessão e cabeçalho, faz upload multipart real e não grava ao 
     assert.equal(committed,1);
   }finally{await new Promise(r=>server.close(r));}
 });
-test('prévia vincula somente código legado, exige coincidência do município e inclui versão na revisão',async()=>{
+test('prévia usa Estreito fiscal mesmo com pedido em Senador La Rocque, e atualização muda a revisão',async()=>{
   const p={idMestre:1,numero:'0001',situacao:'A',total:'5.00',cliente:{favorecido:40,cidade:'Senador La Rocque',uf:'MA',nome:'Exemplo'},itens:[{item:2,descricao:'Teste',quantidade:1,preco:5,subtotal:5}]};
-  let fiscal={versao:1,dados:validarDados(dados)};
-  const svc=criarRascunho({bridge:{get:async()=>({data:p})},obterPreparacao:async()=>({vinculos:[]}),municipiosDaUf:getMunicipiosDaUf,obterCadastroFiscal:async id=>{assert.equal(id,'40');return fiscal;}});
+  let fiscal={versao:1,dados:validarDados({...dados,municipio:'Estreito'})};
+  const svc=criarRascunho({bridge:{get:async()=>({data:p})},
+    obterPreparacao:async()=>({emitente:{versao:1,dados:{crt:'1',endereco:{uf:'PB'}}},vinculos:[{codigoExterno:'T',itemLegado:'2',produtoId:1,produtoDisponivel:true,perfil:{ncm:'76151000',unidadeComercial:'UN',ufOrigemObservada:'PB',ufDestinoObservado:'PB',crtObservado:'1'}}]}),
+    municipiosDaUf:getMunicipiosDaUf,obterCadastroFiscal:async id=>{assert.equal(id,'40');return fiscal;}});
   const r=await svc.gerar('1','1');
-  assert.equal(r.destinatarioFiscal.status,'compativel');
-  fiscal={...fiscal,versao:2,dados:{...fiscal.dados,uf:'PB'}};
+  assert.equal(r.destinatarioFiscal.status,'disponivel');
+  assert.equal(r.destinatarioFiscal.dados.codigoMunicipio,'2104057');
+  assert.equal(r.pedido.cliente.cidade,'Senador La Rocque');assert.equal(r.pedido.cliente.codigoMunicipio,'2111763');
+  assert.equal(r.operacao,'interestadual');assert.ok(r.pendencias.some(x=>x.codigo==='ENDERECO_FISCAL_DIFERENTE'));
+  assert.ok(r.itens[0].alertas.some(x=>x.includes('Contexto fiscal')));
+  fiscal={versao:2,dados:validarDados({...dados,municipio:'Catolé do Rocha',uf:'PB'})};
   const r2=await svc.gerar('1','1');
-  assert.equal(r2.destinatarioFiscal.status,'revisar_endereco');assert.notEqual(r.revisaoXml,r2.revisaoXml);
+  assert.equal(r2.operacao,'interna');assert.equal(r2.destinatarioFiscal.dados.codigoMunicipio,'2504306');
+  assert.equal(r2.itens[0].alertas.some(x=>x.includes('Contexto fiscal')),false);
+  assert.notEqual(r.revisaoXml,r2.revisaoXml);
+  assert.ok(r2.pendencias.some(x=>x.codigo==='UF_FISCAL_DIFERENTE'));
+  fiscal={versao:3,dados:{...fiscal.dados,municipio:'Inexistente',codigoMunicipio:null}};
+  const r3=await svc.gerar('1','1');
+  assert.equal(r3.destinatarioFiscal.status,'incompleto');assert.equal(r3.operacao,null);
+  fiscal=null;
+  const r4=await svc.gerar('1','1');assert.equal(r4.destinatarioFiscal.status,'ausente');assert.equal(r4.operacao,null);
 });
 test('UI carrega dados de cliente, ignora retorno antigo, preserva conflitos e salva só mediante ação',async()=>{
   const dom=new JSDOM('<button id="btnAbrirClienteFiscal">Dados fiscais para NFE</button><dialog id="clienteFiscal"></dialog>',{runScripts:'outside-only',url:'https://example.invalid'});

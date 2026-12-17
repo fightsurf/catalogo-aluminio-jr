@@ -18,6 +18,7 @@ function contexto() {
       serieHomologacao:'99', numeroInicialHomologacao:'1', regimeIbsCbs:'simples', vigenciaInicio:'2020-01-01' },
     rascunho: { revisaoXml:'hash-teste', ambiente:'2', modelo:'55', operacao:'interestadual',
       pedido:{id:'123',numero:'0001',situacao:'A',cancelado:false,cliente:{cidade:'Senador La Rocque',uf:'MA',codigoMunicipio:'2111763'}},
+      destinatarioFiscal:{status:'disponivel',versao:1,dados:{...entrada().destinatario,razaoSocial:'DESTINATARIO FICTICIO',municipio:'Estreito',uf:'MA',codigoMunicipio:'2104057',complemento:'SALA 2',emailNfe:'teste@example.invalid'}},
       totais:{conciliado:true,totalPedido:'3600.00'},
       itens:[{linha:1,itemLegado:'1',descricao:'PANELA FICTICIA',status:'pendente_revisao',perfil:{codigoExterno:'T001'},
         quantidade:'120.0000',preco:'30.0000000000',subtotal:'3600.00',subtotalCalculado:'3600.00'}] }
@@ -45,6 +46,10 @@ test('pedido fictício assinado com A1 fictício e XSD oficial, sem autorizar ou
   assert.equal(result.assinaturaVerificada,true); assert.equal(result.xsdValidado,true);
   for (const k of ['autorizado','transmitido','persistido','emissaoHabilitada']) assert.equal(result[k],false);
   assert.match(result.xml,/<tpAmb>2<\/tpAmb>/); assert.match(result.xml,/<vNF>3600.00<\/vNF>/);
+  assert.match(result.xml,/<enderDest>[\s\S]*?<cMun>2104057<\/cMun><xMun>Estreito<\/xMun><UF>MA<\/UF>/);
+  assert.match(result.xml,/<xCpl>SALA 2<\/xCpl>/);
+  assert.match(result.xml,/<email>teste@example.invalid<\/email>/);
+  assert.doesNotMatch(result.xml,/<cMun>2111763<\/cMun>/);
   assert.match(result.xml,/<NCM>76151000<\/NCM>/); assert.match(result.xml,/<CSOSN>102<\/CSOSN>/);
   assert.doesNotMatch(result.xml,/<protNFe|<IBSCBS|PRIVATE KEY/);
   const cert=fs.readFileSync(path.join(dir,'a.crt'),'utf8');
@@ -76,6 +81,20 @@ test('exige documento, endereço, indicador IE e classificações coerentes com 
     e=>e.itens[0].ncm='',e=>e.itens[0].origem='',e=>e.itens[0].linha=2]){
     const e=entrada();edit(e);assert.throws(()=>montarNota(contexto(),e));
   }
+});
+test('XML bloqueia substituição de dados fiscais e ausência de cadastro; operação considera UF fiscal',()=>{
+  for(const status of ['ausente','incompleto','indisponivel']){
+    const c=contexto();c.rascunho.destinatarioFiscal={status};
+    assert.throws(()=>montarNota(c,entrada()),e=>e.code==='DESTINATARIO_FISCAL_PENDENTE');
+  }
+  const sem=contexto();delete sem.rascunho.destinatarioFiscal;
+  assert.throws(()=>montarNota(sem,entrada()),e=>e.code==='DESTINATARIO_FISCAL_PENDENTE');
+  const alterado=entrada();alterado.destinatario.logradouro='OUTRO ENDERECO';
+  assert.throws(()=>montarNota(contexto(),alterado),e=>e.code==='DESTINATARIO_FISCAL_DIVERGENTE');
+  const c=contexto();Object.assign(c.rascunho.destinatarioFiscal.dados,{municipio:'Catolé do Rocha',uf:'PB',codigoMunicipio:'2504306'});
+  assert.throws(()=>montarNota(c,entrada()),e=>e.code==='DESTINATARIO_FISCAL_DIVERGENTE');
+  c.rascunho.operacao='interna';const e=entrada();e.itens[0].cfop='5101';
+  const n=montarNota(c,e);assert.equal(n.identificacao.destinoOperacao,1);assert.equal(n.destinatario.endereco.uf,'PB');
 });
 test('assinador local rejeita ambiente produção e XML de outro CNPJ',async ()=>{
   const n=montarNota(contexto(),entrada());const xml=new DefaultXmlBuilder().build(n);
