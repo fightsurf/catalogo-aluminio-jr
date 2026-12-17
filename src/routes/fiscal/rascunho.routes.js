@@ -30,6 +30,7 @@ function obterPadrao() {
       bridge: require('../../services/legado/legadoBridge.service'),
       obterPreparacao: preparacao.obterPreparacao,
       municipiosDaUf: getMunicipiosDaUf,
+      obterCadastroFiscal: codigo => require('../../services/fiscal/fiscalClientes.service').obterPadrao().obterCadastro(codigo),
     });
   }
   return padrao;

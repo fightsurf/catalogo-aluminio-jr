@@ -130,6 +130,23 @@
     ie.disabled = true; indicador.addEventListener('change',()=>{ie.required = indicador.value === '1'; ie.disabled = !ie.required; if (!ie.required) ie.value = '';});
     campoTeste(destinatario,'logradouro','Logradouro'); campoTeste(destinatario,'numero','Número'); campoTeste(destinatario,'bairro','Bairro');
     campoTeste(destinatario,'cep','CEP (somente números)',{pattern:'[0-9]{8}',max:8});
+    const fiscal = d.destinatarioFiscal;
+    if (fiscal?.status === 'compativel') {
+      const dados = fiscal.dados || {};
+      for (const k of ['documento','indicadorIE','logradouro','numero','bairro','cep']) {
+        const input = destinatario.querySelector('[name="'+k+'"]');
+        if (dados[k] && (k !== 'documento' || /^\d{11}$|^\d{14}$/.test(dados[k]))) input.value = dados[k];
+      }
+      indicador.dispatchEvent(new Event('change'));
+      if (indicador.value === '1' && dados.ie) ie.value = dados.ie;
+      const aviso = el('p','Dados do cadastro fiscal '+(dados.razaoSocial ? 'de '+dados.razaoSocial : 'do cliente')+'. Confira os campos antes de confirmar a homologação.'+
+        (dados.documento && /[A-Z]/.test(dados.documento) ? ' O ensaio atual ainda não suporta documento alfanumérico.' : ''));
+      destinatario.prepend(aviso);
+    } else if (fiscal?.status === 'revisar_endereco') {
+      destinatario.prepend(el('p','O endereço fiscal cadastrado diverge ou está incompleto. Confira o cadastro do cliente e o município do pedido antes de preencher.'));
+    } else if (fiscal?.status === 'indisponivel') {
+      destinatario.prepend(el('p','Cadastro fiscal indisponível. Confira os dados manualmente.'));
+    }
     for (const i of d.itens) {
       const card = el('article',null,'fiscal-pedido-item'), grid = el('div',null,'fiscal-form-grid');
       card.append(el('h4',i.linha + '. ' + valor(i.descricao)),grid); linhas.append(card);

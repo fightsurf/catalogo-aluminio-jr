@@ -294,6 +294,7 @@
       .linha-botoes .btn { flex: 1; }
     }
   </style>
+  <link rel="stylesheet" href="/css/cliente-fiscal.css" />
 </head>
 
 <body>
@@ -352,6 +353,7 @@
           </div>
         </div>
 
+        <section id="clienteFiscal" aria-label="Dados fiscais"></section>
         <div class="linha-botoes">
           <button id="btnSalvarCliente" class="btn btn-success" type="submit">Salvar cliente</button>
           <button id="btnCancelarEdicao" class="btn btn-secondary" type="button">Cancelar edição</button>
@@ -435,6 +437,7 @@
     </div>
   </div>
 
+  <script src="/js/cliente-fiscal.js"></script>
   <script src="/js/perfil-compras-chart.js"></script>
   <script>
     const formCliente = document.getElementById('formCliente');
@@ -653,7 +656,9 @@
       lista: autocompleteCidadeFiltro
     });
 
-    function limparFormulario() {
+    function limparFormulario(forcar = false) {
+      if (btnSalvarCliente.disabled && forcar !== true) return;
+      window.ClienteFiscal?.reset();
       btnInserirPedidoAposSalvar.hidden = true;
       btnInserirPedidoAposSalvar.dataset.favorecido = '';
       clienteFavorecido.value = '';
@@ -672,10 +677,12 @@
       inputNome.focus();
     }
 
-    function preencherFormulario(cliente) {
+    function preencherFormulario(cliente, forcar = false) {
+      if (btnSalvarCliente.disabled && forcar !== true) return;
       btnInserirPedidoAposSalvar.hidden = true;
       btnInserirPedidoAposSalvar.dataset.favorecido = '';
       clienteFavorecido.value = obterFavorecidoCliente(cliente);
+      window.ClienteFiscal?.selecionar(clienteFavorecido.value);
       inputCodigo.value = cliente?.codigo || '';
       inputNome.value = cliente?.nome || '';
       inputRazao.value = cliente?.razao || '';
@@ -721,6 +728,8 @@
           : '/api/legado/clientes';
         const method = editando ? 'PUT' : 'POST';
 
+        const fiscalDraft = window.ClienteFiscal?.capturar();
+        window.ClienteFiscal?.bloquear(true);
         btnSalvarCliente.disabled = true;
         setMensagem(mensagemForm, editando ? 'Salvando alterações...' : 'Cadastrando cliente...');
 
@@ -736,7 +745,16 @@
         }
 
         const favorecidoSalvo = String(obterFavorecidoCliente(json?.dado) || favorecido).trim();
-        limparFormulario();
+        if (fiscalDraft) {
+          try { await window.ClienteFiscal.salvarPara(favorecidoSalvo, fiscalDraft); }
+          catch (erroFiscal) {
+            clienteFavorecido.value = favorecido || favorecidoSalvo;
+            if (clienteFavorecido.value) { tituloFormulario.textContent = 'Editar cliente'; avisoEdicao.classList.add('ativo'); btnSalvarCliente.textContent = 'Salvar alterações'; }
+            setMensagem(mensagemForm, 'Cliente salvo, mas os dados fiscais não foram gravados: ' + erroFiscal.message, 'erro');
+            return;
+          }
+        }
+        limparFormulario(true);
         if (/^\d+$/.test(favorecidoSalvo) && Number(favorecidoSalvo) > 0) {
           btnInserirPedidoAposSalvar.dataset.favorecido = favorecidoSalvo;
           btnInserirPedidoAposSalvar.hidden = false;
@@ -753,6 +771,7 @@
       } catch (error) {
         setMensagem(mensagemForm, error.message || 'Erro ao salvar cliente.', 'erro');
       } finally {
+        window.ClienteFiscal?.bloquear(false);
         btnSalvarCliente.disabled = false;
       }
     }

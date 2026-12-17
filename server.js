@@ -246,6 +246,7 @@ app.get('/admin-fornecedores/migracao', requireAuth, (_req,res)=>res.sendFile(pa
 // Compras de insumos: APIs privadas, incluindo upload efêmero de fotos.
 app.use('/api/compras', requireAuth, require('./src/routes/compras/compras.routes'));
 // Preparação fiscal autenticada: rascunhos isolados; a análise de XML não grava notas.
+app.use('/api/fiscal/clientes', requireAuth, require('./src/routes/fiscal/clientes.routes'));
 app.use('/api/fiscal/nfe/preparacao', requireAuth, require('./src/routes/fiscal/preparacao.routes'));
 app.use('/api/fiscal/nfe/rascunho', requireAuth, require('./src/routes/fiscal/rascunho.routes'));
 app.use('/api/fiscal/nfe/certificado', requireAuth, require('./src/routes/fiscal/certificado.routes'));
