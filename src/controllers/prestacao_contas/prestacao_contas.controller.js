@@ -219,17 +219,19 @@ class PrestacaoContasController {
   async enviarResumoWhatsapp(req, res) {
     try {
       const { id } = req.params;
-      const data = await prestacaoContasService.enviarResumoWhatsapp(id);
+      // O botão envia a ambos; outros fluxos que exigem confirmação mantêm seus destinatários aprovados.
+      const data = await prestacaoContasService.enviarResumoWhatsapp(id, { incluirSecundario: true });
       return res.json({
         success: true,
-        message: 'Resumo enviado ao fornecedor pelo WhatsApp.',
+        message: `Resumo aceito pelo provedor de WhatsApp para ${data.quantidade_enviados} contato(s) do fornecedor.`,
         data
       });
     } catch (error) {
-      console.error('ERRO enviar resumo da prestação por WhatsApp:', error);
+      console.error('ERRO enviar resumo da prestação por WhatsApp:', error.dadosEnvio ? error.message : error);
       return res.status(error.statusCode || 500).json({
         success: false,
-        message: error.message || 'Erro ao enviar resumo pelo WhatsApp.'
+        message: error.message || 'Erro ao enviar resumo pelo WhatsApp.',
+        ...(error.dadosEnvio ? { data: error.dadosEnvio } : {})
       });
     }
   }

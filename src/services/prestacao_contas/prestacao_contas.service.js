@@ -1299,14 +1299,15 @@ class PrestacaoContasService {
     }
   }
 
-  async prepararResumoWhatsapp(prestacao_id) {
+  async prepararResumoWhatsapp(prestacao_id, { incluirSecundario = false } = {}) {
     await this._ensureSchema();
 
     const cabecalhoRes = await pool.query(`
       SELECT
         p.*,
         f.nome AS fornecedor_nome,
-        f.telefone AS fornecedor_telefone
+        f.telefone AS fornecedor_telefone,
+        f.telefone_secundario AS fornecedor_telefone_secundario
       FROM prestacoes p
       LEFT JOIN fornecedores f ON f.id = p.fornecedor_id
       WHERE p.id = $1
@@ -1325,7 +1326,22 @@ class PrestacaoContasService {
       throw err;
     }
 
-    if (!String(cabecalho.fornecedor_telefone || '').trim()) {
+    const contatos = [{ contato: 'principal', telefone: cabecalho.fornecedor_telefone }];
+    if (incluirSecundario) {
+      contatos.push({ contato: 'secundário', telefone: cabecalho.fornecedor_telefone_secundario });
+    }
+    const destinatarios = [];
+    const numeros = new Set();
+    for (const contato of contatos) {
+      const telefone = String(contato.telefone || '').trim();
+      if (!telefone) continue;
+      // Mesma normalização utilizada pelo provedor (ignora espaços e pontuação).
+      const chave = envioWhatsappService.normalizarTelefone(telefone) || telefone;
+      if (numeros.has(chave)) continue;
+      numeros.add(chave);
+      destinatarios.push({ contato: contato.contato, telefone });
+    }
+    if (!destinatarios.length) {
       const err = new Error('O fornecedor desta prestação não possui telefone cadastrado.');
       err.statusCode = 400;
       throw err;
@@ -1343,32 +1359,58 @@ class PrestacaoContasService {
     Object.assign(cabecalho, await this._calcularTotais(prestacao_id));
     const mensagem = this._montarMensagemResumoWhatsapp(cabecalho, pagamentos);
     return { fornecedor_id: cabecalho.fornecedor_id, fornecedor: cabecalho.fornecedor_nome,
-      telefone: String(cabecalho.fornecedor_telefone), quantidade_pagamentos: pagamentos.length, mensagem };
+      telefone: String(cabecalho.fornecedor_telefone || destinatarios[0].telefone),
+      destinatarios, quantidade_pagamentos: pagamentos.length, mensagem };
   }
 
-  async enviarResumoWhatsapp(prestacao_id, { validarResumo } = {}) {
+  async enviarResumoWhatsapp(prestacao_id, { validarResumo, incluirSecundario = false } = {}) {
     await this._ensureSchema();
     await this._recalcular(prestacao_id);
-    const previa = await this.prepararResumoWhatsapp(prestacao_id);
+    const previa = await this.prepararResumoWhatsapp(prestacao_id, { incluirSecundario });
     if (validarResumo) await validarResumo(previa);
-    const envio = await envioWhatsappService.enviarMensagem({
-      telefone: previa.telefone,
+    const envios = [];
+    for (const destinatario of previa.destinatarios) {
+      const { contato, telefone } = destinatario;
+      try {
+        const envio = await envioWhatsappService.enviarMensagem({
+          telefone,
+          mensagem: previa.mensagem
+        });
+        if (!envio || envio.success !== true) throw new Error('Provedor não confirmou o aceite.');
+        envios.push({ contato, telefone: envio.telefone || telefone, aceito: true });
+      } catch (error) {
+        // A falha em um contato não deve impedir a tentativa para o outro.
+        console.error(`Erro ao enviar resumo ao contato ${contato} da prestação ${prestacao_id}:`, error.message);
+        envios.push({ contato, telefone, aceito: false });
+      }
+    }
+    const aceitos = envios.filter(envio => envio.aceito);
+    const pendentes = envios.filter(envio => !envio.aceito).map(envio => envio.contato);
+    const resultado = {
+      fornecedor: previa.fornecedor,
+      telefone: aceitos[0]?.telefone || previa.telefone,
+      quantidade_pagamentos: previa.quantidade_pagamentos,
+      quantidade_destinatarios: envios.length,
+      quantidade_enviados: aceitos.length,
+      envios,
       mensagem: previa.mensagem
-    });
-    if (!envio || envio.success !== true) throw new Error('Provedor não confirmou o aceite.');
+    };
 
     await this._registrarLog(
       prestacao_id,
       'ENVIAR_WHATSAPP_RESUMO',
-      `Resumo enviado ao fornecedor com ${previa.quantidade_pagamentos} pagamento(s).`
+      `Resumo com ${previa.quantidade_pagamentos} pagamento(s): aceite confirmado para ${aceitos.length} de ${envios.length} contato(s).` +
+        (pendentes.length ? ` Sem aceite confirmado: ${pendentes.join(', ')}.` : '')
     );
 
-    return {
-      fornecedor: previa.fornecedor,
-      telefone: envio.telefone,
-      quantidade_pagamentos: previa.quantidade_pagamentos,
-      mensagem: previa.mensagem
-    };
+    if (pendentes.length) {
+      const err = new Error(`Resumo aceito pelo provedor para ${aceitos.length} de ${envios.length} contato(s). Sem confirmação para: ${pendentes.join(', ')}.` +
+        (aceitos.length ? ' Evite reenviar a ambos sem conferir o WhatsApp.' : ' Confira os telefones e a conexão do WhatsApp.'));
+      err.statusCode = 502;
+      err.dadosEnvio = resultado;
+      throw err;
+    }
+    return resultado;
   }
 
   async enviarPdfWhatsapp(prestacao_id) {

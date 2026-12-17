@@ -934,10 +934,12 @@ async function enviarResumoWhatsappPrestacao(btn) {
       method: 'POST'
     });
     const json = await res.json();
-    if (!json.success) throw new Error(json.message || 'Erro ao enviar resumo pelo WhatsApp.');
+    if (!json.success) {
+      showMsg(json.message || 'Erro ao enviar resumo pelo WhatsApp.', 'erro');
+      return;
+    }
 
-    const quantidade = Number(json.data && json.data.quantidade_pagamentos || 0);
-    showMsg(`Resumo enviado ao fornecedor com ${quantidade} pagamento(s).`, 'sucesso');
+    showMsg(json.message || 'Resumo enviado ao fornecedor pelo WhatsApp.', 'sucesso');
   } catch (e) {
     console.error('Erro ao enviar resumo da prestação:', e);
     showMsg('Erro ao enviar resumo: ' + e.message, 'erro');
