@@ -1,0 +1,17 @@
+#clienteFiscal { margin: 18px 0; padding: 14px; border: 1px solid #cbd5e1; border-radius: 12px; }
+#clienteFiscal h3 { margin: 0 0 10px; font-size: 17px; }
+#clienteFiscal .cf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#clienteFiscal .cf-button { border: 0; border-radius: 7px; background: #1d4ed8; color: white; font-weight: 700; padding: 9px 12px; cursor: pointer; font-size: 13px; }
+#clienteFiscal .cf-button:disabled { opacity: .48; cursor: not-allowed; }
+#clienteFiscal .cf-note { margin: 9px 0; font-size: 12px; color: #64748b; line-height: 1.4; }
+#clienteFiscal .cf-status { margin: 8px 0; color: #1d4ed8; font-size: 13px; line-height: 1.4; }
+#clienteFiscal .cf-error { color: #b91c1c; }
+#clienteFiscal .cf-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 10px; }
+#clienteFiscal .cf-field { display: flex; flex-direction: column; gap: 5px; margin: 0; font-size: 12px; font-weight: 600; min-width: 0; }
+#clienteFiscal .cf-field input, #clienteFiscal .cf-field select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 38px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 8px; font-size: 14px; }
+#clienteFiscal .cf-review { margin: 10px 0; padding: 12px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; color: #1e293b; }
+#clienteFiscal .cf-review p { font-size: 13px; }
+#clienteFiscal .cf-suggestion { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; font-weight: 400; margin: 8px 0; overflow-wrap: anywhere; }
+#clienteFiscal .cf-suggestion input { width: 18px; min-width: 18px; min-height: 18px; margin: 0; }
+#clienteFiscal .cf-review button { margin: 5px 5px 0 0; }
+#clienteFiscal [hidden] { display: none !important; }

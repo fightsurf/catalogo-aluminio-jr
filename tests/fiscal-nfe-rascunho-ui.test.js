@@ -136,3 +136,20 @@ test('autorização pela interface exige preparação e confirmação separada d
     digitar('456');assert.equal($('autSecao').hidden,true);
   }finally{dom.window.close();}
 });
+test('cadastro fiscal compatível preenche destinatário, divergência não preenche nem confirma',async()=>{
+  for(const status of ['compativel','revisar_endereco']){
+    const f=fixture(), d=f.rascunho;
+    d.revisaoXml='teste';d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
+    d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};
+    d.destinatarioFiscal={status,versao:1,dados:{documento:'12345678000195',razaoSocial:'EMPRESA FICTÍCIA',indicadorIE:'1',ie:'123456789',logradouro:'RUA EXEMPLO',numero:'2',bairro:'CENTRO',cep:'65935000'}};
+    const {dom,$,digitar,enviar}=criarDOM(async url=>resposta(url.includes('/pedidos/')?f:{ok:true,pedidos:[esperado]}));
+    try{
+      digitar('123');enviar();await tick();$('rascunhoGerar').click();await tick();
+      const fields=$('xmlTesteForm').elements;
+      assert.equal(fields.documento.value,status==='compativel'?'12345678000195':'');
+      assert.equal(fields.ie.value,status==='compativel'?'123456789':'');
+      assert.equal(fields.cep.value,status==='compativel'?'65935000':'');
+      assert.equal($('autConfirmarDest').checked,false);
+    }finally{dom.window.close();}
+  }
+});

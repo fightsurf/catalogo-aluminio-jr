@@ -183,7 +183,7 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
   };
 }
 
-function criarServico({ bridge, obterPreparacao, municipiosDaUf } = {}) {
+function criarServico({ bridge, obterPreparacao, municipiosDaUf, obterCadastroFiscal } = {}) {
   if (!bridge?.get || typeof obterPreparacao !== 'function' || typeof municipiosDaUf !== 'function') throw new TypeError('Dependências obrigatórias.');
   async function consultar(path, query) {
     try { return await bridge.get(path, query); }
@@ -219,6 +219,23 @@ function criarServico({ bridge, obterPreparacao, municipiosDaUf } = {}) {
     if (pedido.cancelado) throw erro('Pedido cancelado não pode gerar rascunho fiscal.', 409, 'PEDIDO_CANCELADO');
     const preparacao = await obterPreparacao();
     const rascunho = criarRascunho({ pedidoBruto: resposta.data, preparacao, municipiosDaUf });
+    if (typeof obterCadastroFiscal === 'function' && rascunho.pedido.cliente.codigo) {
+      const c = rascunho.pedido.cliente;
+      try {
+        const fiscal = await obterCadastroFiscal(c.codigo);
+        if (fiscal) {
+          const d = fiscal.dados;
+          const compativel = Boolean(c.codigoMunicipio && d.uf === c.uf && String(d.codigoMunicipio || '') === String(c.codigoMunicipio));
+          rascunho.destinatarioFiscal = { status: compativel ? 'compativel' : 'revisar_endereco', versao: fiscal.versao, dados: d };
+          rascunho.pendencias.push({ codigo:'CADASTRO_FISCAL_CLIENTE', mensagem: compativel
+            ? 'Dados fiscais do cliente disponíveis. Confira o documento, endereço e indicador de IE antes de confirmar o teste.'
+            : 'Município ou UF fiscal não confirmados em relação ao pedido. Revise os cadastros; o preenchimento automático foi bloqueado.' });
+        }
+      } catch {
+        rascunho.destinatarioFiscal = { status:'indisponivel' };
+        rascunho.pendencias.push({ codigo:'CADASTRO_FISCAL_INDISPONIVEL', mensagem:'Não foi possível carregar os dados fiscais do cliente. Confira o cadastro antes de preparar a NF-e.' });
+      }
+    }
     const emitente = preparacao?.emitente?.dados;
     rascunho.revisaoXml = createHash('sha256').update(JSON.stringify({ rascunho, emitente })).digest('hex');
     return { rascunho, emitente };
