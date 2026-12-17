@@ -155,7 +155,7 @@
     campoTeste(cond,'consumidorFinal','Consumidor final',{options:[['0','Não'],['1','Sim']]});
     campoTeste(cond,'presenca','Presença do comprador',{options:[['0','Não se aplica'],['1','Presencial'],['2','Internet'],['3','Telefone'],['5','Fora do estabelecimento'],['9','Outros']]});
     campoTeste(cond,'frete','Modalidade de frete (sem valor cobrado)',{options:[['0','Emitente'],['1','Destinatário'],['2','Terceiros'],['3','Próprio emitente'],['4','Próprio destinatário'],['9','Sem transporte']]});
-    campoTeste(cond,'pagamento','Pagamento',{options:[['01','Dinheiro'],['14','Duplicata mercantil'],['15','Boleto']]});
+    campoTeste(cond,'pagamento','Pagamento',{options:[['01','Dinheiro'],['14','Duplicata mercantil'],['15','Boleto'],['20','Pix — chave ou QR estático'],['17','Pix — QR dinâmico (não integrado)']]});
     campoTeste(cond,'prazo','Prazo',{options:[['0','À vista'],['1','A prazo']]});
   }
   if (testeForm) {

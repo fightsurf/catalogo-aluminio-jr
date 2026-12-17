@@ -58,6 +58,22 @@ test('pedido fictício assinado com A1 fictício e XSD oficial, sem autorizar ou
   await assert.rejects(validarXsd(result.xml.replace('<NCM>76151000</NCM>','<NCM>ABC</NCM>')), e=>e.code==='XML_XSD_INVALIDO');
   assert.equal(c.emitente.numeroInicialHomologacao,'1');
 });
+test('Pix chave/QR estático e QR dinâmico não integrado: ambos geram XML assinado, com valor e prazo corretos',async()=>{
+  for(const codigo of ['20','17']){
+    const e={...entrada(),pagamento:codigo,prazo:'0',frete:'1'};
+    const r=await gerarXml({contexto:contexto(),entrada:e,certificado:svc});
+    const pag=r.xml.match(/<detPag>[\s\S]*?<\/detPag>/)?.[0];
+    assert.ok(pag);
+    assert.match(pag,new RegExp('<tPag>'+codigo+'</tPag>'));
+    assert.match(pag,/<indPag>0<\/indPag>/);
+    assert.match(pag,/<vPag>3600.00<\/vPag>/);
+    if(codigo==='17')assert.match(pag,/<card><tpIntegra>2<\/tpIntegra><\/card>/);
+    else assert.doesNotMatch(pag,/<card>/);
+    assert.match(r.xml,/<modFrete>1<\/modFrete>/);
+    assert.equal(r.xsdValidado,true);assert.equal(r.assinaturaVerificada,true);assert.equal(r.transmitido,false);
+  }
+  assert.throws(()=>montarNota(contexto(),{...entrada(),pagamento:'PIX'}));
+});
 test('canonicalização com acentos, aspas, apóstrofo e & em dados do pedido',async()=>{
   const c=contexto();c.rascunho.itens[0].descricao='PANELA DE PRESSÃO 3L & TAMPA "ESPECIAL" D\'ÁGUA';
   const r=await gerarXml({contexto:c,entrada:entrada(),certificado:svc});
