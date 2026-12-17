@@ -833,3 +833,13 @@ body[data-nutricao-pagina="diario"] .avn-perfil-acoes button:disabled{opacity:.4
 .avn-energia-tabela a{color:#88c9ff;text-decoration:underline}
 .avn-energia-tabela tbody tr:last-child>*{border-bottom:0}
 @media(max-width:600px){.avn-energia-atualizacao{justify-content:space-between}.avn-energia-conferencia>summary{padding:12px}.avn-energia-conferencia>div{padding:0 12px 12px}}
+
+/* Dieta programada: peso final cadastrado da receita, na inclusão e na edição. */
+.avn-dieta-quantidade{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;min-width:0}
+.avn-dieta-quantidade>.avn-field{min-width:0;grid-column:auto!important}
+.avn-dieta-quantidade>.avn-field input{width:100%;min-width:0}
+.avn-dieta-quantidade>.avn-field:has(+button[hidden]){grid-column:1/-1!important}
+.avn-dieta-quantidade>button{white-space:nowrap;font-size:13px;line-height:1.5;padding:10px 9px}
+.avn-dieta-quantidade>button:disabled{opacity:.6;cursor:wait}
+.avn-dieta-quantidade>p{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+.avn-dieta-quantidade>[hidden]{display:none!important}

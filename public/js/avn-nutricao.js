@@ -162,6 +162,7 @@ function selectFoods(){const opt=state.alimentos.filter(f=>f.tipo!=='medicamento
   if(options.some(f=>String(f.id)===prev))e.value=prev;
  }
  atualizarBotaoPesoReceitaDiario();
+ atualizarPesoReceitaInclusao();
 }
 
 /* Diário: usar o rendimento final da receita selecionada, sem registrar consumo. */
@@ -213,6 +214,51 @@ function configurarPesoReceitaDiario(){
  });
  botao.addEventListener('click',preencherPesoReceitaDiario);
  atualizarBotaoPesoReceitaDiario();
+}
+/* Dieta programada: o mesmo atalho do diário, sem salvar nem registrar consumo. */
+let atualizarPesoReceitaInclusao=()=>{};
+function configurarPesoReceitaDieta(form,seletor,campo,botao,status,ativo){
+ let revisao=0;
+ const receitaSelecionada=()=>state.alimentos.find(f=>f.tipo==='receita'&&String(f.id)===seletor.value);
+ function atualizar(){
+  ++revisao;
+  const receita=receitaSelecionada();
+  botao.hidden=!receita;botao.disabled=!receita;
+  status.hidden=true;status.textContent='';
+ }
+ seletor.addEventListener('change',atualizar);
+ campo.addEventListener('input',()=>{
+  // Uma quantidade digitada durante a consulta tem prioridade.
+  if(botao.disabled&&!botao.hidden)atualizar();
+ });
+ botao.addEventListener('click',async()=>{
+  const receita=receitaSelecionada();
+  if(!receita||!state.usuarioId||botao.disabled||!ativo())return;
+  const usuario=state.usuarioId,alimentoId=String(receita.id),revision=++revisao;
+  const atual=()=>revision===revisao&&usuario===state.usuarioId&&form.isConnected&&ativo()&&
+   String(receitaSelecionada()?.id)===alimentoId;
+  botao.disabled=true;
+  status.hidden=false;status.textContent='Consultando peso final da receita…';
+  try{
+   const receitas=await api('/receitas?usuarioId='+encodeURIComponent(usuario));
+   if(!atual())return;
+   const registro=Array.isArray(receitas)?receitas.find(r=>String(r.alimento_id)===alimentoId):null;
+   const peso=Number(registro?.rendimento_g);
+   if(!Number.isFinite(peso)||peso<Number(campo.min)||peso>Number(campo.max))
+    throw Error('Peso final da receita indisponível ou fora dos limites da dieta (0,1 a 10.000 g).');
+   campo.value=String(peso);
+   status.hidden=true;status.textContent='';
+  }catch(e){if(atual()){status.hidden=false;status.textContent=e.message||'Não foi possível consultar o peso da receita.';}}
+  finally{if(atual())botao.disabled=false;}
+ });
+ atualizar();
+ return atualizar;
+}
+function configurarPesoReceitaInclusaoDieta(){
+ atualizarPesoReceitaInclusao=configurarPesoReceitaDieta($('formDieta'),$('dietaAlimento'),$('dietaGramas'),
+  $('dietaPesoReceita'),$('statusPesoReceitaDieta'),()=>$('modalAdicionarDieta').open||$('modalAdicionarRefeicaoDieta').open);
+ for(const id of ['modalAdicionarDieta','modalAdicionarRefeicaoDieta'])
+  $(id).addEventListener('close',atualizarPesoReceitaInclusao);
 }
 function composition(a){return {kcal:a.kcal_100g,proteinas_g:a.proteinas_g_100g,carboidratos_g:a.carboidratos_g_100g,gorduras_g:a.gorduras_g_100g,fibras_g:a.fibras_g_100g,micros:a.micronutrientes_100g||{}};}
 function numeroNutricional(valor){
@@ -622,9 +668,14 @@ function abrirEdicaoDieta(item){
  row.innerHTML='<form class="avn-dieta-edicao">'+
   '<label class="avn-field">Alimento<select name="alimento_id" required>'+current+foods+'</select></label>'+
   '<label class="avn-field">Refeição<select name="refeicao">'+Object.entries(MEALS).map(([id,label])=>'<option value="'+esc(id)+'"'+(id===item.refeicao?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label>'+
-  '<label class="avn-field">Quantidade (g)<input name="quantidade_g" type="number" min="0.1" max="10000" step="any" required value="'+esc(item.quantidade_g)+'"></label>'+
+  '<div class="avn-dieta-quantidade"><label class="avn-field">Quantidade (g)<input name="quantidade_g" type="number" min="0.1" max="10000" step="any" required value="'+esc(item.quantidade_g)+'"></label>'+
+  '<button type="button" class="secondary" data-peso-receita-dieta title="Usar o peso final cadastrado da receita" hidden disabled>Peso cadastrado</button>'+
+  '<p class="muted" data-status-peso-receita-dieta role="status" aria-live="polite" hidden></p></div>'+
   '<div class="avn-dieta-edicao-acoes"><button type="submit" class="primary">Salvar</button><button type="button" class="secondary" data-cancelar-edicao>Cancelar</button></div></form>';
- const form=row.querySelector('form');
+ const form=row.querySelector('form'),usuario=state.usuarioId;
+ configurarPesoReceitaDieta(form,form.elements.alimento_id,form.elements.quantidade_g,
+  form.querySelector('[data-peso-receita-dieta]'),form.querySelector('[data-status-peso-receita-dieta]'),
+  ()=>form.isConnected&&usuario===state.usuarioId);
  form.querySelector('[data-cancelar-edicao]').onclick=()=>renderDiet();
  form.onsubmit=async e=>{
   e.preventDefault();const btn=form.querySelector('button[type=submit]');btn.disabled=true;
@@ -1845,6 +1896,7 @@ function events(){
   if(botao){e.preventDefault();ajustarPesoDieta(botao);}
  });
  window.addEventListener('resize',()=>{if($('modalRankingDieta').open)posicionarRankingDieta();});
+ configurarPesoReceitaInclusaoDieta();
  $('abrirModalDieta').onclick=()=>{$('modalAdicionarDieta').showModal();limparBuscaAlimento('dietaAlimento',true);};
  $('abrirModalMedicamentoDieta').onclick=()=>abrirModalMedicamentoDieta();
  $('fecharModalMedicamentoDieta').onclick=()=>$('modalMedicamentoDieta').close();
