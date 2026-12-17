@@ -116,7 +116,7 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf }) {
     { codigo: 'CLIENTE_FISCAL', mensagem: 'Conferir razão social, CPF/CNPJ, inscrição estadual, indicador de IE e endereço fiscal completo do destinatário. O pedido não confirma esses campos.' },
     { codigo: 'CONDICOES_FISCAIS', mensagem: 'Revisar finalidade, contribuinte/consumidor final, frete, descontos, pagamento e eventuais tributos. O total comercial não é o valor fiscal aprovado.' },
     { codigo: 'REVISAO_TRIBUTARIA', mensagem: 'Revisar os perfis observados e aprovar as regras para esta operação, regime e vigência. Nenhum imposto foi calculado.' },
-    { codigo: 'EMISSAO_BLOQUEADA', mensagem: 'Esta prévia é somente para conferência. O ensaio de XML abaixo não reserva número, transmite ou grava NF-e.' },
+    { codigo: 'EMISSAO_BLOQUEADA', mensagem: 'Esta prévia e o ensaio local não reservam número nem transmitem. A autorização de homologação exige preparação e confirmação separadas.' },
   ];
   for (const p of (preparacao?.pendencias || [])) {
     // Alertas existentes de cadastro; evita duplicar o aviso genérico de emissão.

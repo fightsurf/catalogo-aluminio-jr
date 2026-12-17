@@ -12,7 +12,9 @@ const { decimal } = require('./fiscalRascunho.service');
 // Os cinco XSD do pacote oficial SVRS PL_010i_v1.02 (07/12/2026), comparados byte a byte
 // com @brasil-fiscal/nfe 2.0.9. Falha fechada caso o pacote instalado seja diferente.
 const SCHEMA = 'PL_010i_v1.02';
+// O invólucro enviNFe é do pacote da biblioteca e referencia o leiaute oficial verificado.
 const HASHES = {
+  'enviNFe_v4.00.xsd': '2abfc6198ece784e7a6a4bd1093002d1513d3dbecd4b51d9a207d4ae81ffc2ef',
   'nfe_v4.00.xsd': 'adce3646c13ceb54922ec3142fc1dc45bd4fb839ac35ad583e86c733c07d27df',
   'leiauteNFe_v4.00.xsd': '920eaf722fb4bf1dc807ae23629cc6dca2829a5db46661f635392a1e32cd44ea',
   'DFeTiposBasicos_v1.00.xsd': 'e7e675cf0be2842487ed2b50da946f1acc1d9a527d981b6e47bc3f761af3e851',
@@ -105,7 +107,7 @@ function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
   };
 }
 let schemas;
-async function validarXsd(xml) {
+async function validarXsd(xml, raiz = 'nfe_v4.00.xsd') {
   try {
     if (!schemas) {
       const dir = path.join(path.dirname(require.resolve('@brasil-fiscal/nfe')), '..', 'schemas');
@@ -117,15 +119,21 @@ async function validarXsd(xml) {
       schemas = files;
     }
     if (/<!DOCTYPE|<!ENTITY/.test(xml)) throw new Error('DTD proibido');
-    const r = await validateXML({ xml: [{ fileName:'nfe.xml', contents:xml }], schema: [schemas[0]], preload: schemas.slice(1), maxMemoryPages: 512 });
+    if (!['nfe_v4.00.xsd','enviNFe_v4.00.xsd'].includes(raiz)) throw new Error('Raiz inválida');
+    const r = await validateXML({ xml: [{ fileName:'nfe.xml', contents:xml }], schema: [schemas.find(s=>s.fileName===raiz)], preload: schemas.filter(s=>s.fileName!==raiz), maxMemoryPages: 512 });
     if (!r.valid) falhar('O XML não passou no XSD oficial de homologação. Confira os dados do ensaio.', 'XML_XSD_INVALIDO');
   } catch (e) {
     if (e instanceof FiscalPreparacaoError) throw e;
     falhar('Validador XSD indisponível ou versão de schema divergente. XML bloqueado.', 'XML_XSD_INDISPONIVEL', 503);
   }
 }
-async function gerarXml({ contexto, entrada, certificado, agora = new Date() }) {
+async function gerarXml({ contexto, entrada, certificado, agora = new Date(), numeroAutorizacao = null }) {
   const nota = montarNota(contexto, entrada, agora);
+  if (numeroAutorizacao !== null) {
+    if (!Number.isSafeInteger(numeroAutorizacao)||numeroAutorizacao<1||numeroAutorizacao>999999999) falhar('Numeração de homologação inválida.');
+    nota.identificacao.numero=numeroAutorizacao;
+    nota.informacoesComplementares='ENSAIO DE AUTORIZACAO EM HOMOLOGACAO - SEM VALOR FISCAL - TRIBUTOS NAO APROVADOS';
+  }
   let xml;
   try { xml = new DefaultXmlBuilder().build(nota); }
   catch { falhar('Não foi possível montar o XML deste cenário. Confira os dados.', 'XML_GERACAO'); }

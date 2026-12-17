@@ -113,3 +113,133 @@ test('rota autenticada exige origem, relê pedido e devolve exclusivamente XML d
     for(const k of keys) old[k]===undefined?delete process.env[k]:process.env[k]=old[k];
   }
 });
+
+const {criarServico:criarAutorizacao}=require('../src/services/fiscal/fiscalAutorizacaoHomologacao.service');
+const {criarBancoFiscalFicticio}=require('./helpers/fiscalPg.fixture');
+const sefaz=require('../src/services/fiscal/fiscalSefazAutorizacao');
+const NS='http://www.portalfiscal.inf.br/nfe';
+function respostaNfe({tipo='autorizar',chave,digest,cStat='100',lote=tipo==='autorizar'?'104':'100',amb='2',protocolo='225260000000001'}){
+  const ret=tipo==='autorizar'?'retEnviNFe':'retConsSitNFe';
+  const wsdl=sefaz.SERVICOS[tipo].wsdl;
+  return '<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><nfeResultMsg xmlns="'+wsdl+'"><'+ret+' xmlns="'+NS+'" versao="4.00"><tpAmb>'+amb+'</tpAmb><verAplic>TESTE</verAplic><cStat>'+lote+'</cStat><xMotivo>Lote teste</xMotivo><protNFe versao="4.00"><infProt><tpAmb>'+amb+'</tpAmb><verAplic>TESTE</verAplic><chNFe>'+chave+'</chNFe><dhRecbto>2026-12-17T08:00:00-03:00</dhRecbto><nProt>'+protocolo+'</nProt><digVal>'+digest+'</digVal><cStat>'+cStat+'</cStat><xMotivo>Resposta simulada</xMotivo></infProt></protNFe></'+ret+'></nfeResultMsg></soap12:Body></soap12:Envelope>';
+}
+test('autorização de homologação: prepara, reserva, envia uma vez, valida protocolo/digest e persiste no banco', async()=>{
+  const banco=await criarBancoFiscalFicticio();
+  const c=contexto(),e=entrada();c.rascunho.revisaoXml=e.revisaoXml='a'.repeat(64);
+  let chamadas=0,modo='autorizar',ultima;
+  const cert=fs.readFileSync(path.join(dir,'a.crt'),'utf8');
+  const certificado={assinarXmlHomologacao:svc.assinarXmlHomologacao,enviarNfeHomologacao:async req=>{
+    chamadas++;
+    const o=sefaz.montarRequisicao({...req,certPem:cert});
+    assert.match(o.url,/^https:\/\/nfe-homologacao\.svrs\.rs\.gov\.br\//);
+    if(req.tipo==='autorizar'){
+      assert.match(o.corpo,/<indSinc>1<\/indSinc>/);
+      assert.equal((o.corpo.match(/<NFe xmlns=/g)||[]).length,1);
+      await validarXsd(o.interno,'enviNFe_v4.00.xsd');
+      const {digest}=sefaz.dadosNfe(req.xml,CNPJ,req.chave,cert);ultima={chave:req.chave,digest};
+      if(modo==='timeout')throw new Error('timeout artificial');
+      if(modo==='rejeitar')return respostaNfe({...ultima,cStat:'778'});
+      return respostaNfe(ultima);
+    }
+    assert.match(o.corpo,/<tpAmb>2<\/tpAmb><xServ>CONSULTAR<\/xServ>/);
+    return respostaNfe({...ultima,tipo:'consultar'});
+  }};
+  const service=criarAutorizacao({pool:banco.pool,rascunho:{gerarContexto:async()=>c},certificado});
+  try{
+    const preparar=()=>service.preparar(c.rascunho.pedido.id,c.rascunho.pedido.numero,e,'admin-teste');
+    const a=await preparar();assert.equal(a.estado,'preparado');assert.equal(a.numero,1);assert.equal(chamadas,0);
+    assert.equal((await preparar()).chave,a.chave);
+    assert.match(a.xml,/ENSAIO DE AUTORIZACAO EM HOMOLOGACAO/);
+    await assert.rejects(service.transmitir(a.chave,'INVALIDA','admin-teste'),z=>z.code==='CONFIRMACAO');
+    const result=await Promise.all([service.transmitir(a.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste'),service.transmitir(a.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste')]);
+    assert.equal(chamadas,1);assert.ok(result.some(r=>r.autorizado));const persistido=await service.detalhe(a.chave,'admin-teste');
+    assert.equal(persistido.estado,'autorizado');assert.equal(persistido.protocolo,'225260000000001');assert.equal(persistido.emissaoProducao,false);assert.ok(persistido.retornoXml);
+    assert.equal((await service.transmitir(a.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste')).autorizado,true);assert.equal(chamadas,1);
+    const list=await service.listar('123','0001','admin-teste');assert.equal(list.length,1);assert.equal(list[0].xml,undefined);
+    const outra={...e,prazo:'0'};await assert.rejects(service.preparar('123','0001',outra,'admin-teste'),z=>z.code==='TENTATIVA_EXISTENTE');
+    // Nova tentativa para OUTRO pedido. Falha de rede não repete e exige consulta.
+    c.rascunho.pedido.id='124';c.rascunho.pedido.numero='0002';c.rascunho.revisaoXml=e.revisaoXml='b'.repeat(64);modo='timeout';
+    const b=await preparar();assert.equal(b.numero,2);
+    assert.equal((await service.transmitir(b.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste')).estado,'incerto');
+    assert.equal(chamadas,2);assert.equal((await service.transmitir(b.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste')).estado,'incerto');assert.equal(chamadas,2);
+    await assert.rejects(service.consultar(b.chave,'admin-teste'),z=>z.code==='CONSULTA_AGUARDE');
+    await banco.pool.query("UPDATE fiscal_nfe_autorizacao_homologacao SET enviado_em=NOW()-INTERVAL '60 seconds' WHERE chave=$1",[b.chave]);
+    assert.equal((await service.consultar(b.chave,'admin-teste')).estado,'autorizado');assert.equal(chamadas,3);
+    // Nova nota preparada pode ser descartada antes do envio, sem reutilizar o número.
+    c.rascunho.pedido.id='125';c.rascunho.pedido.numero='0003';c.rascunho.revisaoXml=e.revisaoXml='c'.repeat(64);
+    const d=await preparar();assert.equal(d.numero,3);assert.equal((await service.descartar(d.chave,'admin-teste')).estado,'descartado');
+    assert.equal((await service.transmitir(d.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste')).estado,'descartado');assert.equal(chamadas,3);
+    c.rascunho.revisaoXml=e.revisaoXml='d'.repeat(64);const next=await preparar();assert.equal(next.numero,4);
+    // Alteração da prévia bloqueia o envio.
+    c.rascunho.revisaoXml='e'.repeat(64);await assert.rejects(service.transmitir(next.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste'),z=>z.code==='REVISAO_XML');assert.equal(chamadas,3);
+  }finally{await banco.close();}
+});
+test('parser rejeita produção, chave/digest/protocolo divergentes, XML duplicado e falso lote autorizado',async()=>{
+  const c=contexto(),e=entrada(),r=await gerarXml({contexto:c,entrada:e,certificado:svc,numeroAutorizacao:99});
+  const cert=fs.readFileSync(path.join(dir,'a.crt'),'utf8');
+  const {digest}=sefaz.dadosNfe(r.xml,CNPJ,r.chave,cert);
+  const good=respostaNfe({chave:r.chave,digest});
+  assert.equal(sefaz.interpretarResposta(good,'autorizar',r.chave,digest).situacao,'autorizado');
+  for(const xml of [good.replaceAll('<tpAmb>2</tpAmb>','<tpAmb>1</tpAmb>'),good.replace(r.chave,'1'.repeat(44)),good.replace(digest,'A'.repeat(27)+'='),good.replace('225260000000001','1'),good.replace('<cStat>104</cStat>','<cStat>103</cStat>'),good.replace('<cStat>104</cStat>','<cStat>104</cStat><cStat>100</cStat>'),good.replace('<soap12:Envelope','<!DOCTYPE x><soap12:Envelope')]){
+    assert.throws(()=>sefaz.interpretarResposta(xml,'autorizar',r.chave,digest));
+  }
+  const semProt=good.replace(/<protNFe[\s\S]*?<\/protNFe>/,'');
+  assert.equal(sefaz.interpretarResposta(semProt,'autorizar',r.chave,digest).situacao,'incerto');
+  assert.equal(sefaz.interpretarResposta(respostaNfe({chave:r.chave,digest,cStat:'204'}),'autorizar',r.chave,digest).situacao,'incerto');
+  assert.equal(sefaz.interpretarResposta(respostaNfe({chave:r.chave,digest,cStat:'778'}),'autorizar',r.chave,digest).situacao,'rejeitado');
+  assert.throws(()=>sefaz.montarRequisicao({tipo:'autorizar',cnpj:CNPJ,chave:r.chave,xml:r.xml.replace('<tpAmb>2</tpAmb>','<tpAmb>1</tpAmb>'),certPem:cert,lote:'1'}));
+  const offline=await gerarXml({contexto:c,entrada:e,certificado:svc});
+  assert.throws(()=>sefaz.montarRequisicao({tipo:'autorizar',cnpj:CNPJ,chave:offline.chave,xml:offline.xml,certPem:cert,lote:'1'}));
+});
+test('A1 e transporte SOAP real isolado: usa TLS obrigatório, destino fixo, 1 NF-e e não revela senha',async()=>{
+  const {EventEmitter}=require('node:events');
+  const c=contexto(),e=entrada(),r=await gerarXml({contexto:c,entrada:e,certificado:svc,numeroAutorizacao:15});
+  const cert=fs.readFileSync(path.join(dir,'a.crt'),'utf8');
+  const {digest}=sefaz.dadosNfe(r.xml,CNPJ,r.chave,cert);
+  let calls=0,pfxRef;
+  const s=criarServico({arquivo:path.join(dir,'a.b64'),obterSenha:()=>SENHA,obterEmitente:async()=>c.emitente,
+    enviarNfe:async req=>{
+      pfxRef=req.pfx;
+      return sefaz.enviarRequisicao(req,(url,opts,callback)=>{
+        calls++;
+        assert.equal(url,sefaz.SERVICOS.autorizar.url);assert.equal(opts.rejectUnauthorized,true);assert.equal(opts.allowPartialTrustChain,false);
+        assert.equal(opts.minVersion,'TLSv1.2');assert.ok(opts.ca.length);assert.equal(opts.passphrase,SENHA);
+        assert.ok(Buffer.isBuffer(opts.pfx));assert.equal(opts.headers.SOAPAction,NS+'/wsdl/NFeAutorizacao4/nfeAutorizacaoLote');
+        const request=new EventEmitter();request.destroy=()=>{};
+        request.end=corpo=>{
+          assert.match(corpo,/<indSinc>1<\/indSinc>/);assert.doesNotMatch(corpo,/PRIVATE KEY|apenas-senha-ficticia/);
+          const res=new EventEmitter();res.statusCode=200;res.destroy=()=>{};
+          const xml=respostaNfe({chave:r.chave,digest});
+          setImmediate(()=>{callback(res);res.emit('data',Buffer.from(xml));res.emit('end');});
+        };
+        return request;
+      });
+    }});
+  const resp=await s.enviarNfeHomologacao({tipo:'autorizar',cnpj:CNPJ,chave:r.chave,xml:r.xml,lote:'15'});
+  assert.equal(calls,1);assert.equal(sefaz.interpretarResposta(resp,'autorizar',r.chave,digest).situacao,'autorizado');assert.ok(pfxRef.every(v=>v===0));
+  await assert.rejects(s.enviarNfeHomologacao({tipo:'autorizar',cnpj:CNPJ,chave:r.chave,xml:r.xml.replace('<tpAmb>2</tpAmb>','<tpAmb>1</tpAmb>'),lote:'15'}));assert.equal(calls,1);
+});
+test('rotas de autorização exigem sessão, confirmação e origem; não aceitam XML arbitrário no envio',async()=>{
+  const express=require('express'),{authRoutes,requireAuth}=require('../src/middlewares/adminAuth.middleware'),{criarRouter}=require('../src/routes/fiscal/rascunho.routes');
+  const keys=['ADMIN_USER','ADMIN_PASSWORD','ADMIN_SESSION_SECRET'];const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  Object.assign(process.env,{ADMIN_USER:'ficticio',ADMIN_PASSWORD:'senha-local',ADMIN_SESSION_SECRET:'segredo-local'});
+  let server;const calls=[],chave='25'+'1'.repeat(42);
+  try{
+    const app=express();app.use(express.json());app.use(authRoutes);
+    app.use('/fiscal',requireAuth,criarRouter({autorizacao:{preparar:async(...args)=>{calls.push(['preparar',...args]);return {estado:'preparado'};},transmitir:async(...args)=>{calls.push(['transmitir',...args]);return {estado:'incerto'};},listar:async()=>[]},cooldownMs:0}));
+    await new Promise(r=>{server=app.listen(0,'127.0.0.1',r);});
+    const base='http://127.0.0.1:'+server.address().port, prep=base+'/fiscal/pedidos/123/autorizacoes?numero=0001',send=base+'/fiscal/autorizacoes/'+chave+'/transmitir';
+    const headers={'Content-Type':'application/json',Accept:'application/json','X-Fiscal-Request':'1'};
+    const post=(url,body,h=headers)=>fetch(url,{method:'POST',headers:h,body:JSON.stringify(body)});
+    assert.equal((await post(send,{confirmacao:'TRANSMITIR_HOMOLOGACAO'})).status,401);
+    const login=await post(base+'/auth/login',{usuario:'ficticio',senha:'senha-local'});headers.Cookie=login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await post(send,{confirmacao:'TRANSMITIR_HOMOLOGACAO'},{...headers,Origin:'https://example.invalid'})).status,403);
+    assert.equal((await post(send,{confirmacao:'TRANSMITIR_HOMOLOGACAO',xml:'<NFe/>'})).status,400);
+    assert.equal((await post(send,{confirmacao:'PRODUCAO'})).status,400);
+    assert.equal((await post(prep,{entrada:entrada(),confirmacaoDestinatario:false})).status,400);
+    assert.equal(calls.length,0);
+    assert.equal((await post(prep,{entrada:entrada(),confirmacaoDestinatario:true})).status,200);
+    assert.equal((await post(send,{confirmacao:'TRANSMITIR_HOMOLOGACAO'})).status,200);
+    assert.equal(calls.length,2);assert.equal(calls[1][1],chave);assert.equal(calls[1][2],'TRANSMITIR_HOMOLOGACAO');
+  }finally{if(server)await new Promise(r=>server.close(r));for(const k of keys)old[k]===undefined?delete process.env[k]:process.env[k]=old[k];}
+});
