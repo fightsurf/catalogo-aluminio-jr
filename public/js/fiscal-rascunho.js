@@ -26,7 +26,7 @@
   function entradaTeste(d){
     const fd=new FormData(testeForm),get=k=>String(fd.get(k)||'').trim();
     return { revisaoXml:d.revisaoXml, confirmado:$('xmlTesteConfirmar').checked,
-      destinatario:Object.fromEntries(['documento','indicadorIE','ie','logradouro','numero','bairro','cep'].map(k=>[k,get(k)])),
+      destinatario:Object.fromEntries(['documento','indicadorIE','ie','logradouro','numero','bairro','cep'].map(k=>[k,d.destinatarioFiscal?.dados?.[k] || ''])),
       itens:d.itens.map(i=>({linha:i.linha,...Object.fromEntries(['ncm','cfop','origem','unidade'].map(k=>[k,get(k+'_'+i.linha)]))})),
       ...Object.fromEntries(['consumidorFinal','presenca','frete','pagamento','prazo'].map(k=>[k,get(k)])) };
   }
@@ -118,35 +118,32 @@
     teste.hidden = false;
     const destinatario = $('xmlTesteDest'), linhas = $('xmlTesteItens'), cond = $('xmlTesteCondicoes');
     destinatario.replaceChildren(); linhas.replaceChildren(); cond.replaceChildren(); $('xmlTesteConfirmar').checked = false;
+    const fiscal = d.destinatarioFiscal;
+    const dados = fiscal?.dados || {};
     const apto = d.emitente?.crt === '1' && d.totais.conciliado && d.pedido.situacao &&
-      d.pedido.cliente.codigoMunicipio && d.operacao && d.itens.length <= 100 &&
+      fiscal?.status === 'disponivel' && dados.codigoMunicipio && d.operacao && d.itens.length <= 100 &&
       d.itens.every(i => i.status === 'pendente_revisao' && i.perfil && i.subtotal === i.subtotalCalculado);
     testeForm.hidden = !apto;
-    if (!apto) { msgXml('Revise a situação, o regime, o município, os vínculos e os subtotais antes de gerar o XML.', true); return; }
-    testeSnapshot = d;
-    campoTeste(destinatario,'documento','CPF/CNPJ (somente números)',{pattern:'[0-9]{11}|[0-9]{14}',max:14});
-    const indicador = campoTeste(destinatario,'indicadorIE','Indicador de IE',{options:[['1','Contribuinte com IE'],['2','Contribuinte isento'],['9','Não contribuinte']]});
-    const ie = campoTeste(destinatario,'ie','Inscrição estadual (se contribuinte)',{pattern:'[0-9]{2,14}',max:14,required:false});
-    ie.disabled = true; indicador.addEventListener('change',()=>{ie.required = indicador.value === '1'; ie.disabled = !ie.required; if (!ie.required) ie.value = '';});
-    campoTeste(destinatario,'logradouro','Logradouro'); campoTeste(destinatario,'numero','Número'); campoTeste(destinatario,'bairro','Bairro');
-    campoTeste(destinatario,'cep','CEP (somente números)',{pattern:'[0-9]{8}',max:8});
-    const fiscal = d.destinatarioFiscal;
-    if (fiscal?.status === 'compativel') {
-      const dados = fiscal.dados || {};
-      for (const k of ['documento','indicadorIE','logradouro','numero','bairro','cep']) {
-        const input = destinatario.querySelector('[name="'+k+'"]');
-        if (dados[k] && (k !== 'documento' || /^\d{11}$|^\d{14}$/.test(dados[k]))) input.value = dados[k];
-      }
-      indicador.dispatchEvent(new Event('change'));
-      if (indicador.value === '1' && dados.ie) ie.value = dados.ie;
-      const aviso = el('p','Dados do cadastro fiscal '+(dados.razaoSocial ? 'de '+dados.razaoSocial : 'do cliente')+'. Confira os campos antes de confirmar a homologação.'+
-        (dados.documento && /[A-Z]/.test(dados.documento) ? ' O ensaio atual ainda não suporta documento alfanumérico.' : ''));
-      destinatario.prepend(aviso);
-    } else if (fiscal?.status === 'revisar_endereco') {
-      destinatario.prepend(el('p','O endereço fiscal cadastrado diverge ou está incompleto. Confira o cadastro do cliente e o município do pedido antes de preencher.'));
-    } else if (fiscal?.status === 'indisponivel') {
-      destinatario.prepend(el('p','Cadastro fiscal indisponível. Confira os dados manualmente.'));
+    if (!apto) {
+      if (fiscal?.status !== 'disponivel') msgXml('Complete ou recarregue o cadastro fiscal do cliente antes de gerar o XML. '+(fiscal?.pendencias || []).join(' '),true);
+      else msgXml('Revise a situação, o regime, o município fiscal, os vínculos e os subtotais antes de gerar o XML.', true);
+      return;
     }
+    testeSnapshot = d;
+    const aviso = el('p','Dados fiscais de '+dados.razaoSocial+'. Para alterar, edite o cadastro do cliente e gere novamente o rascunho.');
+    destinatario.append(aviso);
+    const camposFiscais = [
+      ['documento','CPF/CNPJ'],['razaoSocial','Razão social / nome completo'],
+      ['ie','Inscrição estadual'],['logradouro','Logradouro'],['numero','Número'],
+      ['complemento','Complemento'],['bairro','Bairro'],['cep','CEP'],
+      ['municipio','Município fiscal'],['uf','UF fiscal'],['codigoMunicipio','Código IBGE fiscal'],['emailNfe','E-mail para NF-e']
+    ];
+    for (const [key,label] of camposFiscais) {
+      const input = campoTeste(destinatario,key,label,{required:false,max:key==='emailNfe'?254:60});
+      input.value = dados[key] || ''; input.readOnly = true;
+    }
+    const indicador = campoTeste(destinatario,'indicadorIE','Indicador de IE',{required:false,options:[['1','Contribuinte com IE'],['2','Contribuinte isento'],['9','Não contribuinte']]});
+    indicador.value = dados.indicadorIE; indicador.disabled = true;
     for (const i of d.itens) {
       const card = el('article',null,'fiscal-pedido-item'), grid = el('div',null,'fiscal-form-grid');
       card.append(el('h4',i.linha + '. ' + valor(i.descricao)),grid); linhas.append(card);
@@ -252,11 +249,13 @@
     gerar.disabled = !encontrados.some(p => p.id === pedidoSelect.value && !p.cancelado);
   }
   function renderizar(d) {
-    const p = d.pedido, c = p.cliente;
+    const p = d.pedido, c = p.cliente, fiscal = d.destinatarioFiscal?.dados;
     campos(resumo, [
       ['Pedido', p.numero], ['Cliente', c.nome], ['Código do cliente', c.codigo],
-      ['Município / UF', [c.cidade, c.uf].filter(Boolean).join(' / ') || null],
-      ['Código IBGE encontrado', c.codigoMunicipio], ['Operação', d.operacao],
+      ['Município / UF comercial', [c.cidade, c.uf].filter(Boolean).join(' / ') || null],
+      ['Código IBGE comercial', c.codigoMunicipio],
+      ['Município / UF fiscal (NF-e)', [fiscal?.municipio, fiscal?.uf].filter(Boolean).join(' / ') || 'Cadastro fiscal pendente'],
+      ['Código IBGE fiscal', fiscal?.codigoMunicipio], ['Operação (destino fiscal)', d.operacao],
       ['Emitente', d.emitente?.razaoSocial], ['Valor comercial do pedido', moeda(d.totais.totalPedido)],
       ['Soma dos subtotais', moeda(d.totais.somaItens)], ['Conciliação comercial', d.totais.conciliado ? 'Confere' : 'Revisar'],
       ['Valor fiscal da NF-e', 'Ainda não definido'],
