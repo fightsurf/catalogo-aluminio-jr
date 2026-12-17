@@ -99,6 +99,11 @@ function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
       cofins: { cst: '49', quantidade: 0, aliquotaPorUnidade: 0, valor: 0 } };
   });
   const total = valorExato(r.totais.totalPedido, 2, 'total');
+  // Registro manual de pagamento: não há integração bancária neste ensaio.
+  // 17 (Pix dinâmico) utiliza o grupo card com tpIntegra=2; 20 (Pix chave/estático) não.
+  const formaPagamento = opcao(entrada.pagamento, 'pagamento', ['01','14','15','17','20']);
+  const pagamento = { formaPagamento, indicadorPagamento: Number(opcao(entrada.prazo,'prazo',['0','1'])),
+    valor: total, ...(formaPagamento === '17' ? { tipoIntegracao: 2 } : {}) };
   return {
     identificacao: { modelo: '55', ambiente: 2, naturezaOperacao: 'VENDA DE MERCADORIA TESTE', tipoOperacao: 1,
       destinoOperacao: r.operacao === 'interna' ? 1 : 2, finalidade: 1, consumidorFinal: Number(final),
@@ -114,7 +119,7 @@ function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
         complemento: f.complemento ? campo(f.complemento,'complemento fiscal',60) : undefined },
       email: f.emailNfe ? campo(f.emailNfe,'e-mail fiscal',60) : undefined },
     produtos, transporte: { modalidadeFrete: Number(opcao(entrada.frete,'modalidade do frete',['0','1','2','3','4','9'])) },
-    pagamento: { pagamentos: [{ formaPagamento: opcao(entrada.pagamento,'pagamento',['01','14','15']), indicadorPagamento: Number(opcao(entrada.prazo,'prazo',['0','1'])), valor: total }] },
+    pagamento: { pagamentos: [pagamento] },
     informacoesComplementares: 'ENSAIO TECNICO - SEM VALOR FISCAL - NAO TRANSMITIR - TRIBUTOS NAO APROVADOS',
   };
 }

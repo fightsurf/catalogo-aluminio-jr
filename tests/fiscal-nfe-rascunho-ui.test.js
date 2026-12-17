@@ -99,12 +99,14 @@ test('ensaio exige confirmação e envia somente campos de teste; editar ou troc
     assert.equal($('xmlTesteSecao').hidden,false); assert.equal($('xmlTesteForm').hidden,false);
     const form=$('xmlTesteForm'), campos=form.elements;
     assert.equal(campos.ncm_1.value,'');assert.equal(campos.cfop_1.value,'');assert.equal($('xmlTesteBaixar').hidden,true);
+    assert.ok([...campos.pagamento.options].some(o=>o.value==='17'));
+    assert.ok([...campos.pagamento.options].some(o=>o.value==='20'));
     form.dispatchEvent(new dom.window.Event('submit',{cancelable:true})); await tick();assert.equal(posts.length,0);
-    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',ncm_1:'76151000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'0',pagamento:'14',prazo:'1'};
+    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',ncm_1:'76151000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'1',pagamento:'20',prazo:'0'};
     for(const [k,v] of Object.entries(valores)) {campos[k].value=v; campos[k].dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
     $('xmlTesteConfirmar').checked=true;
     form.dispatchEvent(new dom.window.Event('submit',{cancelable:true}));await tick();
-    assert.equal(posts.length,1);const b=JSON.parse(posts[0].opts.body);assert.equal(b.confirmado,true);assert.equal(b.itens[0].ncm,'76151000');assert.equal(b.revisaoXml,'teste');assert.equal(posts[0].opts.headers['X-Fiscal-Request'],'1');
+    assert.equal(posts.length,1);const b=JSON.parse(posts[0].opts.body);assert.equal(b.confirmado,true);assert.equal(b.pagamento,'20');assert.equal(b.prazo,'0');assert.equal(b.itens[0].ncm,'76151000');assert.equal(b.revisaoXml,'teste');assert.equal(posts[0].opts.headers['X-Fiscal-Request'],'1');
     assert.equal($('xmlTesteBaixar').hidden,false);assert.match($('xmlTesteMensagem').textContent,/Nenhuma NF-e foi transmitida/);
     campos.ncm_1.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert.equal($('xmlTesteBaixar').hidden,true);
     digitar('456');assert.equal($('xmlTesteSecao').hidden,true);
