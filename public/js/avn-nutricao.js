@@ -153,6 +153,13 @@ async function loadNutrients(preserve=false){
   sincronizar();
  }
  function limparBuscaAlimento(id,focar=false){buscasAlimento.get(id)?.limpar(focar);}
+ // A cada inclusão, invalida a busca anterior e limpa a porção sem alterar a refeição.
+ function limparCamposInclusaoAlimento(id,gramasId){
+  $(gramasId).value='';
+  if(buscasAlimento.has(id)){limparBuscaAlimento(id,true);return;}
+  const seletor=$(id);seletor.value='';
+  seletor.dispatchEvent(new Event('change',{bubbles:true}));seletor.focus();
+ }
 function selectFoods(){const opt=state.alimentos.filter(f=>f.tipo!=='medicamento').map(f=>`<option value="${f.id}">${f.tipo==='suplemento'?'Suplemento · ':f.tipo==='receita'?'Receita · ':''}${esc(f.nome)}${f.preparo?' · '+esc(f.preparo):''}${f.marca?' · '+esc(f.marca):''}</option>`).join('');
  for(const id of ['diarioAlimento','dietaAlimento']){if(!has(id))continue;const e=$(id),prev=e.value;e.innerHTML='<option value="">Selecione um alimento</option>'+opt;if(state.alimentos.some(f=>f.tipo!=='medicamento'&&String(f.id)===prev))e.value=prev;if(PAGE==='diario'||PAGE==='dieta')configurarBuscaAlimento(id);}
  if(has('dietaMedicamento')){
@@ -731,7 +738,7 @@ function abrirModalAdicionarNaRefeicao(refeicao){
  destinoImportacaoDieta();
  $('tituloAdicionarRefeicaoDieta').textContent='➕ Adicionar alimento · '+MEALS[refeicao];
  modal.showModal();
- limparBuscaAlimento('dietaAlimento',true);
+ limparCamposInclusaoAlimento('dietaAlimento','dietaGramas');
 }
 function devolverFormularioDieta(){
  const modal=$('modalAdicionarRefeicaoDieta'), seletor=$('dietaRefeicao');
@@ -1826,7 +1833,7 @@ function events(){
  });
  window.addEventListener('resize',()=>{if($('modalRankingDiario').open)posicionarRankingDiario();});
  configurarPesoReceitaDiario();
- $('abrirModalDiario').onclick=()=>{$('modalAdicionarDiario').showModal();limparBuscaAlimento('diarioAlimento',true);};
+ $('abrirModalDiario').onclick=()=>{$('modalAdicionarDiario').showModal();limparCamposInclusaoAlimento('diarioAlimento','diarioGramas');};
  $('fecharModalDiario').onclick=()=>$('modalAdicionarDiario').close();
  $('modalAdicionarDiario').addEventListener('close',()=>ativarAbaDiario('avulso'));
  const abasDiario=[...document.querySelectorAll('#modalAdicionarDiario [role="tab"]')];
@@ -1897,7 +1904,7 @@ function events(){
  });
  window.addEventListener('resize',()=>{if($('modalRankingDieta').open)posicionarRankingDieta();});
  configurarPesoReceitaInclusaoDieta();
- $('abrirModalDieta').onclick=()=>{$('modalAdicionarDieta').showModal();limparBuscaAlimento('dietaAlimento',true);};
+ $('abrirModalDieta').onclick=()=>{$('modalAdicionarDieta').showModal();limparCamposInclusaoAlimento('dietaAlimento','dietaGramas');};
  $('abrirModalMedicamentoDieta').onclick=()=>abrirModalMedicamentoDieta();
  $('fecharModalMedicamentoDieta').onclick=()=>$('modalMedicamentoDieta').close();
  $('formMedicamentoDieta').onsubmit=async e=>{

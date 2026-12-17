@@ -347,7 +347,7 @@ if(PAGE==='diario'){
  $('confirmarCopiarDe').onclick=confirmarCopiarDe;
  $('listaDiario').addEventListener('click',e=>{
   const add=e.target.closest('[data-diario-adicionar]');
-  if(add){$('diarioRefeicao').value=add.dataset.diarioAdicionar;$('modalAdicionarDiario').showModal();return;}
+  if(add){$('diarioRefeicao').value=add.dataset.diarioAdicionar;$('abrirModalDiario').click();return;}
   const copy=e.target.closest('[data-diario-repetir]');
   if(copy){abrirCopia(copy.dataset.diarioRepetir);return;}
   const from=e.target.closest('[data-diario-copiar-de]');

@@ -10,6 +10,8 @@ class FornecedorService {
           f.nome,
           f.contato_principal,
           f.telefone,
+          f.contato_secundario,
+          f.telefone_secundario,
           f.cidade_id,
           c.nome AS cidade,
           c.estado
@@ -43,6 +45,8 @@ class FornecedorService {
           f.nome,
           f.contato_principal,
           f.telefone,
+          f.contato_secundario,
+          f.telefone_secundario,
           f.cidade_id,
           c.nome AS cidade,
           c.estado
@@ -62,8 +66,8 @@ class FornecedorService {
   async criar(data) {
     try {
       const query = `
-        INSERT INTO fornecedores (nome, contato_principal, telefone, cidade_id)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO fornecedores (nome, contato_principal, telefone, cidade_id, contato_secundario, telefone_secundario)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING *
       `;
 
@@ -71,7 +75,9 @@ class FornecedorService {
         data.nome,
         data.contato_principal,
         data.telefone,
-        data.cidade_id
+        data.cidade_id,
+        data.contato_secundario ?? null,
+        data.telefone_secundario ?? null
       ];
 
       const result = await pool.query(query, values);
@@ -89,8 +95,10 @@ class FornecedorService {
         SET nome = $1,
             contato_principal = $2,
             telefone = $3,
-            cidade_id = $4
-        WHERE id = $5
+            cidade_id = $4,
+            contato_secundario = CASE WHEN $5::boolean THEN $6::text ELSE contato_secundario END,
+            telefone_secundario = CASE WHEN $7::boolean THEN $8::text ELSE telefone_secundario END
+        WHERE id = $9
         RETURNING *
       `;
 
@@ -99,6 +107,10 @@ class FornecedorService {
         data.contato_principal,
         data.telefone,
         data.cidade_id,
+        data.contato_secundario !== undefined,
+        data.contato_secundario ?? null,
+        data.telefone_secundario !== undefined,
+        data.telefone_secundario ?? null,
         id
       ];
 

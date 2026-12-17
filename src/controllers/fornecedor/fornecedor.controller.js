@@ -1,5 +1,9 @@
 const fornecedorService = require('../../services/fornecedor/fornecedor.service');
 
+// undefined preserva o campo em atualizações de clientes antigos; vazio/null limpa.
+const normalizarOpcional = valor => valor === undefined ? undefined : (valor === null ? null : valor.trim() || null);
+const opcionalInvalido = valor => valor != null && typeof valor !== 'string';
+
 class FornecedorController {
 
   async listar(req, res) {
@@ -32,8 +36,11 @@ class FornecedorController {
 
   async criar(req, res) {
     try {
-      const { nome, contato_principal, telefone, cidade_id } = req.body;
+      const { nome, contato_principal, telefone, cidade_id, contato_secundario, telefone_secundario } = req.body;
 
+      if ([contato_secundario, telefone_secundario].some(opcionalInvalido)) {
+        return res.status(400).json({ error: 'Contato e telefone secundários devem ser texto.' });
+      }
       if (!nome || !contato_principal || !telefone || !cidade_id) {
         return res.status(400).json({ error: 'Todos os campos são obrigatórios' });
       }
@@ -42,7 +49,9 @@ class FornecedorController {
         nome,
         contato_principal,
         telefone,
-        cidade_id
+        cidade_id,
+        contato_secundario: normalizarOpcional(contato_secundario),
+        telefone_secundario: normalizarOpcional(telefone_secundario)
       });
 
       return res.status(201).json(novoFornecedor);
@@ -56,8 +65,11 @@ class FornecedorController {
   async atualizar(req, res) {
     try {
       const { id } = req.params;
-      const { nome, contato_principal, telefone, cidade_id } = req.body;
+      const { nome, contato_principal, telefone, cidade_id, contato_secundario, telefone_secundario } = req.body;
 
+      if ([contato_secundario, telefone_secundario].some(opcionalInvalido)) {
+        return res.status(400).json({ error: 'Contato e telefone secundários devem ser texto.' });
+      }
       if (!nome || !contato_principal || !telefone || !cidade_id) {
         return res.status(400).json({ error: 'Todos os campos são obrigatórios' });
       }
@@ -66,7 +78,9 @@ class FornecedorController {
         nome,
         contato_principal,
         telefone,
-        cidade_id
+        cidade_id,
+        contato_secundario: normalizarOpcional(contato_secundario),
+        telefone_secundario: normalizarOpcional(telefone_secundario)
       });
 
       if (!atualizado) {

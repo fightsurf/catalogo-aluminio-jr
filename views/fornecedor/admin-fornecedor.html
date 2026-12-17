@@ -181,14 +181,16 @@
 
     <div class="grid">
       <input type="text" id="nome" placeholder="Nome" required>
-      <input type="text" id="contato" placeholder="Contato Principal" required>
-
-      <input type="text" id="telefone" placeholder="Telefone" required>
-
       <div class="cidade-wrapper">
         <input type="text" id="cidadeBusca" placeholder="Digite a cidade" autocomplete="off" required>
         <div id="cidadeResultados"></div>
       </div>
+
+      <input type="text" id="contato" placeholder="Contato principal" required>
+      <input type="text" id="telefone" placeholder="Telefone" required>
+
+      <input type="text" id="contatoSecundario" placeholder="Contato secundário" aria-label="Contato secundário">
+      <input type="tel" id="telefoneSecundario" placeholder="Telefone do contato secundário" aria-label="Telefone do contato secundário">
 
       <div class="form-actions full">
         <button class="btn-salvar" onclick="salvar()">Salvar</button>
@@ -289,6 +291,8 @@ async function editar(id) {
   document.getElementById('nome').value = fornecedor.nome || '';
   document.getElementById('contato').value = fornecedor.contato_principal || '';
   document.getElementById('telefone').value = fornecedor.telefone || '';
+  document.getElementById('contatoSecundario').value = fornecedor.contato_secundario || '';
+  document.getElementById('telefoneSecundario').value = fornecedor.telefone_secundario || '';
   cidadeIdInput.value = fornecedor.cidade_id || '';
 
   if (fornecedor.cidade && fornecedor.estado) {
@@ -311,6 +315,8 @@ async function salvar() {
   const nome = document.getElementById('nome').value.trim();
   const contato_principal = document.getElementById('contato').value.trim();
   const telefone = document.getElementById('telefone').value.trim();
+  const contato_secundario = document.getElementById('contatoSecundario').value.trim();
+  const telefone_secundario = document.getElementById('telefoneSecundario').value.trim();
   const cidade_id = Number(cidadeIdInput.value);
 
   if (!nome || !contato_principal || !telefone || !cidade_id) {
@@ -322,7 +328,9 @@ async function salvar() {
     nome,
     contato_principal,
     telefone,
-    cidade_id
+    cidade_id,
+    contato_secundario,
+    telefone_secundario
   };
 
   const url = id ? `${API}/${id}` : API;
@@ -364,6 +372,8 @@ function limparFormulario() {
   document.getElementById('nome').value = '';
   document.getElementById('contato').value = '';
   document.getElementById('telefone').value = '';
+  document.getElementById('contatoSecundario').value = '';
+  document.getElementById('telefoneSecundario').value = '';
   cidadeInput.value = '';
   cidadeIdInput.value = '';
   cidadeResultados.innerHTML = '';
