@@ -87,7 +87,7 @@ test('prévia vincula somente código legado, exige coincidência do município 
   assert.equal(r2.destinatarioFiscal.status,'revisar_endereco');assert.notEqual(r.revisaoXml,r2.revisaoXml);
 });
 test('UI carrega dados de cliente, ignora retorno antigo, preserva conflitos e salva só mediante ação',async()=>{
-  const dom=new JSDOM('<div id="clienteFiscal"></div>',{runScripts:'outside-only',url:'https://example.invalid'});
+  const dom=new JSDOM('<button id="btnAbrirClienteFiscal">Dados fiscais para NFE</button><dialog id="clienteFiscal"></dialog>',{runScripts:'outside-only',url:'https://example.invalid'});
   const {window:w}=dom, calls=[];
   let resolveAntigo;
   w.fetch=async(url,opts)=>{
@@ -103,6 +103,9 @@ test('UI carrega dados de cliente, ignora retorno antigo, preserva conflitos e s
     const antigo=api.selecionar('40');await api.selecionar('41');
     resolveAntigo({ok:true,json:async()=>({ok:true,cadastro:{versao:1,dados:{razaoSocial:'ANTIGO'}}})});await antigo;
     assert.equal($('cf-razaoSocial').value,'ATUAL');
+    assert.equal($('clienteFiscal').hasAttribute('open'),false);
+    $('btnAbrirClienteFiscal').click();
+    assert.equal($('clienteFiscal').hasAttribute('open'),true);
     const input=doc.querySelector('input[type=file]');
     Object.defineProperty(input,'files',{value:[new w.File(['imagem'],'imagem.png',{type:'image/png'})]});
     input.dispatchEvent(new w.Event('change'));await new Promise(r=>setImmediate(r));
@@ -112,6 +115,24 @@ test('UI carrega dados de cliente, ignora retorno antigo, preserva conflitos e s
     assert.equal($('cf-razaoSocial').value,'ATUAL');assert.equal($('cf-cep').value,'65935000');
     await api.salvarPara('41',api.capturar());
     assert.equal(JSON.parse(calls.at(-1)[1].body).versao,3);assert.equal(api.capturar(),null);
+    // Colar imagem usa a mesma rota de IA, sem gravar automaticamente.
+    const paste=$('cf-colar-imagem');
+    const event=new w.Event('paste',{bubbles:true,cancelable:true});
+    Object.defineProperty(event,'clipboardData',{value:{items:[{kind:'file',type:'image/png',getAsFile:()=>new w.File(['imagem'],'clipboard.png',{type:'image/png'})}]}});
+    const puts=calls.filter(([,o])=>o.method==='PUT').length;
+    paste.dispatchEvent(event);await new Promise(r=>setImmediate(r));
+    assert.equal(event.defaultPrevented,true);
+    assert.equal(calls.at(-1)[0],'/api/fiscal/clientes/extrair-imagem');
+    assert.equal(calls.filter(([,o])=>o.method==='PUT').length,puts);
+    assert.equal($('cf-razaoSocial').value,'ATUAL');
+    [...doc.querySelectorAll('button')].find(b=>b.textContent==='Descartar leitura').click();
     api.reset();assert.equal($('cf-razaoSocial').value,'');
+    assert.equal($('clienteFiscal').hasAttribute('open'),false);assert.equal(api.capturar(),null);
+    $('btnAbrirClienteFiscal').click();$('cf-razaoSocial').value='NOVO';
+    $('cf-razaoSocial').dispatchEvent(new w.Event('input',{bubbles:true}));
+    [...doc.querySelectorAll('button')].find(b=>b.textContent==='Aplicar ao cadastro do cliente').click();
+    assert.equal($('clienteFiscal').hasAttribute('open'),false);
+    assert.equal(api.capturar().dados.razaoSocial,'NOVO');
+    assert.equal(calls.filter(([,o])=>o.method==='PUT').length,puts);
   }finally{w.close();}
 });
