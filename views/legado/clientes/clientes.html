@@ -294,7 +294,7 @@
       .linha-botoes .btn { flex: 1; }
     }
   </style>
-  <link rel="stylesheet" href="/css/cliente-fiscal.css" />
+  <link rel="stylesheet" href="/css/cliente-fiscal.css?v=20261217-modal" />
 </head>
 
 <body>
@@ -352,10 +352,9 @@
             </select>
           </div>
         </div>
-
-        <section id="clienteFiscal" aria-label="Dados fiscais"></section>
         <div class="linha-botoes">
           <button id="btnSalvarCliente" class="btn btn-success" type="submit">Salvar cliente</button>
+          <button id="btnAbrirClienteFiscal" type="button" class="btn btn-secondary" aria-haspopup="dialog" aria-controls="clienteFiscal">Dados fiscais para NFE</button>
           <button id="btnCancelarEdicao" class="btn btn-secondary" type="button">Cancelar edição</button>
           <button id="btnInserirPedidoAposSalvar" class="btn btn-primary" type="button" hidden>Inserir pedido</button>
         </div>
@@ -437,7 +436,8 @@
     </div>
   </div>
 
-  <script src="/js/cliente-fiscal.js"></script>
+  <dialog id="clienteFiscal" aria-labelledby="cf-titulo"></dialog>
+  <script src="/js/cliente-fiscal.js?v=20261217-modal"></script>
   <script src="/js/perfil-compras-chart.js"></script>
   <script>
     const formCliente = document.getElementById('formCliente');

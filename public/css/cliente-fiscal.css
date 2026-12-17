@@ -1,4 +1,13 @@
-#clienteFiscal { margin: 18px 0; padding: 14px; border: 1px solid #cbd5e1; border-radius: 12px; }
+#clienteFiscal { box-sizing: border-box; margin: auto; padding: 18px; width: min(760px, calc(100% - 24px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; border: 1px solid #cbd5e1; border-radius: 12px; background: #fff; color: #111827; box-shadow: 0 16px 48px #0004; }
+#clienteFiscal:not([open]) { display: none; }
+#clienteFiscal::backdrop { background: rgba(15,23,42,.6); }
+#clienteFiscal .cf-header { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+#clienteFiscal .cf-header h3 { margin: 0; }
+#clienteFiscal .cf-button.cf-secondary { background: #e2e8f0; color: #1e293b; }
+#clienteFiscal .cf-paste { box-sizing: border-box; min-height: 64px; margin: 10px 0; padding: 14px; display: flex; align-items: center; justify-content: center; border: 2px dashed #94a3b8; border-radius: 8px; background: #f8fafc; color: #334155; font-size: 14px; text-align: center; overflow-wrap: anywhere; cursor: text; }
+#clienteFiscal .cf-paste:focus { outline: 2px solid #2563eb; outline-offset: 2px; border-color: #2563eb; }
+#clienteFiscal .cf-paste[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+#clienteFiscal .cf-footer { margin-top: 14px; justify-content: flex-end; }
 #clienteFiscal h3 { margin: 0 0 10px; font-size: 17px; }
 #clienteFiscal .cf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #clienteFiscal .cf-button { border: 0; border-radius: 7px; background: #1d4ed8; color: white; font-weight: 700; padding: 9px 12px; cursor: pointer; font-size: 13px; }
