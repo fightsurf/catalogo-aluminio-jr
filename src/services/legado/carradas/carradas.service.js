@@ -478,6 +478,20 @@ async function atualizarBloqueioVendas(codigo, bloqueado) {
   };
 }
 
+// Consulta estrita: não transformar falha de status de produção em zero pedidos prontos.
+async function consultarProducaoCarrada(codigo) {
+  const carrada = await buscarCarradaDoLegado(codigo);
+  if (!carrada) return null;
+  if (!['pedidos', 'pedidosResumo', 'pedidos_resumo'].some(k => Array.isArray(carrada[k]))) {
+    throw new Error('Dados de pedidos da carrada indisponíveis.');
+  }
+  const pedidos = obterPedidosResumoCarrada(carrada);
+  const prontos = await carradasStatusResumoService.buscarSetPedidosProntos(pedidos);
+  if (!(prontos instanceof Set)) throw new Error('Status de produção indisponível.');
+  const { resumo } = montarResumoProducaoCarrada(carrada, prontos);
+  return { codigo: Number(carrada.codigo ?? codigo), data: carrada.data, descricao: carrada.descricao, ...resumo };
+}
+
 async function buscarResumoCarrada(codigo) {
   return buscarCarrada(codigo);
 }
@@ -802,6 +816,7 @@ module.exports = {
   listarCarradasDisponiveis,
   buscarCarrada,
   buscarResumoCarrada,
+  consultarProducaoCarrada,
   buscarResumoCarradasSelecionadas,
   atualizarBloqueioVendas,
   listarDetalhesCarradasPorCodigos,
