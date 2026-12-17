@@ -13,6 +13,84 @@
   const teste = $('xmlTesteSecao'), testeForm = $('xmlTesteForm'), testeMsg = $('xmlTesteMensagem');
   const testeDados = $('xmlTesteDados'), testeBaixar = $('xmlTesteBaixar'), testeGerar = $('xmlTesteGerar');
   let testeSnapshot = null, testeXml = null, testeController = null, testeVersao = 0;
+  const autSecao=$('autSecao'), autPreparar=$('autPreparar'), autDados=$('autDados'), autLista=$('autLista'), autAcoes=$('autAcoes'), autMsg=$('autMensagem');
+  let autSnapshot=null, autAtual=null, autVersao=0, autOcupado=false;
+  function limparAut(){
+    autVersao++;autSnapshot=null;autAtual=null;autOcupado=false;
+    if(!autSecao)return;autSecao.hidden=true;autDados.hidden=true;autAcoes.hidden=true;autDados.replaceChildren();autLista.replaceChildren();
+    autMsg.hidden=true;autMsg.textContent='';autPreparar.disabled=false;$('autConfirmarDest').checked=false;
+  }
+  function msgAut(t,erro=false){autMsg.hidden=false;autMsg.textContent=t;autMsg.className='message'+(erro?' error':'');}
+  const autBase=api.replace(/\/pedidos$/,'')+'/autorizacoes';
+  function autPedido(d){return api+'/'+encodeURIComponent(d.pedido.id)+'/autorizacoes?numero='+encodeURIComponent(d.pedido.numero);}
+  function entradaTeste(d){
+    const fd=new FormData(testeForm),get=k=>String(fd.get(k)||'').trim();
+    return { revisaoXml:d.revisaoXml, confirmado:$('xmlTesteConfirmar').checked,
+      destinatario:Object.fromEntries(['documento','indicadorIE','ie','logradouro','numero','bairro','cep'].map(k=>[k,get(k)])),
+      itens:d.itens.map(i=>({linha:i.linha,...Object.fromEntries(['ncm','cfop','origem','unidade'].map(k=>[k,get(k+'_'+i.linha)]))})),
+      ...Object.fromEntries(['consumidorFinal','presenca','frete','pagamento','prazo'].map(k=>[k,get(k)])) };
+  }
+  function autBotao(id,visivel){const b=$(id);b.hidden=!visivel;b.disabled=autOcupado;}
+  function mostrarAut(r){
+    if(!r||r.ambiente!=='2'||r.emissaoProducao!==false||!/^25\d{42}$/.test(r.chave))throw new Error('Retorno de homologação inválido.');
+    autAtual=r;autDados.replaceChildren();autDados.hidden=false;autAcoes.hidden=false;
+    const estados={preparado:'Preparado, ainda não enviado',enviando:'Envio registrado; aguardar consulta',incerto:'Resultado inconclusivo; consultar chave',rejeitado:'Rejeitado',autorizado:'Autorizado em homologação',descartado:'Descartado antes do envio'};
+    campos(autDados,[['Ambiente','Homologação (sem valor fiscal)'],['Chave',r.chave],['Série / número de teste',r.serie+' / '+r.numero],
+      ['Pedido',r.pedido],['Documento do destinatário',r.resumoXml?.documento],['Município / UF',r.resumoXml?[r.resumoXml.municipio,r.resumoXml.uf].join(' / '):null],['Itens',r.resumoXml?.itens],['Valor do XML',moeda(r.resumoXml?.total)],['Situação',estados[r.estado]||r.estado],['Código SEFAZ',r.cStat],['Código do lote',r.cStatLote],['Motivo',r.motivo],['Protocolo',r.protocolo],['Recebimento',r.recebidoEm]]);
+    autBotao('autEnviar',r.estado==='preparado');autBotao('autDescartar',r.estado==='preparado');
+    autBotao('autConsultar',['enviando','incerto'].includes(r.estado));autBotao('autXml',typeof r.xml==='string');autBotao('autRetorno',typeof r.retornoXml==='string');
+    msgAut(r.estado==='preparado'?'XML preparado e reservado. Confira os dados acima. Alterações no formulário não modificam este XML.':estados[r.estado]||'Tentativa registrada.',r.estado==='incerto'||r.estado==='rejeitado');
+  }
+  async function autFetch(url,body){
+    const opts={credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}};
+    if(body!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.headers['X-Fiscal-Request']='1';opts.body=JSON.stringify(body);}
+    const resp=await fetch(url,opts),d=await resp.json();
+    if(!resp.ok||d?.ok!==true)throw new Error(d?.erro||'Não foi possível acessar a autorização.');
+    return d;
+  }
+  async function autExecutar(fn){
+    if(autOcupado||!autSnapshot)return;
+    const seq=autVersao;autOcupado=true;autPreparar.disabled=true;
+    for(const id of ['autEnviar','autConsultar','autDescartar','autHistorico'])$(id).disabled=true;
+    msgAut('Aguarde a conclusão da operação...');
+    try{const d=await fn();if(seq!==autVersao)return;if(d.resultado)mostrarAut(d.resultado);
+      else if(Array.isArray(d.tentativas)){
+        autLista.replaceChildren();
+        if(!d.tentativas.length)msgAut('Nenhuma tentativa registrada.');
+        else msgAut('Selecione uma tentativa para consultar os detalhes.');
+        for(const r of d.tentativas){
+          const b=el('button','Série '+r.serie+' / número '+r.numero+' · '+r.estado,'button secondary');b.type='button';
+          b.addEventListener('click',()=>autExecutar(()=>autFetch(autBase+'/'+encodeURIComponent(r.chave))));autLista.append(b);
+        }
+      }
+    }catch(e){if(seq===autVersao)msgAut(e.message+' Se um envio foi iniciado, consulte as tentativas antes de qualquer nova ação.',true);}
+    finally{if(seq===autVersao){autOcupado=false;autPreparar.disabled=false;for(const id of ['autEnviar','autConsultar','autDescartar','autHistorico'])$(id).disabled=false;}}
+  }
+  if(autSecao){
+    autPreparar.addEventListener('click',()=>{
+      if(!testeSnapshot||!testeForm.reportValidity())return;
+      if(!$('autConfirmarDest').checked){msgAut('Confirme os dados fiscais do destinatário antes de preparar o envio.',true);return;}
+      const d=testeSnapshot;
+      if(!window.confirm('Reservar um número de homologação e gravar o XML assinado? Ainda não haverá transmissão.'))return;
+      autExecutar(()=>autFetch(autPedido(d),{confirmacaoDestinatario:true,entrada:entradaTeste(d)}));
+    });
+    $('autHistorico').addEventListener('click',()=>autExecutar(()=>autFetch(autPedido(autSnapshot))));
+    for(const [id,acao,confirmacao] of [['autEnviar','transmitir','TRANSMITIR_HOMOLOGACAO'],['autConsultar','consultar',null],['autDescartar','descartar','DESCARTAR_HOMOLOGACAO']]){
+      $(id).addEventListener('click',()=>{
+        if(!autAtual)return;
+        const msg=acao==='transmitir'?'Transmitir esta NF-e à SEFAZ em HOMOLOGAÇÃO? O envio não será repetido automaticamente.':'Descartar este XML sem enviar? O número não será reutilizado.';
+        if(confirmacao&&!window.confirm(msg))return;
+        const chave=autAtual.chave;
+        autExecutar(()=>autFetch(autBase+'/'+encodeURIComponent(chave)+'/'+acao,confirmacao?{confirmacao}:{}));
+      });
+    }
+    function baixar(conteudo,nome){
+      if(typeof conteudo!=='string')return;
+      const url=URL.createObjectURL(new Blob([conteudo],{type:'application/xml;charset=utf-8'}));const a=el('a');a.href=url;a.download=nome;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    $('autXml').addEventListener('click',()=>{if(autAtual)baixar(autAtual.xml,'homologacao-'+autAtual.chave+'-assinado.xml');});
+    $('autRetorno').addEventListener('click',()=>{if(autAtual)baixar(autAtual.retornoXml,'homologacao-'+autAtual.chave+'-retorno-sefaz.xml');});
+  }
   function limparXml() {
     testeVersao++; testeController?.abort(); testeController = null; testeXml = null;
     if (!teste) return;
@@ -67,16 +145,12 @@
     campoTeste(cond,'prazo','Prazo',{options:[['0','À vista'],['1','A prazo']]});
   }
   if (testeForm) {
-    testeForm.addEventListener('input', limparXml);
-    testeForm.addEventListener('change', limparXml);
+    testeForm.addEventListener('input', e=>{limparXml();if(e.target!==$('autConfirmarDest')&&$('autConfirmarDest'))$('autConfirmarDest').checked=false;});
+    testeForm.addEventListener('change', e=>{limparXml();if(e.target!==$('autConfirmarDest')&&$('autConfirmarDest'))$('autConfirmarDest').checked=false;});
     testeForm.addEventListener('submit', async e => {
       e.preventDefault(); if (!testeSnapshot || !testeForm.reportValidity()) return;
       limparXml();
-      const d = testeSnapshot, formData = new FormData(testeForm), get = k => String(formData.get(k) || '').trim();
-      const body = { revisaoXml:d.revisaoXml, confirmado:$('xmlTesteConfirmar').checked,
-        destinatario:Object.fromEntries(['documento','indicadorIE','ie','logradouro','numero','bairro','cep'].map(k=>[k,get(k)])),
-        itens:d.itens.map(i=>({linha:i.linha,...Object.fromEntries(['ncm','cfop','origem','unidade'].map(k=>[k,get(k+'_'+i.linha)]))})),
-        ...Object.fromEntries(['consumidorFinal','presenca','frete','pagamento','prazo'].map(k=>[k,get(k)])) };
+      const d = testeSnapshot, body = entradaTeste(d);
       const ctrl = new AbortController(), seq = testeVersao; testeController = ctrl; testeGerar.disabled = true;
       msgXml('Gerando, assinando e validando o XML localmente…');
       try {
@@ -128,7 +202,7 @@
   }
   function limparResultado() {
     resultado.hidden = true;
-    limparXml(); testeSnapshot = null; if (teste) { teste.hidden = true; testeForm.reset(); }
+    limparAut(); limparXml(); testeSnapshot = null; if (teste) { teste.hidden = true; testeForm.reset(); }
     resumo.replaceChildren(); itens.replaceChildren(); pendencias.replaceChildren();
   }
   function invalidar() {
@@ -199,6 +273,7 @@
     }
     for (const p of d.pendencias) pendencias.append(el('li', p.mensagem));
     prepararXml(d);
+    if(autSecao&&d.revisaoXml&&d.pedido.id){autSnapshot=d;autSecao.hidden=false;}
     resultado.hidden = false;
   }
 

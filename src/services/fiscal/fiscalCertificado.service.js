@@ -274,7 +274,7 @@ function enviarStatus(req) {
 }
 
 function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => process.env[SENHA],
-  agora = () => new Date(), enviar = enviarStatus } = {}) {
+  agora = () => new Date(), enviar = enviarStatus, enviarNfe = require('./fiscalSefazAutorizacao').enviarRequisicao } = {}) {
   async function configuracao() {
     let arquivoPresente = false;
     try { const st = await fs.stat(arquivo); arquivoPresente = st.isFile() && st.size > 0 && st.size <= MAX_ARQUIVO; } catch {}
@@ -283,7 +283,7 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
     return { configurado: arquivoPresente && senhaPresente, arquivoPresente, senhaPresente,
       ambiente: 'homologacao', emissaoHabilitada: false };
   }
-  async function executar(consultarSefaz = false, assinar = null) {
+  async function executar(consultarSefaz = false, assinar = null, operacaoNfe = null) {
     const config = await configuracao();
     if (!config.configurado) throw erro('CERTIFICADO_AUSENTE', 'Configure o arquivo secreto e a senha do A1 no Render.', 409);
     const emitente = await obterEmitente();
@@ -331,6 +331,14 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
           return xml;
         } catch { throw erro('XML_ASSINATURA', 'Não foi possível assinar e verificar o XML localmente.'); }
       }
+      if (operacaoNfe) {
+        // Exclusivo ao serviço de autorização local, nunca recebe XML do navegador.
+        const sefaz = require('./fiscalSefazAutorizacao');
+        if (operacaoNfe.cnpj !== cnpj || !sefaz.chaveValida(operacaoNfe.chave,cnpj)) throw erro('XML_BLOQUEADO','Chave de homologação inválida.');
+        const req = { tipo:operacaoNfe.tipo,cnpj,chave:operacaoNfe.chave,lote:operacaoNfe.lote,xml:operacaoNfe.xml,certPem:cert.toString() };
+        sefaz.montarRequisicao(req);
+        return await enviarNfe({ ...req,pfx,password:senha });
+      }
       if (!consultarSefaz) return resultado;
       if (getSefazUrl('PB', 'homologacao', 'NFeStatusServico') !== URL_HOMOLOGACAO) throw erro('CONSULTA_BLOQUEADA', 'Endereço de homologação não coincide com o autorizado.');
       try {
@@ -347,6 +355,7 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
       return resultado;
     } finally { pfx?.fill(0); }
   }
-  return { configuracao, validar: () => executar(), consultarSefaz: () => executar(true), assinarXmlHomologacao: (xml, cnpj) => executar(false, { xml, cnpj }) };
+  return { configuracao, validar: () => executar(), consultarSefaz: () => executar(true), assinarXmlHomologacao: (xml, cnpj) => executar(false, { xml, cnpj }),
+    enviarNfeHomologacao: operacao => executar(false,null,operacao) };
 }
 module.exports = { criarServico, CertificadoError, cnpjDoCertificado, enviarStatus, ARQUIVO, SENHA, URL_HOMOLOGACAO };

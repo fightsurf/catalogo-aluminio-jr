@@ -28,7 +28,7 @@
         <span class="pill">Homologação · ambiente de testes</span>
       </div>
       <p>Cadastre a empresa e relacione os produtos das notas ao cadastro do sistema.</p>
-      <p class="hint">A emissão ainda está indisponível. Use a prévia por pedido para o ensaio de XML assinado, sem transmissão.</p>
+      <p class="hint">A emissão em produção está bloqueada. Use a prévia por pedido para ensaio local ou autorização exclusivamente em homologação.</p>
       <div id="preparacaoMensagem" class="message" role="status" aria-live="polite" hidden></div>
       <ul id="preparacaoPendencias" class="checks preparation-checks"></ul>
       <div class="actions"><button id="recarregarPreparacao" class="button secondary" type="button">Recarregar dados salvos</button></div>
@@ -90,9 +90,26 @@
             <p class="message">Cenário limitado: CRT 1 e IBS/CBS no Simples, CSOSN 102, IPI 99, PIS/COFINS 49 com valores zerados, sem IBS/CBS, sem GTIN, sem substituição tributária, sem descontos, acréscimos, frete cobrado ou intermediador. Não representa aprovação tributária.</p>
             <label><input type="checkbox" id="xmlTesteConfirmar" required> Confirmo que os dados e o cenário são para teste técnico, sem valor fiscal e sem transmissão.</label>
             <div class="actions"><button type="submit" class="button primary" id="xmlTesteGerar">Gerar XML, assinar e validar</button></div>
+            <div class="actions"><label><input type="checkbox" id="autConfirmarDest"> Conferi os dados fiscais do destinatário; são dados de um destinatário conhecido, não inventados.</label></div>
+            <div class="actions"><button type="button" class="button secondary" id="autPreparar">Preparar autorização em homologação</button></div>
           </form>
           <dl id="xmlTesteDados" class="data-grid" hidden></dl>
           <div class="actions"><button type="button" class="button secondary" id="xmlTesteBaixar" hidden>Baixar XML de teste assinado</button></div>
+        </section>
+        <section id="autSecao" aria-labelledby="autTitulo" hidden>
+          <h3 class="form-subtitle" id="autTitulo">Autorização SEFAZ — homologação</h3>
+          <p class="hint">Preparar reserva uma numeração de teste no sistema. Transmitir exige confirmação separada. Nenhuma operação em produção é permitida.</p>
+          <p id="autMensagem" class="message" role="status" aria-live="polite" hidden></p>
+          <div class="actions"><button type="button" class="button secondary" id="autHistorico">Consultar tentativas do pedido</button></div>
+          <div id="autLista" class="fiscal-pedido-itens"></div>
+          <dl id="autDados" class="data-grid" hidden></dl>
+          <div class="actions" id="autAcoes" hidden>
+            <button type="button" class="button primary" id="autEnviar" hidden>Transmitir à SEFAZ (homologação)</button>
+            <button type="button" class="button secondary" id="autConsultar" hidden>Consultar situação pela chave</button>
+            <button type="button" class="button secondary" id="autDescartar" hidden>Descartar sem transmitir</button>
+            <button type="button" class="button secondary" id="autXml" hidden>Baixar XML assinado</button>
+            <button type="button" class="button secondary" id="autRetorno" hidden>Baixar último retorno SEFAZ</button>
+          </div>
         </section>
       </div>
     </section>

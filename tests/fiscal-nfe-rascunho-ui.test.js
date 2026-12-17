@@ -109,3 +109,30 @@ test('ensaio exige confirmação e envia somente campos de teste; editar ou troc
     digitar('456');assert.equal($('xmlTesteSecao').hidden,true);
   }finally{dom.window.close();}
 });
+test('autorização pela interface exige preparação e confirmação separada de transmissão',async()=>{
+  const f=fixture(),d=f.rascunho;d.revisaoXml='a'.repeat(64);d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
+  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};
+  const calls=[],chave='25'+'1'.repeat(42);
+  const {dom,$,digitar,enviar}=criarDOM(async(url,opts)=>{
+    if(opts?.method==='POST'){
+      calls.push({url,body:JSON.parse(opts.body)});
+      return resposta({ok:true,resultado:{ambiente:'2',emissaoProducao:false,chave,serie:99,numero:1,estado:url.endsWith('/transmitir')?'autorizado':'preparado',xml:'<teste/>',protocolo:url.endsWith('/transmitir')?'225260000000001':null}});
+    }
+    return resposta(url.includes('/pedidos/')?f:{ok:true,pedidos:[esperado]});
+  });
+  try{
+    dom.window.confirm=()=>true;
+    digitar('123');enviar();await tick();$('rascunhoGerar').click();await tick();
+    const campos=$('xmlTesteForm').elements;
+    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',ncm_1:'76151000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'0',pagamento:'14',prazo:'1'};
+    for(const [k,v] of Object.entries(valores)){campos[k].value=v;campos[k].dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
+    $('xmlTesteConfirmar').checked=true;
+    $('autPreparar').click();await tick();assert.equal(calls.length,0);
+    $('autConfirmarDest').checked=true;
+    $('autPreparar').click();await tick();assert.equal(calls.length,1);assert.equal(calls[0].body.confirmacaoDestinatario,true);assert.equal($('autEnviar').hidden,false);
+    dom.window.confirm=()=>false;$('autEnviar').click();await tick();assert.equal(calls.length,1);
+    dom.window.confirm=()=>true;$('autEnviar').click();await tick();assert.equal(calls.length,2);assert.deepEqual(calls[1].body,{confirmacao:'TRANSMITIR_HOMOLOGACAO'});
+    assert.match($('autDados').textContent,/Autorizado em homologação/);assert.equal($('autEnviar').hidden,true);
+    digitar('456');assert.equal($('autSecao').hidden,true);
+  }finally{dom.window.close();}
+});
