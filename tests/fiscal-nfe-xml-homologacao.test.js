@@ -20,7 +20,7 @@ function contexto() {
       pedido:{id:'123',numero:'0001',situacao:'A',cancelado:false,cliente:{cidade:'Senador La Rocque',uf:'MA',codigoMunicipio:'2111763'}},
       destinatarioFiscal:{status:'disponivel',versao:1,dados:{...entrada().destinatario,razaoSocial:'DESTINATARIO FICTICIO',municipio:'Estreito',uf:'MA',codigoMunicipio:'2104057',complemento:'SALA 2',emailNfe:'teste@example.invalid'}},
       totais:{conciliado:true,totalPedido:'3600.00'},
-      itens:[{linha:1,itemLegado:'1',descricao:'PANELA FICTICIA',status:'pendente_revisao',perfil:{codigoExterno:'T001'},
+      itens:[{linha:1,itemLegado:'1',descricao:'PANELA FICTICIA',status:'pendente_revisao',perfil:{codigoExterno:'T001',ncmCadastro:'76151000'},
         quantidade:'120.0000',preco:'30.0000000000',subtotal:'3600.00',subtotalCalculado:'3600.00'}] }
   };
 }
@@ -135,6 +135,15 @@ test('exige documento, endereço, indicador IE e classificações coerentes com 
     e=>e.itens[0].ncm='',e=>e.itens[0].origem='',e=>e.itens[0].linha=2]){
     const e=entrada();edit(e);assert.throws(()=>montarNota(contexto(),e));
   }
+});
+test('XML utiliza exclusivamente o NCM cadastrado e bloqueia ausência ou alteração da classificação',()=>{
+  const c=contexto();
+  const e=entrada();
+  assert.equal(montarNota(c,e).produtos[0].ncm,'76151000');
+  e.itens[0].ncm='73239300';
+  assert.throws(()=>montarNota(c,e),z=>z.code==='NCM_CADASTRO');
+  c.rascunho.itens[0].perfil.ncmCadastro=null;
+  assert.throws(()=>montarNota(c,entrada()),z=>z.code==='NCM_CADASTRO');
 });
 test('XML bloqueia substituição de dados fiscais e ausência de cadastro; operação considera UF fiscal',()=>{
   for(const status of ['ausente','incompleto','indisponivel']){

@@ -1,5 +1,6 @@
 const pool = require('../../../db/connection');
 const produtoFotosSchemaService = require('./produtoFotosSchema.service');
+const produtoNcm = require('./produtoNcm.service');
 
 const FOTO_COLUMNS = {
   1: 'foto',
@@ -144,12 +145,13 @@ function anexarArrayFotos(produto) {
 
 async function listar(filtros = {}) {
   await produtoFotosSchemaService.criarEstrutura();
+  await produtoNcm.criarEstrutura(pool);
 
   let query = `
     SELECT 
       p.id,
       p.nome,
-      p.preco, p.peso_kg,${camposFotosSelect('p')},
+      p.preco, p.peso_kg, p.ncm,${camposFotosSelect('p')},
       p.capacidade_caixa,
       p.observacao,
       p.ativo,
@@ -194,12 +196,13 @@ async function listar(filtros = {}) {
 
 async function buscar(id) {
   await produtoFotosSchemaService.criarEstrutura();
+  await produtoNcm.criarEstrutura(pool);
 
   const result = await pool.query(`
     SELECT 
       p.id,
       p.nome,
-      p.preco, p.peso_kg,${camposFotosSelect('p')},
+      p.preco, p.peso_kg, p.ncm,${camposFotosSelect('p')},
       p.capacidade_caixa,
       p.observacao,
       p.ativo,
@@ -223,6 +226,7 @@ async function buscar(id) {
 
 async function criar(data) {
   await produtoFotosSchemaService.criarEstrutura();
+  await produtoNcm.criarEstrutura(pool);
 
   const ids = normalizarCategorias(data.categoria_ids);
   const video = normalizarVideo(data.video_url);
@@ -249,11 +253,12 @@ async function criar(data) {
   } = data;
   const itemLegado = normalizarItemLegado(data?.item_legado);
   const pesoKg = normalizarPesoKg(data.peso_kg);
+  const ncm = produtoNcm.normalizarNcm(data.ncm);
 
   const result = await client.query(`
     INSERT INTO produtos
-    (nome, preco, categoria_id, foto, foto_2, foto_3, foto_4, foto_5, foto_6, capacidade_caixa, observacao, ativo, item_legado, peso_kg)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+    (nome, preco, categoria_id, foto, foto_2, foto_3, foto_4, foto_5, foto_6, capacidade_caixa, observacao, ativo, item_legado, peso_kg, ncm)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
     RETURNING *
   `, [
     nome,
@@ -270,6 +275,7 @@ async function criar(data) {
     ativo !== false,
     itemLegado,
     pesoKg,
+    ncm,
   ]);
 
   produtoId = result.rows[0].id;
@@ -290,10 +296,13 @@ async function criar(data) {
 
 async function atualizar(id, data) {
   await produtoFotosSchemaService.criarEstrutura();
+  await produtoNcm.criarEstrutura(pool);
 
   // PUTs antigos que não enviam peso_kg não devem apagar o peso existente.
   const pesoInformado = Object.prototype.hasOwnProperty.call(data, 'peso_kg');
   const pesoKg = pesoInformado ? normalizarPesoKg(data.peso_kg) : null;
+  const ncmInformado = Object.prototype.hasOwnProperty.call(data, 'ncm');
+  const ncm = ncmInformado ? produtoNcm.normalizarNcm(data.ncm) : null;
   const ids = normalizarCategorias(data.categoria_ids);
   const video = normalizarVideo(data.video_url);
   const video2 = normalizarVideo(data.video_url_2);
@@ -333,8 +342,9 @@ async function atualizar(id, data) {
       observacao = $11,
       ativo = $12,
       peso_kg = CASE WHEN $13::boolean THEN $14::numeric ELSE peso_kg END,
+      ncm = CASE WHEN $15::boolean THEN $16::varchar ELSE ncm END,
       updated_at = NOW()
-    WHERE id = $15
+    WHERE id = $17
     RETURNING *
   `, [
     nome,
@@ -351,6 +361,8 @@ async function atualizar(id, data) {
     ativo !== false,
     pesoInformado,
     pesoKg,
+    ncmInformado,
+    ncm,
     id,
   ]);
 
@@ -536,6 +548,7 @@ async function atualizarPerfisComerciais(produtoId, data = {}) {
 
 async function buscarPorItemLegado(itemLegado, opcoes = {}) {
   await produtoFotosSchemaService.criarEstrutura();
+  await produtoNcm.criarEstrutura(pool);
 
   const itemNormalizado = normalizarItemLegado(itemLegado);
 
@@ -548,7 +561,7 @@ async function buscarPorItemLegado(itemLegado, opcoes = {}) {
     SELECT
       p.id,
       p.nome,
-      p.preco, p.peso_kg,${camposFotosSelect('p')},
+      p.preco, p.peso_kg, p.ncm,${camposFotosSelect('p')},
       p.capacidade_caixa,
       p.ativo,
       p.item_legado,
@@ -617,3 +630,4 @@ async function atualizarVideo(id, url, posicao = 1) {
   return buscar(id);
 }
 module.exports.atualizarVideo = atualizarVideo;
+

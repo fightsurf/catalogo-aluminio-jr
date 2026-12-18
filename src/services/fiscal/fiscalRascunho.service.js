@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const {ncmValido}=require('../produto/produtoNcm.service');
 const { FiscalPreparacaoError } = require('./fiscalPreparacao.validator');
 const { validarDados, CAMPOS } = require('./fiscalClientes.service');
 const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
@@ -89,6 +90,7 @@ function perfilObservado(v) {
     codigoExterno: texto(v.codigoExterno, 80),
     produtoId: v.produtoId, produtoNome: texto(v.produtoNome), itemLegado: texto(v.itemLegado, 80),
     versao: v.versao, status: 'pendente_revisao',
+    ncmCadastro: ncmValido(v.ncmCadastro) ? v.ncmCadastro : null,
     ncm: texto(p.ncm, 8), cfop: texto(p.cfopObservado, 4), csosn: texto(p.csosnObservado, 3),
     cstIcms: texto(p.cstIcmsObservado, 2), origem: texto(p.origem, 1),
     unidade: texto(p.unidadeComercial, 6), ufOrigem: uf(p.ufOrigemObservada),
@@ -183,6 +185,8 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf, destinatarioFi
     if (validos.length === 1) {
       status = 'pendente_revisao';
       perfil = perfilObservado(validos[0]);
+      if (!perfil.ncmCadastro) alertas.push('Cadastre o NCM no produto antes de gerar o XML.');
+      else if (perfil.ncm && perfil.ncmCadastro !== perfil.ncm) alertas.push('NCM cadastrado difere do observado no XML de referência; confira a classificação.');
       if (!perfil.ncm || !perfil.unidade) alertas.push('NCM ou unidade não informado no perfil observado.');
       if (perfil.ufOrigem !== origem || perfil.ufDestino !== destino || perfil.crt !== texto(dados.crt, 1)) {
         alertas.push('Contexto fiscal desta venda não coincide integralmente com o perfil observado.');
@@ -304,4 +308,5 @@ function criarServico({ bridge, obterPreparacao, municipiosDaUf, obterCadastroFi
   return { pesquisar, gerar: async (id, numero) => (await gerarContexto(id, numero)).rascunho, gerarContexto };
 }
 module.exports = { criarServico, criarRascunho, decimal, formatar, multiplicarCentavos, aplicarAjustes };
+
 

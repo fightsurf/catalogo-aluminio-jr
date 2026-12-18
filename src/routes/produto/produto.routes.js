@@ -2,6 +2,20 @@ const express = require('express');
 const multer = require('multer');
 const router = express.Router();
 const controller = require('../../controllers/produto/produto.controller');
+const { requireAuth } = require('../../middlewares/adminAuth.middleware');
+
+// O cadastro fiscal exige sessão administrativa e envio JSON da própria tela.
+function protegerNcm(req,res,next) {
+  if (!Object.prototype.hasOwnProperty.call(req.body || {},'ncm')) return next();
+  return requireAuth(req,res,()=>{
+    const origin=req.get('Origin');
+    if (!req.is('application/json') || req.get('X-Fiscal-Request')!=='1' || req.get('Sec-Fetch-Site')==='cross-site' ||
+        (origin && origin!==req.protocol+'://'+req.get('host'))) {
+      return res.status(403).json({success:false,message:'Origem da alteração fiscal não permitida.'});
+    }
+    next();
+  });
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -45,10 +59,11 @@ router.post('/:id/video', uploadVideo.single('video'), tratarErroUploadVideo, co
 router.post('/:id/videos/:posicao', uploadVideo.single('video'), tratarErroUploadVideo, controller.uploadVideo);
 router.get('/', controller.listar);
 router.get('/:id', controller.buscar);
-router.post('/', controller.criar);
-router.put('/:id', controller.atualizar);
+router.post('/', protegerNcm, controller.criar);
+router.put('/:id', protegerNcm, controller.atualizar);
 router.patch('/:id/perfis-comerciais', controller.atualizarPerfisComerciais);
 router.post('/:id/fotos/:posicao', upload.single('foto'), tratarErroUpload, controller.uploadFoto);
 router.delete('/:id', controller.excluir);
 
 module.exports = router;
+

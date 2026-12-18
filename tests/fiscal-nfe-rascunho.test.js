@@ -11,7 +11,7 @@ const PEDIDO = () => ({
 });
 const PREPARACAO = () => ({
   emitente: { versao: 1, dados: { razaoSocial: 'Empresa fictícia', crt: '1', endereco: { uf: 'PB' } }},
-  vinculos: [{ versao: 2, itemLegado: '00071', codigoExterno: '009876', produtoId: 17, produtoDisponivel: true, produtoNome: 'Produto fictício',
+  vinculos: [{ versao: 2, itemLegado: '00071', codigoExterno: '009876', produtoId: 17, produtoDisponivel: true, produtoNome: 'Produto fictício', ncmCadastro: '76151000',
     perfil: { ncm: '76151000', cfopObservado: '6101', csosnObservado: '102', unidadeComercial: 'UN',
       ufOrigemObservada: 'PB', ufDestinoObservado: 'RO', crtObservado: '1' } }],
   pendencias: [{ codigo: 'VIGENCIA_PENDENTE', mensagem: 'Vigência pendente.' }],
@@ -36,6 +36,7 @@ test('gera prévia exata PB–RO, sem documento fiscal, sem aplicar impostos obs
   assert.equal(r.itens[0].subtotalCalculado, '123.45');
   assert.equal(r.itens[0].perfil.codigoExterno, '009876');
   assert.equal(r.itens[0].perfil.ncm, '76151000');
+  assert.equal(r.itens[0].perfil.ncmCadastro, '76151000');
   assert.equal(r.itens[0].status, 'pendente_revisao');
   assert.equal(r.itens[0].perfil.status, 'pendente_revisao');
   assert.ok(r.pendencias.some(p => p.codigo === 'CLIENTE_FISCAL'));
@@ -152,3 +153,4 @@ test('bloqueia detalhe divergente antes de ler cadastros', async () => {
 test('erro de bridge não expõe detalhes internos', async () => {
   await assert.rejects(fake({ falha: true }).service.pesquisar('12345'), e => e.status === 502 && !e.message.includes('segredo'));
 });
+

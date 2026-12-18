@@ -58,7 +58,7 @@ test('preparação fiscal persiste rascunhos e histórico em PostgreSQL isolado'
       const byId = await service.buscarProdutos('101');
       assert.equal(byId[0].itemLegado, 9001);
       assert.deepEqual(await service.buscarProdutos("%' OR TRUE --"), []);
-      await banco.pool.query("INSERT INTO produtos SELECT n,'Lote fictício '||n,TRUE,NULL FROM generate_series(200,239) n");
+      await banco.pool.query("INSERT INTO produtos (id,nome,ativo,item_legado) SELECT n,'Lote fictício '||n,TRUE,NULL FROM generate_series(200,239) n");
       assert.equal((await service.buscarProdutos('Lote fictício')).length, 30);
       await assert.rejects(service.buscarProdutos('a'), error => error.status === 400);
     });
@@ -74,6 +74,11 @@ test('preparação fiscal persiste rascunhos e histórico em PostgreSQL isolado'
       assert.equal(saved.codigoExterno, '000123');
       assert.equal(saved.produtoId, 101);
       assert.equal(saved.produtoDisponivel, true);
+      assert.equal(saved.ncmCadastro,null);
+      await banco.pool.query("UPDATE produtos SET ncm='76151000' WHERE id=101");
+      const fixo=(await service.obterPreparacao()).vinculos[0];
+      assert.equal(fixo.ncmCadastro,'76151000');
+      assert.equal(fixo.perfil.ncm,'00000000');
       assert.equal(saved.perfil.pIBSUFObservada, '0.10');
       assert.equal(saved.perfil.cClassTribObservada, '000001');
       assert.equal(saved.status, 'pendente_revisao');
@@ -130,3 +135,4 @@ test('preparação fiscal persiste rascunhos e histórico em PostgreSQL isolado'
     });
   } finally { await banco.close(); }
 });
+

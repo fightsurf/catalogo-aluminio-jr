@@ -8,6 +8,7 @@ const { verificar } = require('./fiscalXmlAssinatura');
 const { validateXML } = require('xmllint-wasm');
 const { FiscalPreparacaoError, validarEmitente } = require('./fiscalPreparacao.validator');
 const { decimal } = require('./fiscalRascunho.service');
+const {ncmValido} = require('../produto/produtoNcm.service');
 
 // Os cinco XSD do pacote oficial SVRS PL_010i_v1.02 (07/12/2026), comparados byte a byte
 // com @brasil-fiscal/nfe 2.0.9. Falha fechada caso o pacote instalado seja diferente.
@@ -87,10 +88,11 @@ function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
     const p = objeto(entrada.itens[idx], ['linha','ncm','cfop','origem','unidade']);
     if (p.linha !== i.linha || i.status !== 'pendente_revisao' || !i.perfil || !i.itemLegado ||
         !i.descricao || i.subtotal !== i.subtotalCalculado) falhar('Revise vínculo e subtotal da linha ' + i.linha + '.');
+    if (!ncmValido(i.perfil.ncmCadastro) || p.ncm !== i.perfil.ncmCadastro) falhar('Confira o NCM salvo no cadastro do produto da linha ' + i.linha + '. Gere novamente a prévia após corrigir.','NCM_CADASTRO',409);
     const cfop = opcao(p.cfop, 'CFOP da linha ' + i.linha, r.operacao === 'interna' ? ['5101','5102'] : ['6101','6102','6107','6108']);
     if (r.operacao === 'interestadual' && ((ind === '9') !== ['6107','6108'].includes(cfop))) falhar('Confira CFOP e indicador de IE da linha ' + i.linha + '.');
     return { numero: i.linha, codigo: campo(i.perfil.codigoExterno, 'código externo', 60), descricao: campo(i.descricao, 'descrição', 120, null, 2),
-      ncm: campo(p.ncm, 'NCM da linha ' + i.linha, 8, /^\d{8}$/), cfop,
+      ncm: campo(i.perfil.ncmCadastro, 'NCM da linha ' + i.linha, 8, /^\d{8}$/), cfop,
       unidade: campo(p.unidade, 'unidade', 6, /^[A-Za-z0-9]{1,6}$/),
       quantidade: valorExato(i.quantidade, 4, 'quantidade'), valorUnitario: valorExato(i.preco, 10, 'preço'), valorTotal: valorExato(i.subtotal, 2, 'subtotal'),
       ean: 'SEM GTIN', icms: { origem: Number(opcao(p.origem, 'origem', ['0','1','2','3','4','5','6','7','8'])), csosn: '102' },
@@ -167,4 +169,5 @@ async function gerarXml({ contexto, entrada, certificado, agora = new Date(), nu
     chave, serie: nota.identificacao.serie, numero: nota.identificacao.numero, xml: assinado };
 }
 module.exports = { montarNota, validarXsd, gerarXml, SCHEMA };
+
 

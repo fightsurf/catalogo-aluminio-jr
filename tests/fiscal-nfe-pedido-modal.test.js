@@ -15,7 +15,7 @@ function fixture(){
     pedido:{id:'123',numero:'0001',situacao:'A',cancelado:false,total:'3600.00',cliente:{nome:'Nome comercial',codigo:'10'}},
     destinatarioFiscal:{status:'disponivel',dados:{documento:'12345678000195',razaoSocial:'EMPRESA FISCAL',indicadorIE:'1',codigoMunicipio:'2104057',uf:'MA'}},
     totais:{totalPedido:'3600.00',somaItens:'3600.00',conciliado:true},
-    itens:[{linha:1,itemLegado:'1',descricao:'<img src=x onerror=alert(1)>',quantidade:'120.0000',preco:'30.0000000000',subtotal:'3600.00',subtotalCalculado:'3600.00',status:'pendente_revisao',perfil:{codigoExterno:'1',ncm:'76151000',unidade:'UN'}}],
+    itens:[{linha:1,itemLegado:'1',descricao:'<img src=x onerror=alert(1)>',quantidade:'120.0000',preco:'30.0000000000',subtotal:'3600.00',subtotalCalculado:'3600.00',status:'pendente_revisao',perfil:{codigoExterno:'1',ncm:'76151000',ncmCadastro:'76151000',unidade:'UN'}}],
     emitente:{crt:'1'},operacao:'interestadual',pendencias:[]};
 }
 test('botão do pedido abre modal usando dados fiscais, edita quantidades/preços e recalcula sem escrever no pedido',async()=>{

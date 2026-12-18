@@ -111,6 +111,7 @@
     wrapper.append(input); container.append(wrapper);
     return input;
   }
+  const ncmCadastrado = i => typeof i?.perfil?.ncmCadastro === 'string' && /^\d{8}$/.test(i.perfil.ncmCadastro) && i.perfil.ncmCadastro !== '00000000';
   function prepararXml(d) {
     if (!teste) return;
     limparXml(); testeSnapshot = null; teste.hidden = true;
@@ -122,10 +123,11 @@
     const dados = fiscal?.dados || {};
     const apto = d.emitente?.crt === '1' && d.totais.conciliado && d.pedido.situacao &&
       fiscal?.status === 'disponivel' && dados.codigoMunicipio && d.operacao && d.itens.length <= 100 &&
-      d.itens.every(i => i.status === 'pendente_revisao' && i.perfil && i.subtotal === i.subtotalCalculado);
+      d.itens.every(i => i.status === 'pendente_revisao' && i.perfil && i.subtotal === i.subtotalCalculado && ncmCadastrado(i));
     testeForm.hidden = !apto;
     if (!apto) {
       if (fiscal?.status !== 'disponivel') msgXml('Complete ou recarregue o cadastro fiscal do cliente antes de gerar o XML. '+(fiscal?.pendencias || []).join(' '),true);
+      else if(d.itens.some(i=>i.perfil && !ncmCadastrado(i))) msgXml('Cadastre o NCM nos produtos indicados acima e gere novamente a prévia.',true);
       else msgXml('Revise a situação, o regime, o município fiscal, os vínculos e os subtotais antes de gerar o XML.', true);
       return;
     }
@@ -147,7 +149,8 @@
     for (const i of d.itens) {
       const card = el('article',null,'fiscal-pedido-item'), grid = el('div',null,'fiscal-form-grid');
       card.append(el('h4',i.linha + '. ' + valor(i.descricao)),grid); linhas.append(card);
-      campoTeste(grid,'ncm_'+i.linha,'NCM',{pattern:'[0-9]{8}',max:8,placeholder:i.perfil.ncm ? 'Observado: '+i.perfil.ncm : ''});
+      const ncm = campoTeste(grid,'ncm_'+i.linha,'NCM (cadastro do produto)',{pattern:'[0-9]{8}',max:8});
+      ncm.value = i.perfil.ncmCadastro; ncm.readOnly = true;
       campoTeste(grid,'cfop_'+i.linha,'CFOP',{options:d.operacao==='interna' ? [['5101','5101 · produção própria'],['5102','5102 · revenda']] : [['6101','6101 · produção própria'],['6102','6102 · revenda'],['6107','6107 · produção própria para não contribuinte'],['6108','6108 · revenda para não contribuinte']]});
       campoTeste(grid,'origem_'+i.linha,'Origem',{options:[['0','0 · Nacional'],['1','1 · Estrangeira, importação direta'],['2','2 · Estrangeira, mercado interno'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7'],['8','8']]});
       campoTeste(grid,'unidade_'+i.linha,'Unidade comercial/tributável',{pattern:'[A-Za-z0-9]{1,6}',max:6,placeholder:i.perfil.unidade ? 'Observada: '+i.perfil.unidade : ''});
@@ -275,13 +278,17 @@
         ['Subtotal calculado', moeda(i.subtotalCalculado)],
         ...(i.perfil ? [
           ['Produto vinculado', i.perfil.produtoNome], ['Código externo do XML', i.perfil.codigoExterno],
-          ['NCM observado', i.perfil.ncm], ['CFOP observado', i.perfil.cfop],
+          ['NCM cadastrado', i.perfil.ncmCadastro], ['NCM observado', i.perfil.ncm], ['CFOP observado', i.perfil.cfop],
           ['CSOSN / CST observado', i.perfil.csosn || i.perfil.cstIcms],
           ['Unidade observada', i.perfil.unidade], ['Origem / destino observados', [i.perfil.ufOrigem, i.perfil.ufDestino].filter(Boolean).join(' → ')],
           ['Classificação IBS/CBS observada', i.perfil.cClassTrib],
         ] : []),
       ]);
       art.append(cab, dl);
+      if(i.perfil?.produtoId != null && /^\d+$/.test(String(i.perfil.produtoId))) {
+        const link=el('a',ncmCadastrado(i)?'Editar NCM no cadastro do produto':'Cadastrar NCM no produto');
+        link.href='/admin-produtos?produto_id='+encodeURIComponent(i.perfil.produtoId);link.target='_blank';link.rel='noopener';art.append(link);
+      }
       if (i.alertas?.length) {
         const ul = el('ul', null, 'checks');
         for (const a of i.alertas) ul.append(el('li', a));
@@ -396,3 +403,4 @@
   }
   receberAjustesPedido();
 })();
+

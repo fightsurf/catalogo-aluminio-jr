@@ -85,7 +85,7 @@ test('pedido cancelado não habilita geração e pedido ambíguo exige seleção
 test('ensaio exige confirmação e envia somente campos de teste; editar ou trocar pedido invalida download', async ()=>{
   const f=fixture();const d=f.rascunho;
   d.revisaoXml='teste';d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
-  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};d.destinatarioFiscal=fiscalDisponivel();
+  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',ncmCadastro:'76151000',unidade:'UN'};d.destinatarioFiscal=fiscalDisponivel();
   const posts=[];
   const {dom,$,digitar,enviar}=criarDOM(async (url,opts)=>{
     if(opts?.method==='POST'){
@@ -98,11 +98,11 @@ test('ensaio exige confirmação e envia somente campos de teste; editar ou troc
     digitar('123');enviar();await tick();$('rascunhoGerar').click();await tick();
     assert.equal($('xmlTesteSecao').hidden,false); assert.equal($('xmlTesteForm').hidden,false);
     const form=$('xmlTesteForm'), campos=form.elements;
-    assert.equal(campos.ncm_1.value,'');assert.equal(campos.cfop_1.value,'');assert.equal($('xmlTesteBaixar').hidden,true);
+    assert.equal(campos.ncm_1.value,'76151000');assert.equal(campos.ncm_1.readOnly,true);assert.equal(campos.cfop_1.value,'');assert.equal($('xmlTesteBaixar').hidden,true);
     assert.ok([...campos.pagamento.options].some(o=>o.value==='17'));
     assert.ok([...campos.pagamento.options].some(o=>o.value==='20'));
     form.dispatchEvent(new dom.window.Event('submit',{cancelable:true})); await tick();assert.equal(posts.length,0);
-    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',ncm_1:'76151000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'1',pagamento:'20',prazo:'0'};
+    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'1',pagamento:'20',prazo:'0'};
     for(const [k,v] of Object.entries(valores)) {campos[k].value=v; campos[k].dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
     $('xmlTesteConfirmar').checked=true;
     form.dispatchEvent(new dom.window.Event('submit',{cancelable:true}));await tick();
@@ -114,7 +114,7 @@ test('ensaio exige confirmação e envia somente campos de teste; editar ou troc
 });
 test('autorização pela interface exige preparação e confirmação separada de transmissão',async()=>{
   const f=fixture(),d=f.rascunho;d.revisaoXml='a'.repeat(64);d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
-  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};d.destinatarioFiscal=fiscalDisponivel();
+  d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',ncmCadastro:'76151000',unidade:'UN'};d.destinatarioFiscal=fiscalDisponivel();
   const calls=[],chave='25'+'1'.repeat(42);
   const {dom,$,digitar,enviar}=criarDOM(async(url,opts)=>{
     if(opts?.method==='POST'){
@@ -127,12 +127,12 @@ test('autorização pela interface exige preparação e confirmação separada d
     dom.window.confirm=()=>true;
     digitar('123');enviar();await tick();$('rascunhoGerar').click();await tick();
     const campos=$('xmlTesteForm').elements;
-    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',ncm_1:'76151000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'0',pagamento:'14',prazo:'1'};
+    const valores={documento:'12345678000195',indicadorIE:'1',ie:'123456789',logradouro:'RUA TESTE',numero:'1',bairro:'CENTRO',cep:'58884000',cfop_1:'5101',origem_1:'0',unidade_1:'UN',consumidorFinal:'0',presenca:'1',frete:'0',pagamento:'14',prazo:'1'};
     for(const [k,v] of Object.entries(valores)){campos[k].value=v;campos[k].dispatchEvent(new dom.window.Event('change',{bubbles:true}));}
     $('xmlTesteConfirmar').checked=true;
     $('autPreparar').click();await tick();assert.equal(calls.length,0);
     $('autConfirmarDest').checked=true;
-    $('autPreparar').click();await tick();assert.equal(calls.length,1);assert.equal(calls[0].body.confirmacaoDestinatario,true);assert.equal($('autEnviar').hidden,false);
+    $('autPreparar').click();await tick();assert.equal(calls.length,1);assert.equal(calls[0].body.confirmacaoDestinatario,true);assert.equal(calls[0].body.entrada.itens[0].ncm,'76151000');assert.equal($('autEnviar').hidden,false);
     dom.window.confirm=()=>false;$('autEnviar').click();await tick();assert.equal(calls.length,1);
     dom.window.confirm=()=>true;$('autEnviar').click();await tick();assert.equal(calls.length,2);assert.deepEqual(calls[1].body,{confirmacao:'TRANSMITIR_HOMOLOGACAO'});
     assert.match($('autDados').textContent,/Autorizado em homologação/);assert.equal($('autEnviar').hidden,true);
@@ -144,7 +144,7 @@ test('dados fiscais aparecem como somente leitura, inclusive município diferent
     const f=fixture(), d=f.rascunho;
     d.revisaoXml='teste';d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';
     d.pedido.cliente.cidade='Senador La Rocque';d.pedido.cliente.uf='MA';d.pedido.cliente.codigoMunicipio='2111763';
-    d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',unidade:'UN'};
+    d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',ncm:'76151000',ncmCadastro:'76151000',unidade:'UN'};
     d.destinatarioFiscal=status==='disponivel'?fiscalDisponivel():{status};
     const {dom,$,digitar,enviar}=criarDOM(async url=>resposta(url.includes('/pedidos/')?f:{ok:true,pedidos:[esperado]}));
     try{
@@ -159,5 +159,25 @@ test('dados fiscais aparecem como somente leitura, inclusive município diferent
       }
       assert.equal($('autConfirmarDest').checked,false);
     }finally{dom.window.close();}
+  }
+});
+
+
+test('NCM automático usa o cadastro fixo de cada produto, não do XML observado',async()=>{
+  for(const ncm of ['73239300',null,'7615','00000000']){
+    const f=fixture(),d=f.rascunho;
+    d.revisaoXml='teste';d.emitente.crt='1';d.pedido.id='123';d.pedido.situacao='A';d.destinatarioFiscal=fiscalDisponivel();
+    d.itens[0].status='pendente_revisao';d.itens[0].perfil={codigoExterno:'P1',produtoId:101,ncm:'76151000',ncmCadastro:ncm,unidade:'UN'};
+    const {dom,$,digitar,enviar}=criarDOM(async url=>resposta(url.includes('/pedidos/')?f:{ok:true,pedidos:[esperado]}));
+    try{
+      digitar('123');enviar();await tick();$('rascunhoGerar').click();await tick();
+      const link=$('rascunhoItens').querySelector('a[href="/admin-produtos?produto_id=101"]');
+      assert.ok(link);
+      assert.equal($('xmlTesteForm').hidden,ncm!=='73239300');
+      if(ncm==='73239300'){
+        const field=$('xmlTesteForm').elements.ncm_1;
+        assert.equal(field.value,'73239300');assert.equal(field.readOnly,true);
+      } else {assert.match($('xmlTesteMensagem').textContent,/Cadastre o NCM/);}
+    } finally {dom.window.close();}
   }
 });

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const produtoNcm = require('../produto/produtoNcm.service');
 const path = require('node:path');
 const { FiscalPreparacaoError, validarEmitente, validarVinculo, validarBusca } = require('./fiscalPreparacao.validator');
 const SQL = fs.readFileSync(path.join(__dirname, '../../../db/sql/20261208_fiscal_preparacao.sql'), 'utf8');
@@ -18,7 +19,7 @@ function emitente(row) {
 }
 function vinculo(row) {
   return { id: row.id, versao: row.versao, codigoExterno: row.codigo_externo, produtoId: row.produto_id,
-    produtoNome: row.produto_nome ?? null, itemLegado: row.item_legado ?? null, perfil: row.perfil, status: 'pendente_revisao',
+    produtoNome: row.produto_nome ?? null, ncmCadastro: produtoNcm.ncmValido(row.ncm_cadastro) ? row.ncm_cadastro : null, itemLegado: row.item_legado ?? null, perfil: row.perfil, status: 'pendente_revisao',
     produtoDisponivel: row.produto_id != null && row.produto_ativo === true };
 }
 function pendencias(config, vinculos) {
@@ -79,10 +80,11 @@ function criarServico({ pool } = {}) {
       [tipo, id, version, JSON.stringify(dados), autor]);
   }
   async function obterPreparacao() {
+    await produtoNcm.criarEstrutura(pool);
     await criarEstrutura();
     const [company, links] = await Promise.all([
       pool.query('SELECT id,dados,versao,atualizado_em FROM public.fiscal_preparacao_emitente WHERE id=1'),
-      pool.query('SELECT v.id,v.versao,v.codigo_externo,v.produto_id,v.perfil,p.nome AS produto_nome,p.item_legado,p.ativo AS produto_ativo FROM public.fiscal_preparacao_vinculos v LEFT JOIN public.produtos p ON p.id=v.produto_id WHERE v.emitente_id=1 ORDER BY v.codigo_externo,v.id'),
+      pool.query('SELECT v.id,v.versao,v.codigo_externo,v.produto_id,v.perfil,p.nome AS produto_nome,p.ncm AS ncm_cadastro,p.item_legado,p.ativo AS produto_ativo FROM public.fiscal_preparacao_vinculos v LEFT JOIN public.produtos p ON p.id=v.produto_id WHERE v.emitente_id=1 ORDER BY v.codigo_externo,v.id'),
     ]);
     const config = emitente(company.rows[0]);
     const list = links.rows.map(vinculo);
@@ -121,12 +123,13 @@ function criarServico({ pool } = {}) {
     return rows.map(row => ({ id: row.id, nome: row.nome, itemLegado: row.item_legado ?? null }));
   }
   async function salvarVinculo(codigoExterno, input, ator) {
+    await produtoNcm.criarEstrutura(pool);
     const valid = validarVinculo(codigoExterno, input), autor = atorValido(ator);
     return transacao(async client => {
       const { rows: [company] } = await client.query('SELECT id,dados,versao FROM public.fiscal_preparacao_emitente WHERE id=1 FOR UPDATE');
       if (!company) throw new FiscalPreparacaoError('Cadastre o emitente antes de vincular produtos.', 409, 'EMITENTE_AUSENTE');
       if (company.versao !== valid.emitenteVersao || company.dados.cnpj !== valid.emitenteCnpj) conflito('O emitente mudou desde a leitura do formulário. Recarregue os dados.');
-      const { rows: [product] } = await client.query('SELECT id,nome,item_legado FROM public.produtos WHERE id=$1 AND ativo=TRUE FOR SHARE', [valid.produtoId]);
+      const { rows: [product] } = await client.query('SELECT id,nome,item_legado,ncm FROM public.produtos WHERE id=$1 AND ativo=TRUE FOR SHARE', [valid.produtoId]);
       if (!product) throw new FiscalPreparacaoError('O produto selecionado não existe ou está inativo.', 400, 'PRODUTO_INVALIDO');
       const { rows: [current] } = await client.query('SELECT id,versao FROM public.fiscal_preparacao_vinculos WHERE emitente_id=1 AND codigo_externo=$1 FOR UPDATE', [valid.codigoExterno]);
       let saved;
@@ -146,10 +149,11 @@ function criarServico({ pool } = {}) {
         emitenteId: 1, emitenteCnpj: valid.emitenteCnpj, codigoExterno: saved.codigo_externo,
         produtoId: saved.produto_id, perfil: saved.perfil, status: 'pendente_revisao',
       }, autor);
-      return vinculo({ ...saved, produto_nome: product.nome, item_legado: product.item_legado, produto_ativo: true });
+      return vinculo({ ...saved, produto_nome: product.nome, ncm_cadastro: product.ncm, item_legado: product.item_legado, produto_ativo: true });
     });
   }
   return { obterPreparacao, salvarEmitente, buscarProdutos, salvarVinculo };
 }
 
 module.exports = { criarServico };
+
