@@ -2498,7 +2498,11 @@
 
     function montarOpcoesCarradaCopia() {
       const codigoAtual = String(pedidoCarregado?.carradaAtual?.codigo || '');
-      const disponiveis = carradasCache.filter((carrada) => String(carrada?.codigo || '') !== codigoAtual);
+      const carradaOrigem = pedidoCarregado?.carradaAtual;
+      const disponiveis = [...carradasCache];
+      if (codigoAtual && carradaOrigem && !disponiveis.some((carrada) => String(carrada?.codigo || '') === codigoAtual)) {
+        disponiveis.push(carradaOrigem);
+      }
 
       return [
         '<option value="">Selecione a nova carrada...</option>',
