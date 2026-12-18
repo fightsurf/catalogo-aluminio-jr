@@ -216,6 +216,44 @@ function criarRascunho({ pedidoBruto, preparacao, municipiosDaUf, destinatarioFi
   };
 }
 
+// Ajustes exclusivamente para a NF-e de teste, sem alterar o pedido comercial.
+function aplicarAjustes(contexto, ajustes) {
+  if (ajustes === undefined) return contexto;
+  const r = contexto.rascunho;
+  const invalido = msg => erro(msg, 422, 'AJUSTES_FISCAIS_INVALIDOS');
+  const objeto = (v, keys) => v && typeof v === 'object' && !Array.isArray(v) &&
+    Object.keys(v).length === keys.length && Object.keys(v).every(k => keys.includes(k));
+  if (!objeto(ajustes, ['revisaoOriginal','itens']) || !Array.isArray(ajustes.itens)) throw invalido('Ajustes fiscais inválidos.');
+  if (ajustes.revisaoOriginal !== r.revisaoXml) throw erro('Pedido ou cadastro mudou. Abra novamente a prévia fiscal do pedido.', 409, 'REVISAO_XML');
+  if (r.ambiente !== '2' || r.emissaoHabilitada !== false || r.pedido.cancelado || !r.totais.conciliado ||
+      !r.itens.length || r.itens.length > 100 || r.itens.length !== ajustes.itens.length ||
+      r.itens.some(i => i.subtotal !== i.subtotalCalculado || i.subtotal == null)) {
+    throw invalido('Revise os itens e o total comercial antes de ajustar a NF-e de teste.');
+  }
+  let soma = 0n;
+  const linhas = r.itens.map((i, idx) => {
+    const a = ajustes.itens[idx];
+    if (!objeto(a, ['linha','quantidade','preco']) || a.linha !== i.linha ||
+        typeof a.quantidade !== 'string' || typeof a.preco !== 'string') throw invalido('Confira a linha ' + i.linha + '.');
+    const q = decimal(a.quantidade,4), p = decimal(a.preco,10);
+    if (q === null || p === null || q <= 0n || p <= 0n || q > 99999999999999n || p > 9007199254740991n ||
+        Number(formatar(q,4)).toFixed(4) !== formatar(q,4) || Number(formatar(p,10)).toFixed(10) !== formatar(p,10)) {
+      throw invalido('Quantidade ou preço inválido na linha ' + i.linha + '.');
+    }
+    const subtotal = multiplicarCentavos(q,p);
+    if (subtotal <= 0n || subtotal > 999999999999999n) throw invalido('Subtotal inválido na linha ' + i.linha + '.');
+    soma += subtotal;
+    return {...i, original:{quantidade:i.quantidade,preco:i.preco,subtotal:i.subtotal},
+      quantidade:formatar(q,4), preco:formatar(p,10), subtotal:formatar(subtotal,2), subtotalCalculado:formatar(subtotal,2)};
+  });
+  if (soma > 999999999999999n) throw invalido('Total fiscal fora do limite.');
+  const canon = {revisaoOriginal:r.revisaoXml,itens:linhas.map(i=>({linha:i.linha,quantidade:i.quantidade,preco:i.preco}))};
+  const revisaoXml = createHash('sha256').update(JSON.stringify(canon)).digest('hex');
+  return {...contexto, rascunho:{...r, revisaoXml, ajustes:canon, itens:linhas,
+    totais:{...r.totais,totalAjustado:formatar(soma,2)},
+    pendencias:[...r.pendencias,{codigo:'VALORES_AJUSTADOS',mensagem:'Quantidades e preços da prévia fiscal foram ajustados separadamente do pedido comercial. Confira os valores reais da operação antes de emitir.'}]}};
+}
+
 function criarServico({ bridge, obterPreparacao, municipiosDaUf, obterCadastroFiscal } = {}) {
   if (!bridge?.get || typeof obterPreparacao !== 'function' || typeof municipiosDaUf !== 'function') throw new TypeError('Dependências obrigatórias.');
   async function consultar(path, query) {
@@ -265,4 +303,5 @@ function criarServico({ bridge, obterPreparacao, municipiosDaUf, obterCadastroFi
   }
   return { pesquisar, gerar: async (id, numero) => (await gerarContexto(id, numero)).rascunho, gerarContexto };
 }
-module.exports = { criarServico, criarRascunho, decimal, formatar, multiplicarCentavos };
+module.exports = { criarServico, criarRascunho, decimal, formatar, multiplicarCentavos, aplicarAjustes };
+

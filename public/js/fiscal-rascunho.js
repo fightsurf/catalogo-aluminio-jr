@@ -9,7 +9,7 @@
   const mensagem = $('rascunhoMensagem'), resultado = $('rascunhoResultado');
   const resumo = $('rascunhoResumo'), itens = $('rascunhoItens'), pendencias = $('rascunhoPendencias');
   const api = '/api/fiscal/nfe/rascunho/pedidos';
-  let encontrados = [], versao = 0, controller = null;
+  let encontrados = [], versao = 0, controller = null, ajustesAtivos = null;
   const teste = $('xmlTesteSecao'), testeForm = $('xmlTesteForm'), testeMsg = $('xmlTesteMensagem');
   const testeDados = $('xmlTesteDados'), testeBaixar = $('xmlTesteBaixar'), testeGerar = $('xmlTesteGerar');
   let testeSnapshot = null, testeXml = null, testeController = null, testeVersao = 0;
@@ -25,7 +25,7 @@
   function autPedido(d){return api+'/'+encodeURIComponent(d.pedido.id)+'/autorizacoes?numero='+encodeURIComponent(d.pedido.numero);}
   function entradaTeste(d){
     const fd=new FormData(testeForm),get=k=>String(fd.get(k)||'').trim();
-    return { revisaoXml:d.revisaoXml, confirmado:$('xmlTesteConfirmar').checked,
+    return { revisaoXml:d.revisaoXml, ...(d.ajustes ? {ajustes:d.ajustes} : {}), confirmado:$('xmlTesteConfirmar').checked,
       destinatario:Object.fromEntries(['documento','indicadorIE','ie','logradouro','numero','bairro','cep'].map(k=>[k,d.destinatarioFiscal?.dados?.[k] || ''])),
       itens:d.itens.map(i=>({linha:i.linha,...Object.fromEntries(['ncm','cfop','origem','unidade'].map(k=>[k,get(k+'_'+i.linha)]))})),
       ...Object.fromEntries(['consumidorFinal','presenca','frete','pagamento','prazo'].map(k=>[k,get(k)])) };
@@ -227,7 +227,7 @@
     gerar.disabled = true;
     escolha.hidden = true;
     pedidoSelect.replaceChildren();
-    encontrados = [];
+    encontrados = []; ajustesAtivos = null;
     limparResultado();
     mostrar('');
   }
@@ -257,7 +257,8 @@
       ['Município / UF fiscal (NF-e)', [fiscal?.municipio, fiscal?.uf].filter(Boolean).join(' / ') || 'Cadastro fiscal pendente'],
       ['Código IBGE fiscal', fiscal?.codigoMunicipio], ['Operação (destino fiscal)', d.operacao],
       ['Emitente', d.emitente?.razaoSocial], ['Valor comercial do pedido', moeda(d.totais.totalPedido)],
-      ['Soma dos subtotais', moeda(d.totais.somaItens)], ['Conciliação comercial', d.totais.conciliado ? 'Confere' : 'Revisar'],
+      [d.ajustes ? 'Soma dos subtotais originais' : 'Soma dos subtotais', moeda(d.totais.somaItens)], ['Conciliação comercial', d.totais.conciliado ? 'Confere' : 'Revisar'],
+      ...(d.ajustes ? [['Total ajustado para a prévia fiscal', moeda(d.totais.totalAjustado)]] : []),
       ['Valor fiscal da NF-e', 'Ainda não definido'],
     ]);
     const status = { pendente_revisao: 'Perfil vinculado · revisão pendente', sem_vinculo: 'Sem vínculo fiscal',
@@ -269,7 +270,8 @@
       const dl = el('dl', null, 'data-grid');
       campos(dl, [
         ['Código do legado', i.itemLegado], ['Quantidade', decimal(i.quantidade)],
-        ['Preço unitário', decimal(i.preco, true)], ['Subtotal do pedido', moeda(i.subtotal)],
+        ['Preço unitário', decimal(i.preco, true)], [d.ajustes ? 'Subtotal ajustado' : 'Subtotal do pedido', moeda(i.subtotal)],
+        ...(i.original ? [['Quantidade original',decimal(i.original.quantidade)],['Preço original',decimal(i.original.preco,true)],['Subtotal original',moeda(i.original.subtotal)]] : []),
         ['Subtotal calculado', moeda(i.subtotalCalculado)],
         ...(i.perfil ? [
           ['Produto vinculado', i.perfil.produtoNome], ['Código externo do XML', i.perfil.codigoExterno],
@@ -296,7 +298,7 @@
   numero.addEventListener('input', invalidar);
   pedidoSelect.addEventListener('change', () => {
     versao++; controller?.abort(); controller = null;
-    limparResultado(); mostrar(''); habilitarGerar();
+    ajustesAtivos = null; limparResultado(); mostrar(''); habilitarGerar();
   });
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -328,6 +330,18 @@
     }
   });
 
+  async function consultarAjustada(p, ajustes, signal) {
+    const resp = await fetch(api+'/'+encodeURIComponent(p.id)+'/previa-ajustada?numero='+encodeURIComponent(p.numero), {
+      method:'POST',credentials:'same-origin',cache:'no-store',signal,
+      headers:{Accept:'application/json','Content-Type':'application/json','X-Fiscal-Request':'1'},
+      body:JSON.stringify({ajustes})
+    });
+    const d = await resp.json();
+    if (!resp.ok || !d.ok || !d.rascunho?.ajustes || d.rascunho.emissaoHabilitada !== false) {
+      throw new Error(d.erro || 'Não foi possível carregar os valores ajustados.');
+    }
+    return d;
+  }
   gerar.addEventListener('click', async () => {
     const selecionado = encontrados.find(p => p.id === pedidoSelect.value && !p.cancelado);
     if (!selecionado) return;
@@ -335,15 +349,50 @@
     const atual = ++versao, ctrl = new AbortController();
     controller = ctrl; gerar.disabled = true; mostrar('Montando prévia fiscal…');
     try {
-      const data = await consultar(api + '/' + encodeURIComponent(selecionado.id) + '?numero=' + encodeURIComponent(selecionado.numero), ctrl.signal);
+      const data = ajustesAtivos ? await consultarAjustada(selecionado, ajustesAtivos, ctrl.signal) : await consultar(api + '/' + encodeURIComponent(selecionado.id) + '?numero=' + encodeURIComponent(selecionado.numero), ctrl.signal);
       if (atual !== versao) return;
       if (!data.rascunho || data.rascunho.emissaoHabilitada !== false) throw new Error('Prévia fiscal inválida.');
       renderizar(data.rascunho);
-      mostrar('Rascunho preparado para conferência. Nenhuma nota foi emitida.');
+      mostrar(data.rascunho.ajustes ? 'Prévia ajustada do pedido carregada. Os valores comerciais foram preservados. Nenhuma nota foi emitida.' : 'Rascunho preparado para conferência. Nenhuma nota foi emitida.');
     } catch (e) {
       if (atual === versao && e.name !== 'AbortError') { limparResultado(); mostrar(e.message, true); }
     } finally {
       if (atual === versao) { controller = null; habilitarGerar(); }
     }
   });
+  async function receberAjustesPedido() {
+    if (new URLSearchParams(location.search).get('pedidoFiscal') !== '1') return;
+    let dados;
+    try {
+      const chave = 'aluminio-jr:nfe-pedido-v1';
+      const bruto = sessionStorage.getItem(chave);
+      sessionStorage.removeItem(chave);
+      dados = JSON.parse(bruto || 'null');
+    } catch {}
+    if (!dados || !/^\d{1,15}$/.test(dados.id) || !/^\d{1,15}$/.test(dados.numero) || !dados.ajustes) {
+      mostrar('Prévia ajustada indisponível. Volte à consulta do pedido para preparar os valores novamente.', true);
+      return;
+    }
+    numero.value = dados.numero;
+    const atual = ++versao, ctrl = new AbortController();
+    controller = ctrl; pesquisar.disabled = true; gerar.disabled = true;
+    mostrar('Carregando os ajustes da consulta do pedido…');
+    try {
+      const data = await consultarAjustada(dados,dados.ajustes,ctrl.signal);
+      if (atual !== versao) return;
+      const d = data.rascunho, p = d.pedido;
+      if (p.id !== dados.id || p.numero !== dados.numero || p.cancelado) throw new Error('Pedido divergente.');
+      encontrados = [p];
+      const option = el('option',[p.numero,p.cliente?.nome,moeda(p.total)].filter(Boolean).join(' · '));
+      option.value = p.id; pedidoSelect.replaceChildren(option); pedidoSelect.value = p.id;
+      escolha.hidden = false; ajustesAtivos = d.ajustes;
+      renderizar(d);
+      mostrar('Prévia ajustada do pedido carregada. Os valores comerciais foram preservados. Nenhuma nota foi emitida.');
+    } catch (e) {
+      if (atual === versao && e.name !== 'AbortError') { limparResultado(); mostrar(e.message+' Volte à consulta do pedido e confira os ajustes.',true); }
+    } finally {
+      if (atual === versao) { controller = null; pesquisar.disabled = false; habilitarGerar(); }
+    }
+  }
+  receberAjustesPedido();
 })();

@@ -4,6 +4,7 @@ const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {FiscalPreparacaoError}=require('./fiscalPreparacao.validator');
 const {gerarXml,validarXsd}=require('./fiscalXmlHomologacao.service');
+const {aplicarAjustes}=require('./fiscalRascunho.service');
 const {dadosNfe,resumoNfe,montarRequisicao,interpretarResposta}=require('./fiscalSefazAutorizacao');
 const SQL=fs.readFileSync(path.join(__dirname,'../../../db/sql/20261217_fiscal_autorizacao_homologacao.sql'),'utf8');
 const T='public.fiscal_nfe_autorizacao_homologacao';
@@ -34,7 +35,8 @@ function criarServico({pool,rascunho,certificado,agora=()=>new Date()}={}){
   async function preparar(pedidoId,numero,entrada,autor){
     ator(autor);id(pedidoId);id(numero);
     if(!entrada||entrada.confirmado!==true)erro('Confirme o cenário de homologação.','CONFIRMACAO',400);
-    const ctx=await rascunho.gerarContexto(pedidoId,numero);
+    const original=await rascunho.gerarContexto(pedidoId,numero);
+    const ctx=aplicarAjustes(original,entrada.ajustes);
     if(ctx.rascunho.revisaoXml!==entrada.revisaoXml)erro('Prévia desatualizada. Gere novamente.','REVISAO_XML');
     const e=ctx.emitente;
     if(!e||!/^\d{14}$/.test(e.cnpj)||!/^\d{1,3}$/.test(e.serieHomologacao||'')||
@@ -61,7 +63,7 @@ function criarServico({pool,rascunho,certificado,agora=()=>new Date()}={}){
       const req=montarRequisicao({tipo:'autorizar',cnpj:e.cnpj,chave:r.chave,xml:r.xml,certPem,lote});
       await validarXsd(req.interno,'enviNFe_v4.00.xsd');
       const q=await c.query('INSERT INTO '+T+' (chave,cnpj,serie,numero,pedido_id,pedido_numero,revisao,idempotencia,xml,digest,estado,criado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,\'preparado\',$11) RETURNING *',
-        [r.chave,e.cnpj,r.serie,r.numero,ctx.rascunho.pedido.id,ctx.rascunho.pedido.numero,ctx.rascunho.revisaoXml,token,r.xml,digest,autor]);
+        [r.chave,e.cnpj,r.serie,r.numero,ctx.rascunho.pedido.id,ctx.rascunho.pedido.numero,original.rascunho.revisaoXml,token,r.xml,digest,autor]);
       return resumo(q.rows[0],true);
     });
   }
@@ -121,3 +123,4 @@ function criarServico({pool,rascunho,certificado,agora=()=>new Date()}={}){
   return {preparar,listar,detalhe,transmitir,consultar,descartar};
 }
 module.exports={criarServico};
+

@@ -530,6 +530,23 @@
         grid-template-columns: 1fr;
       }
     }
+
+    #modalPedidoNfe { width:min(920px,calc(100% - 28px)); max-height:90vh; border:0; border-radius:12px; padding:20px; box-shadow:0 18px 50px rgba(0,0,0,.25); color:#111827; }
+    #modalPedidoNfe::backdrop { background:rgba(17,24,39,.58); }
+    #modalPedidoNfe [hidden] { display:none !important; }
+    #modalPedidoNfe small { display:block; color:#64748b; font-size:12px; }
+    #modalPedidoNfe strong { display:block; margin-top:4px; }
+    .nfe-cliente,.nfe-totais { display:flex; flex-wrap:wrap; gap:16px 36px; padding:14px; border:1px solid #e5e7eb; border-radius:8px; background:#f8fafc; }
+    .nfe-totais { margin-top:14px; justify-content:space-between; }
+    #pedidoNfeTotal { font-size:19px; color:#1d4ed8; }
+    .nfe-tabela { overflow-x:auto; margin-top:12px; }
+    .nfe-tabela table { width:100%; border-collapse:collapse; }
+    .nfe-tabela th,.nfe-tabela td { text-align:left; padding:10px 8px; border-bottom:1px solid #e5e7eb; }
+    .nfe-tabela input { width:118px; max-width:100%; padding:8px; text-align:right; border:1px solid #cbd5e1; border-radius:5px; }
+    .nfe-tabela input[aria-invalid="true"] { border-color:#b91c1c; }
+    .nfe-tabela th:last-child,.nfe-tabela td:last-child { white-space:nowrap; text-align:right; }
+    .nfe-erro { color:#b91c1c; }
+
   </style>
 </head>
 
@@ -567,6 +584,7 @@
       </div>
 
       <div class="acoes-pedido">
+        <button id="btnGerarNfe" class="btn btn-primary oculto" type="button">Gerar NF-e</button>
         <button id="btnEditarPedido" class="btn btn-primary oculto">✏️ Editar pedido</button>
         <button id="btnCalcularVolumes" class="btn btn-primary oculto">🧮📦 Calcular volumes</button>
         <button id="btnCopiarPedido" class="btn btn-primary oculto">📋 Copiar pedido</button>
@@ -597,6 +615,30 @@
   </div>
 
 
+
+  <dialog id="modalPedidoNfe" aria-labelledby="pedidoNfeTitulo">
+    <div class="modal-cabecalho">
+      <div><h3 id="pedidoNfeTitulo">Gerar NF-e · pedido <span id="pedidoNfeNumero"></span></h3><small>Homologação — sem emissão automática</small></div>
+      <button id="pedidoNfeFechar" class="btn-fechar-modal" type="button" aria-label="Fechar">×</button>
+    </div>
+    <div class="nfe-cliente">
+      <div><small>Nome fiscal do cliente</small><strong id="pedidoNfeCliente">—</strong></div>
+      <div><small>CNPJ / CPF</small><strong id="pedidoNfeDocumento">—</strong></div>
+    </div>
+    <p id="pedidoNfeStatus" role="status"></p>
+    <a id="pedidoNfeCadastro" href="/legado/clientes" target="_blank" rel="noopener" hidden>Completar dados fiscais do cliente</a>
+    <form id="pedidoNfeForm" hidden>
+      <div class="nfe-tabela"><table><thead><tr><th>Produto</th><th>Quantidade</th><th>Preço unitário (R$)</th><th>Subtotal</th></tr></thead><tbody id="pedidoNfeItens"></tbody></table></div>
+      <div class="nfe-totais">
+        <div><small>Total do pedido original</small><strong id="pedidoNfeOriginal">—</strong></div>
+        <div><small>Total da prévia fiscal</small><strong id="pedidoNfeTotal">—</strong></div>
+      </div>
+      <div class="particao-acoes">
+        <button id="pedidoNfeCancelar" class="btn btn-secondary" type="button">Cancelar</button>
+        <button id="pedidoNfeContinuar" class="btn btn-primary" type="submit" disabled>Continuar para conferência fiscal</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="modalImportacaoEdicao" class="modal-overlay oculto" role="dialog" aria-modal="true" aria-labelledby="tituloImportacaoEdicao">
     <div class="modal-card" style="width:min(760px,100%);">
@@ -770,6 +812,7 @@
     const modalImportacaoEdicao = document.getElementById('modalImportacaoEdicao');
     const conteudoImportacaoEdicao = document.getElementById('conteudoImportacaoEdicao');
     const btnFecharImportacaoEdicao = document.getElementById('btnFecharImportacaoEdicao');
+    const btnGerarNfe = document.getElementById('btnGerarNfe');
     const btnEditarPedido = document.getElementById('btnEditarPedido');
     const btnCalcularVolumes = document.getElementById('btnCalcularVolumes');
     const btnCopiarPedido = document.getElementById('btnCopiarPedido');
@@ -1165,7 +1208,8 @@
     }
 
     function anexarEventosEmbutidoEdicao() {
-      document.getElementById('btnEmbutirValorEdicao')?.addEventListener('click', () => {
+      documen
+t.getElementById('btnEmbutirValorEdicao')?.addEventListener('click', () => {
         if (embutirEdicaoBloqueado() || !itensEdicao.length) return;
         if (painelEmbutirEdicaoAberto) limparBuscaEmbutidoEdicao();
         else painelEmbutirEdicaoAberto = true;
@@ -1239,6 +1283,8 @@
       btnSalvarAlteracoes.classList.add('oculto');
 
       const ocultarAcoesLeitura = !haPedido || modoEdicao || pedidoCancelado;
+      btnGerarNfe.classList.toggle('oculto', ocultarAcoesLeitura);
+      btnGerarNfe.disabled = ocultarAcoesLeitura || !pedidoCarregado?.idMestre;
       btnResumoPedidoIA.classList.toggle('oculto', ocultarAcoesLeitura);
       btnResumoPedidoIA.disabled = ocultarAcoesLeitura || !pedidoCarregado?.idMestre;
       btnEnviarWhatsapp.classList.toggle('oculto', ocultarAcoesLeitura);
@@ -2298,7 +2344,8 @@
         }
 
         const exibirCalculoVolumes = Array.isArray(calculoVolumesItens) && calculoVolumesItens.length > 0;
-        const totalQuantidade = itens.reduce((acc, item) => acc + Number(item.quantidade || 0), 0);
+        const totalQuantidade 
+= itens.reduce((acc, item) => acc + Number(item.quantidade || 0), 0);
         const totalSubtotal = itens.reduce((acc, item) => acc + Number(item.subtotal || 0), 0);
 
         blocoItens.innerHTML = `
@@ -3325,7 +3372,9 @@
       calculoVolumesItens = [];
       pedidoCarregado = {
         idMestre: pedidoBase?.idMestre || null,
-        numero: pedidoBase?.numero || '',
+  
+      numero: pedidoBase?.numero || '',
+        situacao: pedidoBase?.situacao || '',
         data: pedidoBase?.data || null,
         cliente: pedidoBase?.cliente || {},
         vendedor: pedidoBase?.vendedor || {},
@@ -3633,6 +3682,9 @@
       if (event.target === modalTrocaCliente) fecharModalTrocaCliente();
     });
     btnPesquisar.addEventListener('click', () => pesquisarPedidos());
+    btnGerarNfe.addEventListener('click', () => {
+      if (pedidoCarregado && !modoEdicao) window.PedidoNfe.abrir(pedidoCarregado);
+    });
     btnEditarPedido.addEventListener('click', entrarModoEdicao);
     btnCalcularVolumes.addEventListener('click', calcularVolumesPedido);
     btnCopiarPedido.addEventListener('click', abrirModalCopia);
@@ -3938,6 +3990,8 @@
       }
     });
   </script>
+  <script src="/js/pedido-nfe.js"></script>
   <script src="/js/pedido-resumo-ia.js"></script>
 </body>
 </html>
+

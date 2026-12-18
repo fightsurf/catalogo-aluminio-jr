@@ -58,6 +58,44 @@ test('pedido fictício assinado com A1 fictício e XSD oficial, sem autorizar ou
   await assert.rejects(validarXsd(result.xml.replace('<NCM>76151000</NCM>','<NCM>ABC</NCM>')), e=>e.code==='XML_XSD_INVALIDO');
   assert.equal(c.emitente.numeroInicialHomologacao,'1');
 });
+test('ajustes de valores mantêm pedido original e alimentam quantidade, preço, vNF e vPag do XML fictício',async()=>{
+  const {aplicarAjustes}=require('../src/services/fiscal/fiscalRascunho.service');
+  const base=contexto();Object.assign(base.rascunho,{emissaoHabilitada:false,pendencias:[],revisaoXml:'a'.repeat(64)});
+  const ajustes={revisaoOriginal:base.rascunho.revisaoXml,itens:[{linha:1,quantidade:'100',preco:'27.50'}]};
+  const ctx=aplicarAjustes(base,ajustes);
+  assert.equal(base.rascunho.itens[0].quantidade,'120.0000');
+  assert.equal(ctx.rascunho.totais.totalPedido,'3600.00');
+  assert.equal(ctx.rascunho.totais.totalAjustado,'2750.00');
+  assert.notEqual(ctx.rascunho.revisaoXml,base.rascunho.revisaoXml);
+  const ent={...entrada(),ajustes:ctx.rascunho.ajustes,revisaoXml:ctx.rascunho.revisaoXml};
+  const r=await gerarXml({contexto:ctx,entrada:ent,certificado:svc});
+  assert.match(r.xml,/<qCom>100.0000<\/qCom>/);assert.match(r.xml,/<vUnCom>27.5000000000<\/vUnCom>/);
+  assert.match(r.xml,/<vNF>2750.00<\/vNF>/);assert.match(r.xml,/<vPag>2750.00<\/vPag>/);
+  assert.equal(r.transmitido,false);
+  for(const a of [{...ajustes,revisaoOriginal:'velha'},{...ajustes,itens:[]},
+    {...ajustes,itens:[{linha:2,quantidade:'100',preco:'27.50'}]},
+    {...ajustes,itens:[{linha:1,quantidade:'0',preco:'27.50'}]},
+    {...ajustes,itens:[{linha:1,quantidade:'1',preco:'-1'}]},
+    {...ajustes,itens:[{linha:1,quantidade:'1.00001',preco:'1'}]},
+    {...ajustes,itens:[{linha:1,quantidade:'1',preco:'1',subtotal:'1'}]}]) {
+    assert.throws(()=>aplicarAjustes(base,a));
+  }
+  const banco=await criarBancoFiscalFicticio();
+  try {
+    const cert=fs.readFileSync(path.join(dir,'a.crt'),'utf8');
+    let chamadas=0;
+    const aut=criarAutorizacao({pool:banco.pool,rascunho:{gerarContexto:async()=>base},certificado:{
+      assinarXmlHomologacao:svc.assinarXmlHomologacao,enviarNfeHomologacao:async req=>{
+        chamadas++;const {digest}=sefaz.dadosNfe(req.xml,CNPJ,req.chave,cert);
+        return respostaNfe({chave:req.chave,digest});
+      }
+    }});
+    const preparado=await aut.preparar('123','0001',ent,'admin-teste');
+    assert.equal(chamadas,0);assert.equal(preparado.resumoXml.total,'2750.00');
+    const enviado=await aut.transmitir(preparado.chave,'TRANSMITIR_HOMOLOGACAO','admin-teste');
+    assert.equal(enviado.estado,'autorizado');assert.equal(chamadas,1);
+  } finally {await banco.close();}
+});
 test('Pix chave/QR estático e QR dinâmico não integrado: ambos geram XML assinado, com valor e prazo corretos',async()=>{
   for(const codigo of ['20','17']){
     const e={...entrada(),pagamento:codigo,prazo:'0',frete:'1'};

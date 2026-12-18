@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { FiscalPreparacaoError } = require('../../services/fiscal/fiscalPreparacao.validator');
-const { criarServico } = require('../../services/fiscal/fiscalRascunho.service');
+const { criarServico, aplicarAjustes } = require('../../services/fiscal/fiscalRascunho.service');
 
 const { gerarXml } = require('../../services/fiscal/fiscalXmlHomologacao.service');
 const { criarServico: criarCertificado, CertificadoError } = require('../../services/fiscal/fiscalCertificado.service');
@@ -54,6 +54,15 @@ function criarRouter({ service, certificado, autorizacao, cooldownMs = 5000 } = 
     try { return res.json({ ok: true, rascunho: await svc().gerar(req.params.id, req.query.numero) }); }
     catch (e) { return responderErro(res, e); }
   });
+  router.post('/pedidos/:id/previa-ajustada', protegerAut, async (req,res) => {
+    try {
+      const contexto = await svc().gerarContexto(req.params.id, req.query.numero);
+      if (!req.body.ajustes || Object.keys(req.body).length !== 1) {
+        return res.status(400).json({ok:false,erro:'Informe os ajustes do pedido.'});
+      }
+      return res.json({ok:true,rascunho:aplicarAjustes(contexto,req.body.ajustes).rascunho});
+    } catch(e) { return responderErro(res,e); }
+  });
   let ocupado = false, proximo = 0;
   router.post('/pedidos/:id/xml-homologacao', async (req, res) => {
     const origin = req.get('Origin');
@@ -68,7 +77,7 @@ function criarRouter({ service, certificado, autorizacao, cooldownMs = 5000 } = 
     if (ocupado || Date.now() < proximo) return res.status(429).json({ ok: false, erro: 'Aguarde antes de gerar outro XML.' });
     ocupado = true; proximo = Date.now() + cooldownMs;
     try {
-      const contexto = await svc().gerarContexto(req.params.id, req.query.numero);
+      const contexto = aplicarAjustes(await svc().gerarContexto(req.params.id, req.query.numero), req.body.ajustes);
       const resultado = await gerarXml({ contexto, entrada: req.body, certificado: certificado || obterCertificado() });
       return res.json({ ok: true, resultado });
     } catch (e) { return responderErro(res, e); }
@@ -115,3 +124,4 @@ function criarRouter({ service, certificado, autorizacao, cooldownMs = 5000 } = 
 }
 module.exports = criarRouter();
 module.exports.criarRouter = criarRouter;
+

@@ -55,7 +55,7 @@ function valorExato(s, escala, nome) {
   return Number(s);
 }
 function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
-  objeto(entrada, ['revisaoXml','confirmado','destinatario','itens','consumidorFinal','presenca','frete','pagamento','prazo']);
+  objeto(entrada, ['revisaoXml','confirmado','destinatario','itens','consumidorFinal','presenca','frete','pagamento','prazo','ajustes']);
   if (entrada.confirmado !== true || entrada.revisaoXml !== r.revisaoXml) falhar('Confirme o cenário de teste ou gere novamente a prévia atualizada.', 'REVISAO_XML', 409);
   const fiscal = r.destinatarioFiscal;
   if (fiscal?.status !== 'disponivel' || !fiscal.dados?.codigoMunicipio) falhar('Complete e confira o cadastro fiscal do destinatário. O endereço comercial não será usado no XML.', 'DESTINATARIO_FISCAL_PENDENTE', 409);
@@ -98,7 +98,7 @@ function montarNota({ rascunho: r, emitente: e }, entrada, agora = new Date()) {
       pis: { cst: '49', quantidade: 0, aliquotaPorUnidade: 0, valor: 0 },
       cofins: { cst: '49', quantidade: 0, aliquotaPorUnidade: 0, valor: 0 } };
   });
-  const total = valorExato(r.totais.totalPedido, 2, 'total');
+  const total = valorExato(r.totais.totalAjustado ?? r.totais.totalPedido, 2, 'total');
   // Registro manual de pagamento: não há integração bancária neste ensaio.
   // 17 (Pix dinâmico) utiliza o grupo card com tpIntegra=2; 20 (Pix chave/estático) não.
   const formaPagamento = opcao(entrada.pagamento, 'pagamento', ['01','14','15','17','20']);
@@ -155,7 +155,7 @@ async function gerarXml({ contexto, entrada, certificado, agora = new Date(), nu
   try { xml = new DefaultXmlBuilder().build(nota); }
   catch { falhar('Não foi possível montar o XML deste cenário. Confira os dados.', 'XML_GERACAO'); }
   const chave = xml.match(/Id="NFe(\d{44})"/)?.[1];
-  if (!chave || !xml.includes('<tpAmb>2</tpAmb>') || !xml.includes('<vNF>' + contexto.rascunho.totais.totalPedido + '</vNF>')) falhar('Divergência no XML gerado.', 'XML_GERACAO');
+  if (!chave || !xml.includes('<tpAmb>2</tpAmb>') || !xml.includes('<vNF>' + (contexto.rascunho.totais.totalAjustado ?? contexto.rascunho.totais.totalPedido) + '</vNF>')) falhar('Divergência no XML gerado.', 'XML_GERACAO');
   const assinado = await certificado.assinarXmlHomologacao(xml, nota.emitente.cnpj);
   await validarXsd(assinado);
   const certBase64 = assinado.match(/<X509Certificate>([A-Za-z0-9+/=\s]+)<\/X509Certificate>/)?.[1];
@@ -167,3 +167,4 @@ async function gerarXml({ contexto, entrada, certificado, agora = new Date(), nu
     chave, serie: nota.identificacao.serie, numero: nota.identificacao.numero, xml: assinado };
 }
 module.exports = { montarNota, validarXsd, gerarXml, SCHEMA };
+
