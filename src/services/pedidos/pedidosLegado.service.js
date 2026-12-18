@@ -1240,12 +1240,6 @@ async function copiarPedido(idMestre, payload = {}) {
       throw new Error('Carrada selecionada não encontrada.');
     }
 
-    const carradaAtual = await buscarCarradaAtualDoPedido(original.numero, tx);
-
-    if (Number(carradaAtual?.codigo || 0) === Number(codigoCarrada)) {
-      throw new Error('Selecione uma carrada diferente da carrada atual.');
-    }
-
     const itensOriginais = await buscarItensPedido(id, tx);
 
     if (!itensOriginais.length) {
