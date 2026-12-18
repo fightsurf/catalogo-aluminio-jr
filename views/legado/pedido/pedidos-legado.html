@@ -1208,8 +1208,7 @@
     }
 
     function anexarEventosEmbutidoEdicao() {
-      documen
-t.getElementById('btnEmbutirValorEdicao')?.addEventListener('click', () => {
+      document.getElementById('btnEmbutirValorEdicao')?.addEventListener('click', () => {
         if (embutirEdicaoBloqueado() || !itensEdicao.length) return;
         if (painelEmbutirEdicaoAberto) limparBuscaEmbutidoEdicao();
         else painelEmbutirEdicaoAberto = true;

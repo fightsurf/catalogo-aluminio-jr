@@ -90,6 +90,20 @@ function selecionarProdutoParaEmbutir(ctx, preco = 29) {
   `);
 }
 
+test('clicar em Editar pedido mantém o modo edição ativo após renderizar os itens', async () => {
+  const ctx = await abrirPedidoSemValorEmbutido();
+  ctx.run(`
+    sairModoEdicao();
+    renderizarItens = renderizarItensOriginal;
+    renderizarPedidoCompleto = () => renderizarItens(pedidoCarregado);
+  `);
+  await ctx.elemento('btnEditarPedido').click();
+  assert.equal(ctx.read('modoEdicao'), true);
+  assert.equal(ctx.elemento('mensagem').textContent, 'Modo edição ativado.');
+  assert.match(ctx.elemento('blocoItens').innerHTML, /id="btnEmbutirValorEdicao"/);
+  assert.equal(typeof ctx.elemento('btnEmbutirValorEdicao').eventos.get('click'), 'function');
+});
+
 test('botão da edição abre o painel e os cliques em selecionar e aplicar usam a prévia uniforme', async () => {
   const ctx = await abrirPedidoSemValorEmbutido();
   const lista = ctx.elemento('resultadosProdutoEmbutidoEdicao');
