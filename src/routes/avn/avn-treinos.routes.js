@@ -9,6 +9,9 @@ const router=express.Router();
 const catalogo = require('../../services/avn/avn-treinos-catalogo.service');
 const compat = require('../../services/avn/avn-treinos-equipamentos.service');
 const midiaWeb = require('../../services/avn/avn-exercicios-midia-web.service');
+const multer = require('multer');
+const midiaUpload = require('../../services/avn/avn-exercicios-upload.service');
+const receberMidia = multer({storage:multer.memoryStorage(),limits:{fileSize:midiaUpload.MAX_BYTES,files:1,fields:0,parts:2}}).single('arquivo');
 router.use('/config',require('./avn-treino-config.routes'));
 router.use('/mobile',require('./avn-treino-mobile.routes').admin);
 const grupos=async()=> (await pool.query('SELECT id,slug,nome,ordem FROM public.avn_exercicio_grupos ORDER BY ordem,nome')).rows;
@@ -134,6 +137,17 @@ router.post('/exercicios/midias-ausentes',route(async(req,res)=>{
  const ids=req.body?.ids;
  if(!Array.isArray(ids)||ids.length>800||ids.some(id=>!V.id(id)))throw V.erro('Lista de exercícios inválida.');
  res.set('Cache-Control','no-store').json({midias:await midiaWeb.preencher(ids)});
+}));
+// A API é autenticada no router pai. O cabeçalho evita POST multipart de formulários externos.
+router.post('/exercicios/midia-upload',(req,res,next)=>{
+  if(req.get('X-AVN-Upload')!=='1')return res.status(403).json({erro:'Envio de mídia não autorizado.'});
+  receberMidia(req,res,e=>{
+    if(e)return res.status(e.code==='LIMIT_FILE_SIZE'?413:400).json({erro:e.code==='LIMIT_FILE_SIZE'?'Arquivo maior que 10 MB.':'Não foi possível receber a imagem.'});
+    next();
+  });
+},route(async(req,res)=>{
+  const midia=await midiaUpload.salvarMidia(req.file?.buffer);
+  res.set('Cache-Control','no-store').status(201).json(midia);
 }));
 router.post('/exercicios',route(async(req,res)=>{
   const v=V.exercicio(req.body||{});

@@ -87,3 +87,10 @@ a{color:#8ec1ff}table th,table td{border-color:#34465f!important}hr,.tabs,.avn-t
 .avn-sessao-mover button{display:flex;align-items:center;justify-content:center;width:34px;height:34px;min-width:34px;padding:0;font-size:20px;line-height:1;}
 .avn-sessao-mover button:disabled{opacity:.32;cursor:not-allowed;}
 @media(max-width:650px){.avn-sessao-exercicio-head{gap:6px}.avn-sessao-exercicio-numero{min-width:23px;height:23px}.avn-sessao-mover button{width:30px;height:30px;min-width:30px;}}
+
+/* Upload de mídia no modal de exercícios. */
+.ex-media-upload{display:grid;gap:8px;padding:12px;border:1px dashed #516780;border-radius:10px;background:#22324a}
+.ex-media-upload textarea{width:100%;min-height:54px;resize:vertical;box-sizing:border-box}
+.ex-media-upload .row{flex-wrap:wrap;gap:8px}
+#exUploadStatus{font-size:.85rem;overflow-wrap:anywhere}
+#exUploadStatus:empty{display:none}

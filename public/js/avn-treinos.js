@@ -90,6 +90,13 @@ function htmlExercicios(){
  <div class="filters"><label class="label">Grupo<select id="exGrupo" required>${state.grupos.map(g=>`<option value="${g.id}">${esc(g.nome)}</option>`).join('')}</select></label>${campo('Equipamento','exEquip','Livre','text','maxlength="100"')}</div>
  <label class="label">Instruções<textarea id="exInstrucoes" maxlength="5000"></textarea></label>
  <div class="filters"><label class="label">Tipo de mídia<select id="exTipo"><option value="imagem">Imagem</option><option value="gif">GIF animado / SVG</option><option value="video">Vídeo MP4/WebM</option></select></label>${campo('URL HTTPS ou biblioteca AVN','exMidia','','text','placeholder="https://... ou /avn/sistema/midias/..."')}</div>
+ <div class="ex-media-upload">
+ <label class="label" for="exPaste">Colar imagem ou GIF</label>
+ <textarea id="exPaste" rows="2" placeholder="Toque ou clique aqui e cole a imagem (Ctrl+V)." aria-describedby="exUploadHint"></textarea>
+ <div class="row"><button type="button" class="btn small" id="exClipboard">Colar da área de transferência</button><button type="button" class="btn small" id="exChooseFile">Selecionar arquivo</button></div>
+ <input type="file" id="exFile" accept="image/gif,image/png,image/jpeg,image/webp,.gif,.png,.jpg,.jpeg,.webp" hidden>
+ <small class="hint" id="exUploadHint">GIF, PNG, JPG ou WebP até 10 MB. Se o navegador copiar apenas um quadro do GIF, selecione o arquivo GIF original.</small>
+ <div id="exUploadStatus" role="status" aria-live="polite"></div></div>
  <div id="exPreview" class="empty">Demonstração não cadastrada</div><div class="row"><button type="submit" class="btn primary">Salvar exercício</button><button type="button" class="btn danger hide" id="exDesativar">Desativar</button></div></form>
  <p class="hint">Ilustrações originais licenciadas pelo Workout Guide / Bryl Lim (CC BY-SA 4.0).</p></dialog>`;
  $('busca').oninput=debounce(async()=>{state.filtro=$('busca').value;await buscarExercicios();renderExerciciosLista();},250);
@@ -100,7 +107,8 @@ function htmlExercicios(){
  $('formExercicio').onsubmit=salvarExercicio;
  $('exDesativar').onclick=desativarExercicio;
  $('exTipo').onchange=atualizarPreview;
- $('exMidia').onchange=atualizarPreview;
+ $('exMidia').oninput=atualizarPreview;
+ configurarUploadExercicio();
  renderExerciciosLista();
 }
 function renderExerciciosLista(){
@@ -109,9 +117,65 @@ function renderExerciciosLista(){
  list.innerHTML=state.exercicios.length?state.exercicios.map(e=>`<div class="exercise">${media(e)}<div class="grow"><strong>${esc(e.nome)}</strong><small>${esc(e.grupo)} · ${esc(e.equipamento)}</small></div><button class="btn small" data-editar="${e.id}" aria-label="Editar ${esc(e.nome)}">Editar</button></div>`).join(''):'<div class="empty">Nenhum exercício encontrado.</div>';
  list.querySelectorAll('[data-editar]').forEach(b=>b.onclick=()=>{fillEx(state.exercicios.find(e=>String(e.id)===b.dataset.editar));$('modalExercicio').showModal();});
 }
-function fillEx(e){$('formTitle').textContent=e?'Editar exercício':'Cadastrar exercício';$('exId').value=e?.id||'';$('exNome').value=e?.nome||'';$('exGrupo').value=e?.grupo_id||state.grupos[0]?.id||'';$('exEquip').value=e?.equipamento||'Livre';$('exInstrucoes').value=e?.instrucoes||'';$('exTipo').value=e?.midia_tipo||'imagem';$('exMidia').value=e?.midia_url||'';$('exDesativar').classList.toggle('hide',!e);atualizarPreview();}
-function atualizarPreview(){const url=$('exMidia').value.trim();$('exPreview').innerHTML=(/^https:\/\//i.test(url)||isAnimated(url))?preview({midia_url:url,midia_tipo:$('exTipo').value}):'<div class="empty">Informe a URL HTTPS de uma mídia licenciada.</div>';}
-async function salvarExercicio(evt){evt.preventDefault();const id=$('exId').value;const body={nome:$('exNome').value,grupo_id:$('exGrupo').value,equipamento:$('exEquip').value,instrucoes:$('exInstrucoes').value,midia_tipo:$('exTipo').value,midia_url:$('exMidia').value};
+const EX_IMAGE_MIMES=['image/gif','image/png','image/jpeg','image/webp'];
+function configurarUploadExercicio(){
+ const modal=$('modalExercicio'),form=$('formExercicio'),input=$('exFile'),paste=$('exPaste');
+ const status=$('exUploadStatus');
+ const busy=()=>form.dataset.uploading==='true';
+ modal.oncancel=event=>{if(busy())event.preventDefault();};
+ $('exChooseFile').onclick=()=>input.click();
+ input.onchange=()=>{const f=input.files?.[0];input.value='';if(f)enviarMidiaExercicio(f);};
+ modal.addEventListener('paste',event=>{
+  const clipboard=event.clipboardData;
+  const items=Array.from(clipboard?.items||[]);
+  const files=Array.from(clipboard?.files||[]);
+  const images=[...items.filter(x=>x.kind==='file'&&EX_IMAGE_MIMES.includes(x.type)).map(x=>x.getAsFile()).filter(Boolean),...files.filter(x=>EX_IMAGE_MIMES.includes(x.type))];
+  const image=images.find(x=>x.type==='image/gif')||images[0];
+  if(image){event.preventDefault();if(!busy())enviarMidiaExercicio(image);}
+ });
+ paste.oninput=()=>{paste.value='';status.textContent='Cole uma imagem copiada ou selecione um arquivo. Para links, use o campo de URL.';};
+ $('exClipboard').onclick=async()=>{
+  if(busy())return;
+  const version=form.dataset.mediaVersion;
+  try{
+   if(!navigator.clipboard?.read)throw Error('Leitura da área de transferência não disponível.');
+   const items=await navigator.clipboard.read();
+   if(!modal.open||busy()||form.dataset.mediaVersion!==version)return;
+   for(const type of EX_IMAGE_MIMES){
+    const item=items.find(x=>x.types.includes(type));
+    if(item){const blob=await item.getType(type);if(modal.open&&!busy()&&form.dataset.mediaVersion===version)await enviarMidiaExercicio(blob);return;}
+   }
+   status.textContent='Nenhuma imagem disponível na área de transferência.';
+  }catch(_){if(!modal.open||form.dataset.mediaVersion!==version)return;status.textContent='Clique na área de colagem e use Ctrl+V, ou selecione o arquivo.';paste.focus();}
+ };
+}
+function exUploadControls(form,disabled){
+ form.dataset.uploading=String(disabled);
+ for(const id of ['exFile','exChooseFile','exClipboard','exPaste','exMidia','exTipo','fecharExercicio','exDesativar'])$(id).disabled=disabled;
+ form.querySelector('button[type="submit"]').disabled=disabled;
+}
+async function enviarMidiaExercicio(file){
+ const form=$('formExercicio'),status=$('exUploadStatus');
+ if(form.dataset.uploading==='true')return;
+ if(!file.size){status.textContent='Arquivo vazio.';return;}
+ if(file.size>10*1024*1024){status.textContent='Arquivo maior que 10 MB.';return;}
+ exUploadControls(form,true);
+ status.textContent='Enviando imagem…';
+ try{
+  const body=new FormData();
+  body.append('arquivo',file,file.name||'imagem');
+  const result=await fetchJSON('/exercicios/midia-upload',{method:'POST',headers:{'Accept':'application/json','X-AVN-Upload':'1'},body});
+  if($('formExercicio')!==form)return;
+  $('exMidia').value=result.midia_url;
+  $('exTipo').value=result.midia_tipo;
+  atualizarPreview();
+  status.textContent='Imagem enviada. Clique em Salvar exercício para vincular.';
+ }catch(e){status.textContent='Falha no envio: '+e.message;}
+ finally{if($('formExercicio')===form)exUploadControls(form,false);}
+}
+function fillEx(e){const form=$('formExercicio');form.dataset.mediaVersion=String(Number(form.dataset.mediaVersion||0)+1);$('exFile').value='';$('exPaste').value='';$('exUploadStatus').textContent='';$('formTitle').textContent=e?'Editar exercício':'Cadastrar exercício';$('exId').value=e?.id||'';$('exNome').value=e?.nome||'';$('exGrupo').value=e?.grupo_id||state.grupos[0]?.id||'';$('exEquip').value=e?.equipamento||'Livre';$('exInstrucoes').value=e?.instrucoes||'';$('exTipo').value=e?.midia_tipo||'imagem';$('exMidia').value=e?.midia_url||'';$('exDesativar').classList.toggle('hide',!e);atualizarPreview();}
+function atualizarPreview(){const url=$('exMidia').value.trim();$('exPreview').innerHTML=(/^https:\/\//i.test(url)||isAnimated(url)||isPngAnimated(url))?preview({midia_url:url,midia_tipo:$('exTipo').value}):'<div class="empty">Informe a URL HTTPS de uma mídia licenciada.</div>';}
+async function salvarExercicio(evt){evt.preventDefault();if($('formExercicio').dataset.uploading==='true')return;const id=$('exId').value;const body={nome:$('exNome').value,grupo_id:$('exGrupo').value,equipamento:$('exEquip').value,instrucoes:$('exInstrucoes').value,midia_tipo:$('exTipo').value,midia_url:$('exMidia').value};
  try{await fetchJSON('/exercicios'+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(body)});toast('Exercício salvo.');await buscarExercicios();renderExerciciosLista();fillEx(null);$('modalExercicio')?.close();}catch(e){toast(e.message,true);}}
 async function desativarExercicio(){const id=$('exId').value;if(!id||!confirm('Desativar este exercício? Ele permanecerá nos treinos históricos.'))return;
  try{await fetchJSON('/exercicios/'+id,{method:'DELETE'});await buscarExercicios();renderExerciciosLista();fillEx(null);$('modalExercicio')?.close();toast('Exercício desativado.');}catch(e){toast(e.message,true);}}
