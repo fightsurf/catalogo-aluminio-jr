@@ -262,7 +262,7 @@ class PrestacaoContasService {
               cancelado_em = NULL,
               observacao = EXCLUDED.observacao,
               criado_em = NOW()
-          WHERE prestacao_creditos_fornecedor.status <> 'UTILIZADO'
+          WHERE prestacao_creditos_fornecedor.status NOT IN ('UTILIZADO', 'EXCLUIDO')
           RETURNING *
         `, [
           atualizada.fornecedor_id,
@@ -582,13 +582,14 @@ class PrestacaoContasService {
       if (pagamento && pagamento.credito_origem_id) {
         await client.query(`
           UPDATE prestacao_creditos_fornecedor
-          SET status = 'PENDENTE',
+          SET status = 'EXCLUIDO',
               prestacao_destino_id = NULL,
               pagamento_destino_id = NULL,
-              utilizado_em = NULL
+              utilizado_em = NULL,
+              cancelado_em = NOW()
           WHERE id = $1 AND status = 'UTILIZADO'
         `, [pagamento.credito_origem_id]);
-        await this._registrarLog(prestacao_id, 'DEVOLVER_CREDITO', `Crédito automático devolvido ao remover pagamento id=${pagamentoId}`, client);
+        await this._registrarLog(prestacao_id, 'EXCLUIR_CREDITO', `Crédito automático excluído definitivamente ao remover pagamento id=${pagamentoId}`, client);
       }
 
       await client.query(`DELETE FROM prestacao_pagamentos WHERE id = $1 AND prestacao_id = $2`, [pagamentoId, prestacao_id]);
