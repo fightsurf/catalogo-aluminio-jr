@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Migração para o Render · Alumínio JR</title>
+  <link rel="stylesheet" href="/css/admin/migracao-firebird.css">
+  <script defer src="/js/admin/migracao-firebird.js"></script>
+</head>
+<body>
+  <main class="migration-page">
+    <header class="page-header">
+      <a class="brand" href="/" aria-label="Início Alumínio JR"><span class="brand-mark">JR</span><span>ALUMÍNIO JR</span></a>
+      <span class="admin-label">Área administrativa</span>
+    </header>
+
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">Firebird → PostgreSQL</p>
+      <h1 id="page-title">Migração para o Render</h1>
+      <p>Copie as tabelas aprovadas e acompanhe a conferência dos dados por aqui.</p>
+      <div class="scope-summary" aria-label="Escopo da migração">
+        <div><strong id="remaining-count">44</strong><span>tabelas para copiar</span></div>
+        <div><strong id="preserved-count">3</strong><span>já preservadas</span></div>
+      </div>
+    </section>
+
+    <section class="panel execution" aria-labelledby="execution-title">
+      <div class="panel-heading">
+        <h2 id="execution-title">Execução</h2>
+        <span id="connection-status" class="connection connection-checking" role="status">Conectando…</span>
+      </div>
+      <div id="auth-message" class="notice notice-error" hidden role="alert">
+        <strong>Sua sessão administrativa terminou.</strong>
+        <p>Entre novamente para acompanhar a migração. O progresso já salvo continua no Render.</p>
+        <a id="login-link" class="text-link" href="/login?next=%2Fadmin%2Fmigracao-firebird">Entrar no sistema</a>
+      </div>
+      <div id="network-message" class="notice notice-warning" hidden role="status"></div>
+      <div id="job-error" class="notice notice-error" hidden role="alert"></div>
+      <div id="complete-message" class="notice notice-success" hidden role="status">
+        <strong>Cópia conferida.</strong>
+        <p>A troca das telas para o PostgreSQL é a próxima etapa.</p>
+      </div>
+
+      <div class="execution-state">
+        <span id="job-status" class="status-label">Carregando situação…</span>
+        <h3 id="current-step">Aguarde a consulta do progresso.</h3>
+        <p id="current-table" class="muted"></p>
+      </div>
+
+      <div id="progress-section" class="progress-section" hidden>
+        <div class="progress-caption"><span id="progress-label">Conferindo o tamanho da migração</span><strong id="progress-percent">—</strong></div>
+        <progress id="total-progress" max="100" aria-label="Progresso da cópia"></progress>
+        <div class="execution-numbers">
+          <p><strong id="copied-rows">0</strong><span>registros copiados</span></p>
+          <p><strong id="verified-tables">0 / 44</strong><span>tabelas conferidas</span></p>
+        </div>
+      </div>
+
+      <p id="action-description" class="action-description">Ao iniciar, o sistema confere a conexão, copia as 44 tabelas restantes e verifica o resultado.</p>
+      <div class="actions">
+        <button id="start-button" type="button" class="button button-primary" disabled>Iniciar migração</button>
+        <button id="pause-button" type="button" class="button" disabled>Pausar</button>
+        <button id="resume-button" type="button" class="button" disabled>Retomar</button>
+        <button id="verify-button" type="button" class="button" disabled>Verificar novamente</button>
+      </div>
+      <div class="execution-footer">
+        <span id="last-update">Aguardando primeira atualização.</span>
+        <button id="refresh-button" type="button" class="text-button">Atualizar agora</button>
+      </div>
+      <p class="small-note">A execução acontece no servidor. Você pode sair desta página e voltar para acompanhar. O computador da fábrica e a conexão com o Firebird precisam continuar ligados.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="tables-title">
+      <div class="panel-heading">
+        <h2 id="tables-title">Progresso por tabela</h2>
+        <span id="table-list-count" class="muted">44 tabelas</span>
+      </div>
+      <label class="search-label" for="table-filter">Localizar tabela</label>
+      <input id="table-filter" class="search-input" type="search" placeholder="Digite parte do nome" autocomplete="off" maxlength="80">
+      <p id="tables-empty" class="empty-message">Carregando a lista aprovada…</p>
+      <ul id="table-list" class="table-list" aria-label="Tabelas da migração"></ul>
+    </section>
+
+    <section class="panel scope-panel" aria-labelledby="scope-title">
+      <h2 id="scope-title">Escopo aprovado</h2>
+      <p>Inclui as tabelas aprovadas usadas pelo sistema no Render ou pelo sistema Java.</p>
+      <h3>Já preservadas no primeiro lote</h3>
+      <ul id="preserved-list" class="name-list"><li>UFS</li><li>MUNICIPIOS</li><li>FAVORECIDOS</li></ul>
+      <p class="small-note">Essas três tabelas e os clientes já importados não serão recarregados por esta execução.</p>
+      <details id="scope-details">
+        <summary>Ver exclusões e observações</summary>
+        <div class="details-content">
+          <h3>Fora desta migração</h3>
+          <ul id="excluded-list" class="name-list"><li>COMISSOES</li><li>TITULOSARECEBER</li><li>PLANOSPAGAMENTO</li><li>TIPOSMOVIMENTO</li><li>MATERIASPRIMAS</li><li>CARGOS</li></ul>
+          <ul id="scope-warnings" class="warning-list"></ul>
+        </div>
+      </details>
+    </section>
+    <noscript><p class="notice notice-error">Ative o JavaScript do navegador para acompanhar e iniciar a migração.</p></noscript>
+  </main>
+</body>
+</html>

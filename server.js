@@ -214,6 +214,11 @@ app.use('/vendas', performanceExpedicaoViewRoutes);
 app.use('/vendas', termometroVendasViewRoutes);
 app.use('/api/admin/sql-terminal', requireAuth, sqlTerminalApiRoutes);
 app.use('/admin/sql-terminal', requireAuth, sqlTerminalViewRoutes);
+app.use('/api/admin/migracao-firebird', requireAuth, require('./src/routes/admin/migracao-firebird.routes'));
+app.get('/admin/migracao-firebird', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'views/admin/migracao-firebird.html'));
+});
 
 app.use('/bot/autonomia', botAutonomiaRoutes);
 app.use('/api/produtos-categorias', produtoCategoriaRoutes);
@@ -654,6 +659,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       console.log('🟢 Catálogo Alumínio JR rodando na porta', PORT);
       promocaoPosVendaService.iniciarTrabalhador();
       filaSaudacao.iniciar();
+      // Retoma somente a cópia iniciada pelo administrador, com checkpoints no PostgreSQL.
+      require('./src/services/admin/migracao-firebird').startWorker();
     });
   } catch (err) {
     console.error('[AVN] Falha na migração inicial; servidor não iniciado:', err);
