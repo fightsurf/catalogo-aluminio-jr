@@ -1,0 +1,66 @@
+# Migração Firebird → PostgreSQL pela web
+
+## Uso
+
+Abra `/admin/migracao-firebird`, entre com o login administrativo do Catálogo e clique em **Iniciar migração**. A aplicação confere a origem, consulta as contagens, prepara o destino, copia os dados e faz uma segunda leitura integral para comparar o resultado.
+
+O computador da fábrica, a API local e o túnel Cloudflare precisam continuar ligados. Não é preciso instalar outro exportador no Windows para este escopo. A página pode ser fechada depois de iniciar: o trabalho continua no servidor, com progresso persistido no PostgreSQL. **Pausar** conclui ou abandona com segurança o lote em andamento; **Retomar** usa o progresso salvo. Uma reinicialização do servidor retoma somente uma execução que já tenha sido iniciada pelo administrador.
+
+**Verificar novamente** relê a origem e a cópia sem importar os registros outra vez.
+
+## Escopo aprovado em 23/12/2026
+
+- União das tabelas utilizadas pelo Render por meio da API local/Cloudflare e pelo `AlumínioWeb.war`.
+- 47 tabelas aprovadas: 3 preservadas no primeiro lote e 44 restantes neste trabalho.
+- As 44 tabelas têm 719 colunas. São 36 tabelas com chave primária e 8 sem chave primária.
+- UFS, MUNICIPIOS e FAVORECIDOS permanecem preservadas pelo primeiro lote. O arquivo daquele lote é conferido por tamanho e SHA-256 antes da nova cópia e antes da conclusão.
+- Não são incluídas COMISSOES, TITULOSARECEBER, PLANOSPAGAMENTO, TIPOSMOVIMENTO, MATERIASPRIMAS ou CARGOS. Dependências não ampliam automaticamente a lista.
+- `GEORGE_FUNC` é uma referência do Java que não foi encontrada no banco; esta migração não inventa essa tabela.
+
+A relação aprovada está em `docs/tabelas-migracao-firebird-web.csv`. O contrato executável está em `src/services/admin/migracao-firebird/contrato.json`. O pacote anterior de cópia das 435 tabelas não corresponde ao escopo vigente e não deve ser executado.
+
+## Acesso e transporte
+
+A tela e a API `/api/admin/migracao-firebird` usam o middleware administrativo existente. As quatro ações POST exigem origem permitida, JSON vazio e token CSRF vinculado à sessão. Abrir a tela ou consultar o progresso não cria estruturas nem inicia a carga.
+
+As configurações já existentes no servidor são utilizadas: `DATABASE_URL`, `LEGADO_BRIDGE_URL`, `LEGADO_BRIDGE_API_KEY`, `ADMIN_SESSION_SECRET` e `APP_PUBLIC_URL`. Nenhuma URL de banco, senha ou chave passa pelo navegador. O destino HTTPS da bridge é definido exclusivamente no servidor. Redirecionamentos HTTP não são seguidos.
+
+O transporte utiliza apenas o endpoint existente `/api/sql-terminal/query`. As instruções são SELECTs construídos a partir da lista fixa, com até 11.800 caracteres e páginas de 50 linhas. Não há SQL fornecido pelo usuário, criação de função na origem, alteração de permissões do Firebird ou incremento de generator.
+
+O adapter confere o Firebird 2.5, dialect 3, `MON$READ_ONLY=1` e a identidade da origem. Os metadados das 719 colunas precisam coincidir com o contrato. O modo somente leitura é conferido antes e depois de cada página.
+
+## Fidelidade dos dados
+
+Os 239 campos de texto têm charset NONE. O Firebird produz uma representação ASCII dos bytes por SELECT; o adapter recompõe Base64 e o PostgreSQL armazena os bytes em `bytea`. NULL, vazio, espaços, caracteres especiais e bytes NUL continuam distintos. A conversão para texto de uso nas telas pertence à adaptação posterior, quando a codificação estiver definida.
+
+Inteiros, decimais, datas e horários passam como strings exatas. Os 21 campos FLOAT e 8 DOUBLE são preservados pelo valor IEEE; um indicador separado mantém o sinal de zero negativo. Valores numéricos não finitos interrompem a execução. Não há BLOB, array, view ou coluna calculada neste escopo.
+
+DBKEY é usado somente para ordenar e conferir páginas da origem congelada. Não é adotado como identidade permanente de negócio. Mudanças detectadas na origem interrompem a execução. A conferência final relê todos os dados, inclusive nas tabelas sem chave e nas linhas com valores repetidos.
+
+## Persistência e retomada
+
+O controle fica no schema privado `migracao_web_firebird_v1`. Cada execução usa um schema privado `fbw_...`, com uma tabela tipada para cada tabela aprovada. Duas colunas técnicas preservam a ordem e a chave física daquela cópia. As tabelas atuais de `public` e `erp_legado` não são sobrescritas.
+
+Cada página grava, na mesma transação, os registros tipados, uma cópia comprimida dos valores canônicos, hashes e o checkpoint. A conferência lê os valores realmente persistidos, verifica o arquivo comprimido e compara o conteúdo com uma nova leitura do Firebird. Contagem isolada não permite concluir.
+
+O controle usa lease com prazo, token e versão para impedir dois trabalhadores de gravarem a mesma execução. A confirmação incerta de uma transação exige reencontrar o estado persistido; a rotina não presume que a gravação falhou e não apaga a cópia para recomeçar. Três tentativas limitadas tratam indisponibilidade e timeout da bridge. Falhas persistentes interrompem a execução e mostram um código sem dados pessoais ou credenciais.
+
+Há um teto de 650.000.000 bytes para o tamanho total do banco PostgreSQL, com margem verificada antes e depois de cada lote. Esse limite é uma proteção conservadora para o plano atual, não uma medição do espaço livre físico do serviço. Caso ele seja atingido, a carga para para revisão da capacidade; o código não contrata recursos automaticamente.
+
+## Significado da conclusão
+
+`concluido` significa que a cópia privada das 44 tabelas foi conferida integralmente. **Não significa que todas as telas já passaram a ler e gravar PostgreSQL.** O estado registra `applicationAdapted: false`.
+
+A ativação funcional precisa tratar as colisões com `public.funcionarios` e `public.saidas`, as referências a CARGOS e MATERIASPRIMAS, os fluxos que ainda usam as quatro tabelas excluídas e as regras de negócio implementadas em triggers/procedures. Defaults, generators, triggers e FKs de negócio não são ativados automaticamente por esta etapa. Os clientes já importados não são recarregados.
+
+## Verificação técnica
+
+Os testes locais incluem transporte HTTP e autenticação real com credenciais fictícias, interface no jsdom, codecs e consultas no Firebird 2.5.9 com banco sintético somente leitura, e persistência PostgreSQL via PGlite. A integração do coordenador com o armazenamento foi executada usando o contrato real de 44 tabelas e 719 colunas, incluindo conferência repetida sem novas inserções.
+
+Com as dependências de desenvolvimento instaladas:
+
+```sh
+node --test tests/migracao-firebird-*.test.js
+```
+
+Os testes não substituem o diagnóstico do endpoint da fábrica. A conexão real pelo Cloudflare e as contagens reais são verificadas no início da execução administrativa. A instalação da tela, por si só, não inicia a cópia.
