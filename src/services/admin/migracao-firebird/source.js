@@ -31,14 +31,15 @@ function scalarText(expr, width = 50) { return `CAST(${expr} AS VARCHAR(${width}
 function dbKeyHex(expr = 't.RDB$DB_KEY') {
   const terms = [];
   for (let i = 1; i <= 8; i += 1) {
-    const b = `ASCII_VAL(SUBSTRING(${expr} FROM ${i} FOR 1))`;
+    // A legacy ASCII_VAL UDF can return signed char values. Keep the original eight bits.
+    const b = `BIN_AND(ASCII_VAL(SUBSTRING(${expr} FROM ${i} FOR 1)),255)`;
     terms.push(`SUBSTRING('0123456789ABCDEF' FROM 1+BIN_SHR(${b},4) FOR 1)`, `SUBSTRING('0123456789ABCDEF' FROM 1+BIN_AND(${b},15) FOR 1)`);
   }
   return terms.join('||');
 }
 function bytesChunk(expr, byteLength, start, length) {
   const bytes = `SUBSTRING(CAST(${expr} AS VARCHAR(${byteLength}) CHARACTER SET OCTETS) FROM ${start + 1} FOR ${length})`;
-  const v = `ASCII_VAL(SUBSTRING(${bytes} FROM p+1 FOR 1))`;
+  const v = `BIN_AND(ASCII_VAL(SUBSTRING(${bytes} FROM p+1 FOR 1)),255)`;
   const hex = `SUBSTRING('0123456789ABCDEF' FROM 1+BIN_SHR(${v},4) FOR 1)||SUBSTRING('0123456789ABCDEF' FROM 1+BIN_AND(${v},15) FOR 1)`;
   return `(SELECT h.s FROM (WITH RECURSIVE h(p,s) AS (SELECT 0,CAST('' AS VARCHAR(${length * 2}) CHARACTER SET ASCII) FROM RDB$DATABASE UNION ALL SELECT p+1,s||${hex} FROM h WHERE p<OCTET_LENGTH(${bytes})) SELECT p,s FROM h) h WHERE h.p=OCTET_LENGTH(${bytes}))`;
 }

@@ -37,6 +37,8 @@ Inteiros, decimais, datas e horários passam como strings exatas. Os 21 campos F
 
 DBKEY é usado somente para ordenar e conferir páginas da origem congelada. Não é adotado como identidade permanente de negócio. Mudanças detectadas na origem interrompem a execução. A conferência final relê todos os dados, inclusive nas tabelas sem chave e nas linhas com valores repetidos.
 
+A conversão de bytes aceita também a UDF legada `ASCII_VAL`, que pode retornar valores negativos para bytes acima de 127. A máscara `BIN_AND(...,255)` preserva os oito bits antes de converter textos e DBKEY para hexadecimal. Essa correção evita o erro `Invalid offset parameter -2 to SUBSTRING` sem alterar o formato dos dados, o contrato ou os checkpoints; uma execução interrompida por esse erro pode usar **Retomar** após a atualização do servidor.
+
 ## Persistência e retomada
 
 O controle fica no schema privado `migracao_web_firebird_v1`. Cada execução usa um schema privado `fbw_...`, com uma tabela tipada para cada tabela aprovada. Duas colunas técnicas preservam a ordem e a chave física daquela cópia. As tabelas atuais de `public` e `erp_legado` não são sobrescritas.
