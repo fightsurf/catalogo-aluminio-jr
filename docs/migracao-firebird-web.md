@@ -31,6 +31,12 @@ O transporte utiliza apenas o endpoint existente `/api/sql-terminal/query`. As i
 
 O adapter confere o Firebird 2.5, dialect 3, `MON$READ_ONLY=1` e a identidade da origem. Os metadados das 719 colunas precisam coincidir com o contrato. O modo somente leitura é conferido antes e depois de cada página.
 
+### Extração por chave física
+
+Cada consulta seleciona primeiro as chaves físicas das 50 linhas da página, em uma tabela derivada com `FIRST`, `SKIP` e a mesma ordenação por `RDB$DB_KEY`. Um `JOIN` por essa chave permite ao Firebird buscar as linhas selecionadas antes das expressões de conversão. A seleção das colunas continua dividida para respeitar o limite de 11.800 caracteres por consulta.
+
+Essa otimização vale tanto para a cópia quanto para a conferência. Mantém o tamanho das páginas, a sequência dos registros, os codecs, o contrato e os arquivos de checkpoint existentes; uma execução pausada pode continuar do ponto salvo. Ela não muda as verificações de somente leitura, identidade, contagens ou conteúdo. O ganho observado em banco sintético Firebird 2.5.9 não é uma estimativa do tempo total pela conexão da fábrica.
+
 ## Fidelidade dos dados
 
 Os 239 campos de texto têm charset NONE. O Firebird produz uma representação ASCII dos bytes por SELECT; o adapter recompõe Base64 e o PostgreSQL armazena os bytes em `bytea`. NULL, vazio, espaços, caracteres especiais e bytes NUL continuam distintos. A conversão para texto de uso nas telas pertence à adaptação posterior, quando a codificação estiver definida.

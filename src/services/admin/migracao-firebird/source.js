@@ -122,8 +122,10 @@ function validateCell(column, value, cells, index) {
 function planTable(table, { offset = 0, limit = MAX_PAGE } = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_OFFSET || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE) throw error('SOURCE_PAGE_INVALID');
   const key = `${dbKeyHex()} AS k`;
-  const prefix = `SELECT FIRST ${limit} SKIP ${offset} `;
-  const suffix = ` FROM ${ident(table.nome)} t ORDER BY t.RDB$DB_KEY`;
+  const prefix = `SELECT FIRST ${limit} `;
+  // Select the page's physical keys before evaluating the byte-preserving
+  // expressions. Firebird 2.5 can then look up only those rows by DB_KEY.
+  const suffix = ` FROM (SELECT FIRST ${limit} SKIP ${offset} p.RDB$DB_KEY AS row_key FROM ${ident(table.nome)} p ORDER BY p.RDB$DB_KEY) q JOIN ${ident(table.nome)} t ON t.RDB$DB_KEY=q.row_key ORDER BY t.RDB$DB_KEY`;
   const groups = [];
   let current = [];
   let currentLength = prefix.length + key.length + suffix.length;

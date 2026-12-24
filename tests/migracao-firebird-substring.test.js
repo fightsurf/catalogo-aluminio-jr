@@ -117,8 +117,8 @@ test('replanned queries cover every field once and stay within11800 characters f
       assert.equal(new Set(actual).size, actual.length);
       for (const plan of plans) {
         assert.ok(plan.sql.length <= 11800, `${table.nome}: ${plan.sql.length}`);
-        assert.ok(plan.sql.startsWith(`SELECT FIRST 50 SKIP ${offset} `));
-        assert.ok(plan.sql.endsWith(` FROM "${table.nome}" t ORDER BY t.RDB$DB_KEY`));
+        assert.ok(plan.sql.startsWith('SELECT FIRST 50 '));
+        assert.ok(plan.sql.endsWith(` FROM (SELECT FIRST 50 SKIP ${offset} p.RDB$DB_KEY AS row_key FROM "${table.nome}" p ORDER BY p.RDB$DB_KEY) q JOIN "${table.nome}" t ON t.RDB$DB_KEY=q.row_key ORDER BY t.RDB$DB_KEY`));
         for (const term of hexTerms(plan.sql)) {
           for (const byte of [-128, -48, -1, 0, 127, 128, 208, 255]) {
             const at = position(term, byte);

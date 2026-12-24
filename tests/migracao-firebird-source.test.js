@@ -140,7 +140,8 @@ test('SQL fica no escopo aprovado e respeita limites de tamanho e paginação', 
   for (const table of contract.tabelas) {
     assert.ok(!excluded.includes(table.nome));
     for (const plan of _test.planTable(table, { offset: 2147483647, limit: 50 })) {
-      assert.match(plan.sql, /^SELECT FIRST 50 SKIP 2147483647 /);
+      assert.match(plan.sql, /^SELECT FIRST 50 /);
+      assert.ok(plan.sql.includes(`FROM (SELECT FIRST 50 SKIP 2147483647 p.RDB$DB_KEY AS row_key FROM "${table.nome}" p ORDER BY p.RDB$DB_KEY) q JOIN "${table.nome}" t ON t.RDB$DB_KEY=q.row_key`));
       assert.ok(plan.sql.length <= _test.MAX_SQL);
       assert.ok(!/;|--|\/\*/.test(plan.sql));
     }
