@@ -31,14 +31,51 @@ function response(data, status = 200) {
   return { status, ok: status >= 200 && status < 300, headers: { get: () => 'application/json' }, json: async () => structuredClone(data) };
 }
 
-async function page(t, handler) {
+function fakeClock(window) {
+  let now = 0;
+  let sequence = 0;
+  const pending = new Map();
+  const add = (fn, delay, interval, args) => {
+    const id = ++sequence;
+    pending.set(id, { fn, due: now + Math.max(0, Number(delay) || 0), interval, args });
+    return id;
+  };
+  window.Date.now = () => now;
+  window.setTimeout = (fn, delay, ...args) => add(fn, delay, null, args);
+  window.clearTimeout = (id) => pending.delete(id);
+  window.setInterval = (fn, delay, ...args) => add(fn, delay, Math.max(1, Number(delay) || 0), args);
+  window.clearInterval = window.clearTimeout;
+  return {
+    get now() { return now; },
+    async advance(ms) {
+      const end = now + ms;
+      let steps = 0;
+      while (true) {
+        const next = [...pending].filter(([, task]) => task.due <= end).sort((a, b) => a[1].due - b[1].due || a[0] - b[0])[0];
+        if (!next) break;
+        if (++steps > 2000) throw new Error('Timer loop');
+        const [id, task] = next;
+        now = task.due;
+        if (task.interval === null) pending.delete(id);
+        else task.due += task.interval;
+        task.fn(...task.args);
+        await settle();
+      }
+      now = end;
+      await settle();
+    }
+  };
+}
+
+async function page(t, handler, { clock: useClock = false } = {}) {
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://catalogo-aluminio-jr.onrender.com/admin/migracao-firebird', pretendToBeVisual: true });
   const calls = [];
+  const clock = useClock ? fakeClock(dom.window) : null;
   dom.window.fetch = async (url, options) => { calls.push({ url, options }); return handler(url, options, calls); };
   dom.window.eval(script);
   await settle();
   t.after(() => dom.window.close());
-  return { window: dom.window, document: dom.window.document, calls, get: (id) => dom.window.document.getElementById(id) };
+  return { window: dom.window, document: dom.window.document, calls, clock, get: (id) => dom.window.document.getElementById(id) };
 }
 
 test('abrir a página consulta o progresso e não inicia a migração', async (t) => {
@@ -194,4 +231,233 @@ test('status copiada persistido pelo backend é mostrado como cópia recebida', 
   const p = await page(t, () => response(data));
   assert.equal(p.document.querySelector('.table-status').textContent, 'Cópia recebida');
   assert.equal(p.get('complete-message').hidden, true);
+});
+
+const transient = () => {
+  const data = progress('erro');
+  data.job.id = '9d6c6c74-0c58-4d28-a478-fb6bbea35575';
+  data.job.versao = 3099;
+  data.job.retomada_automatica = true;
+  data.job.erro = { codigo: 'PONTE_INDISPONIVEL', mensagem: 'A fábrica não respondeu.' };
+  return data;
+};
+const mutations = (p) => p.calls.filter((call) => call.options.method === 'POST');
+
+test('falha temporária aguarda 30 segundos, confere o estado e retoma a mesma versão', async (t) => {
+  let data = transient();
+  const p = await page(t, (url, options) => {
+    if (options.method === 'POST') {
+      assert.equal(url, '/api/admin/migracao-firebird/retomar-automaticamente');
+      assert.deepEqual(JSON.parse(options.body), { jobId: data.job.id, version: 3099 });
+      assert.equal(options.headers['X-CSRF-Token'], 'token-de-teste');
+      assert.equal(options.headers['Content-Type'], 'application/json');
+      data = progress();
+    }
+    return response(data);
+  }, { clock: true });
+  assert.match(p.get('action-description').textContent, /30 segundos/);
+  assert.equal(p.get('pause-button').disabled, false);
+  assert.match(p.get('job-error').textContent, /automaticamente/);
+  await p.clock.advance(29999);
+  assert.equal(mutations(p).length, 0);
+  await p.clock.advance(1);
+  assert.equal(mutations(p).length, 1);
+  const index = p.calls.findIndex((call) => call.options.method === 'POST');
+  assert.equal(p.calls[index - 1].url, '/api/admin/migracao-firebird/status');
+  assert.equal(p.calls[index + 1].url, '/api/admin/migracao-firebird/status');
+  assert.equal(p.get('job-status').textContent, 'Em andamento');
+  assert.equal(p.get('copied-rows').textContent, '200');
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 1);
+});
+
+test('nova falha sem avanço espera 60 segundos em vez de repetir rapidamente', async (t) => {
+  let data = transient();
+  const attemptedAt = [];
+  const p = await page(t, (_url, options) => {
+    if (options.method === 'POST') {
+      attemptedAt.push(p.clock.now);
+      data.job.versao += 1;
+    }
+    return response(data);
+  }, { clock: true });
+  await p.clock.advance(30000);
+  assert.deepEqual(attemptedAt, [30000]);
+  assert.match(p.get('action-description').textContent, /60 segundos/);
+  await p.clock.advance(59999);
+  assert.equal(attemptedAt.length, 1);
+  await p.clock.advance(1);
+  assert.deepEqual(attemptedAt, [30000, 90000]);
+});
+
+test('Pausar durante a espera cancela a retomada automática e preserva os números', async (t) => {
+  let data = transient();
+  const p = await page(t, (url, options) => {
+    if (options.method === 'POST') {
+      assert.equal(url, '/api/admin/migracao-firebird/pausar');
+      data.job.status = 'pausado';
+      data.job.retomada_automatica = false;
+      data.job.erro = null;
+    }
+    return response(data);
+  }, { clock: true });
+  await p.clock.advance(12000);
+  p.get('pause-button').click();
+  await settle();
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 1);
+  assert.equal(p.get('job-status').textContent, 'Pausada');
+  assert.equal(p.get('copied-rows').textContent, '200');
+  assert.equal(p.get('resume-button').disabled, false);
+});
+
+test('pausa durante a reconsulta impede que uma resposta antiga envie retomada', async (t) => {
+  let data = transient();
+  let releaseRead;
+  let holdRead = false;
+  const p = await page(t, async (url, options) => {
+    if (options.method === 'POST') {
+      assert.equal(url, '/api/admin/migracao-firebird/pausar');
+      data.job.status = 'pausado';
+      data.job.retomada_automatica = false;
+      data.job.erro = null;
+    } else if (holdRead) {
+      holdRead = false;
+      const previous = structuredClone(data);
+      await new Promise((resolve) => { releaseRead = resolve; });
+      return response(previous);
+    }
+    return response(data);
+  }, { clock: true });
+  await p.clock.advance(29999);
+  holdRead = true;
+  await p.clock.advance(1);
+  assert.equal(typeof releaseRead, 'function');
+  assert.equal(p.get('pause-button').disabled, false);
+  p.get('pause-button').click();
+  releaseRead();
+  await settle();
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 1);
+  assert.equal(p.get('job-status').textContent, 'Pausada');
+});
+
+test('Pausar continua disponível durante o POST automático em voo', async (t) => {
+  let data = transient();
+  let releaseResume;
+  const p = await page(t, async (url, options) => {
+    if (options.method === 'POST' && url.endsWith('/retomar-automaticamente')) {
+      await new Promise((resolve) => { releaseResume = resolve; });
+    } else if (options.method === 'POST') {
+      assert.equal(url, '/api/admin/migracao-firebird/pausar');
+      data.job.status = 'pausado';
+      data.job.retomada_automatica = false;
+      data.job.erro = null;
+    }
+    return response(data);
+  }, { clock: true });
+  await p.clock.advance(30000);
+  assert.equal(typeof releaseResume, 'function');
+  assert.equal(p.get('pause-button').disabled, false);
+  p.get('pause-button').click();
+  await settle();
+  assert.equal(mutations(p).length, 2);
+  releaseResume();
+  await settle();
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 2);
+  assert.equal(p.get('job-status').textContent, 'Pausada');
+});
+
+test('queda da consulta cancela a tentativa, mantém progresso e reconecta pelo polling', async (t) => {
+  let fail = false;
+  let data = transient();
+  const p = await page(t, (_url, options) => {
+    if (fail) throw new Error('Rede indisponível');
+    if (options.method === 'POST') data = progress();
+    return response(data);
+  }, { clock: true });
+  fail = true;
+  await p.clock.advance(60000);
+  assert.equal(mutations(p).length, 0);
+  assert.equal(p.get('copied-rows').textContent, '200');
+  assert.equal(p.get('network-message').hidden, false);
+  fail = false;
+  await p.clock.advance(3000);
+  assert.equal(p.get('network-message').hidden, true);
+  await p.clock.advance(29999);
+  assert.equal(mutations(p).length, 0);
+  await p.clock.advance(1);
+  assert.equal(mutations(p).length, 1);
+});
+
+test('resposta perdida da retomada é reconciliada por GET sem repetir uma execução ativa', async (t) => {
+  let data = transient();
+  const p = await page(t, (_url, options) => {
+    if (options.method === 'POST') {
+      data.job.status = 'executando';
+      data.job.retomada_automatica = false;
+      data.job.versao += 1;
+      data.job.erro = null;
+      throw new Error('Resposta perdida depois de aceitar');
+    }
+    return response(data);
+  }, { clock: true });
+  await p.clock.advance(150000);
+  assert.equal(mutations(p).length, 1);
+  assert.equal(p.get('job-status').textContent, 'Em andamento');
+  assert.equal(p.get('copied-rows').textContent, '200');
+});
+
+test('pausa, conclusão, integridade e identificadores inválidos nunca retomam sozinhos', async (t) => {
+  const cases = [
+    { status: 'pausado' }, { status: 'pausando' }, { status: 'concluido' },
+    { retomada_automatica: false }, { versao: -1 }, { versao: '3099' }, { versao: 1.5 }, { id: 'outro' },
+    { erro: { codigo: 'CHECKPOINT_DIVERGENTE', mensagem: 'Conferir lotes.' } },
+    { erro: { codigo: 'PAUSA_SOLICITADA', mensagem: 'Pausa solicitada.' } }
+  ];
+  for (const patch of cases) {
+    const data = transient();
+    Object.assign(data.job, patch);
+    const p = await page(t, () => response(data), { clock: true });
+    await p.clock.advance(120000);
+    assert.equal(mutations(p).length, 0, JSON.stringify(patch));
+  }
+});
+
+test('401 cancela tentativa pendente e 403 impede novas retomadas automáticas', async (t) => {
+  let authenticated = true;
+  const p = await page(t, () => authenticated ? response(transient()) : response({ erro: 'Sessão expirada' }, 401), { clock: true });
+  authenticated = false;
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 0);
+  assert.equal(p.get('auth-message').hidden, false);
+  authenticated = true;
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 0);
+
+  const forbidden = await page(t, (_url, options) => options.method === 'POST' ? response({ ok: false, erro: 'Não autorizado' }, 403) : response(transient()), { clock: true });
+  await forbidden.clock.advance(150000);
+  assert.equal(mutations(forbidden).length, 1);
+  assert.match(forbidden.get('action-description').textContent, /falha de autorização/);
+});
+
+test('pagehide cancela a tentativa e pageshow retoma polling com um único timer', async (t) => {
+  let data = transient();
+  const p = await page(t, (_url, options) => {
+    if (options.method === 'POST') data = progress();
+    return response(data);
+  }, { clock: true });
+  await p.clock.advance(12000);
+  p.window.dispatchEvent(new p.window.Event('pagehide'));
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 0);
+  const event = new p.window.Event('pageshow');
+  Object.defineProperty(event, 'persisted', { value: true });
+  p.window.dispatchEvent(event);
+  await settle();
+  await p.clock.advance(30000);
+  assert.equal(mutations(p).length, 1);
+  await p.clock.advance(120000);
+  assert.equal(mutations(p).length, 1);
 });

@@ -54,7 +54,12 @@ function memoryStore(contract = miniContract) {
     save: async (current, patch) => put(current, patch),
     release: async (current, patch) => put(current, { ...patch, leaseToken: null }),
     pause: async () => { job.pauseRequested = true; if (!job.leaseToken) job.status = 'pausado'; return get(); },
-    resume: async () => { assert(['erro', 'pausado'].includes(job.status)); job = { ...job, pauseRequested: false, error: null, status: job.state.phase === 'copy' ? 'executando' : 'verificando', leaseToken: null, version: job.version + 1 }; return get(); },
+    resume: async () => { assert(['erro', 'pausado'].includes(job.status)); job = { ...job, state: { ...job.state, retryCount: 0, retryAfter: 0 }, pauseRequested: false, error: null, status: job.state.phase === 'copy' ? 'executando' : 'verificando', leaseToken: null, version: job.version + 1 }; return get(); },
+    resumeAutomatic: async ({ jobId, version }) => {
+      if (!job || job.id !== jobId || job.version !== version || job.status !== 'erro' || job.pauseRequested || job.leaseToken ||
+          !['PONTE_INDISPONIVEL', 'PONTE_TEMPO_ESGOTADO'].includes(job.error?.code)) return null;
+      return store.resume();
+    },
     requestVerify: async () => { assert.equal(job.status, 'concluido'); job = { ...job, status: 'verificando', state: { ...job.state, phase: 'verify', verifyTableIndex: 0, verifyOffset: 0 }, tables: job.tables.map(t => ({ ...t, verified: 0, status: 'copiado' })), version: job.version + 1 }; return get(); },
     ensureTarget: async current => {
       events.push({ type: 'ensureTarget', counts: current.tables.map(t => t.total), preflightIndex: current.state.preflightIndex });
@@ -62,6 +67,7 @@ function memoryStore(contract = miniContract) {
       return put(current, { state: { ...current.state, targetReady: true } });
     },
     writePage: async (current, table, offset, rows) => {
+      if (job.pauseRequested) throw err('PAUSA_SOLICITADA');
       assert.equal(current.tables[current.state.tableIndex].nome, table.nome);
       const key = `${table.nome}:${offset}`;
       if (pages.has(key)) { assert.deepEqual(pages.get(key), rows); return current; }
@@ -140,6 +146,70 @@ test('pause then resume preserves durable progress and UI exposes only safe erro
   await h.service.pause(); assert.equal((await h.service.status()).job.status, 'pausado'); await h.service.tick(); assert.equal(h.writes.length, 1);
   await h.service.resume(); h.failures.push('PONTE_ACESSO_RECUSADO'); await h.service.tick(); const status = (await h.service.status()).job;
   assert.equal(status.erro.codigo, 'PONTE_ACESSO_RECUSADO'); assert(!JSON.stringify(status).includes('private-value-must-not-leak')); assert.equal(status.linhas_copiadas, '50');
+});
+
+test('pause while reading a page is a normal stop and keeps the last committed page', async () => {
+  const h = harness(); await h.service.start('admin'); await until(h, j => j.state.phase === 'copy' && j.state.offset === 50);
+  const originalRead = h.source.readPage; let requestPause = true;
+  h.source.readPage = async (...args) => {
+    const page = await originalRead(...args);
+    if (requestPause) { requestPause = false; await h.service.pause(); }
+    return page;
+  };
+  await h.service.tick();
+  const paused = h.get();
+  assert.equal(paused.status, 'pausado'); assert.equal(paused.pauseRequested, true); assert.equal(paused.error, null);
+  assert.equal(paused.state.offset, 50); assert.equal(h.writes.length, 1); assert.equal(paused.leaseToken, null);
+  const visible = (await h.service.status()).job;
+  assert.equal(visible.erro, null); assert.equal(visible.versao, paused.version); assert.equal(visible.retomada_automatica, false);
+  await h.service.resumeAutomatic({ jobId: paused.id, version: paused.version });
+  await h.service.tick(); assert.equal(h.writes.length, 1); assert.equal(h.get().status, 'pausado');
+  await h.service.resume(); await until(h, j => j.status === 'concluido');
+  assert.deepEqual(h.writes, [{ table: 'A_DADOS', offset: 0, count: 50 }, { table: 'A_DADOS', offset: 50, count: 5 }]);
+  assert.deepEqual(h.logs, []);
+});
+
+test('public status hides only the legacy pause error without changing stored progress', async () => {
+  const h = harness(); await h.service.start('admin'); await until(h, j => j.state.phase === 'copy' && j.state.offset === 50);
+  let job = await h.store.claim('legacy-fixture');
+  await h.store.release(job, { status: 'erro', error: { code: 'PAUSA_SOLICITADA' } });
+  await h.service.pause(); job = h.get();
+  const visible = (await h.service.status()).job;
+  assert.equal(visible.status, 'pausado'); assert.equal(visible.erro, null); assert.equal(visible.retomada_automatica, false);
+  assert.equal(visible.linhas_copiadas, '50'); assert.equal(visible.versao, job.version);
+  assert.deepEqual(h.get(), job); assert.equal(job.error.code, 'PAUSA_SOLICITADA');
+});
+
+test('automatic eligibility is limited to transient errors with no manual pause', async () => {
+  const base = { id: crypto.randomUUID(), version: 12, status: 'erro', pauseRequested: false, state: { phase: 'copy' }, tables: [] };
+  for (const [code, status, paused, eligible] of [
+    ['PONTE_INDISPONIVEL', 'erro', false, true], ['PONTE_TEMPO_ESGOTADO', 'erro', false, true],
+    ['PONTE_TEMPO_ESGOTADO', 'erro', true, false], ['PONTE_TEMPO_ESGOTADO', 'pausado', false, false],
+    ['PONTE_TEMPO_ESGOTADO', 'executando', false, false], ['CONTEUDO_DIVERGENTE', 'erro', false, false],
+    ['PAUSA_SOLICITADA', 'pausado', true, false], ['PONTE_ACESSO_RECUSADO', 'erro', false, false],
+    ['SOURCE_DATABASE_NOT_READ_ONLY', 'erro', false, false], ['COMMIT_INDETERMINADO', 'erro', false, false]
+  ]) {
+    const job = { ...base, status, pauseRequested: paused, error: { code } };
+    const service = createService({ store: { status: async () => job }, source: {}, contract: miniContract });
+    const visible = (await service.status()).job;
+    assert.equal(visible.retomada_automatica, eligible, `${code}/${status}/${paused}`);
+    if (code !== 'PAUSA_SOLICITADA') assert.equal(visible.erro.codigo, code);
+  }
+});
+
+test('automatic resume after exhausted retries revalidates the source and completes without duplicates', async () => {
+  const h = harness(); await h.service.start('admin'); await until(h, j => j.state.phase === 'copy' && j.state.offset === 50);
+  h.failures.push(...Array(4).fill('PONTE_INDISPONIVEL'));
+  for (let n = 0; n < 4; n++) { await h.service.tick(); h.advance(); }
+  const failed = h.get(); const snapshots = h.calls.filter(c => c.type === 'snapshot').length;
+  assert.equal(failed.status, 'erro'); assert.equal(failed.state.retryCount, 3); assert.equal(failed.state.offset, 50);
+  const result = await h.service.resumeAutomatic({ jobId: failed.id, version: failed.version });
+  assert.equal(result.job.status, 'executando'); assert.equal(h.get().state.retryCount, 0); assert.equal(h.get().state.retryAfter, 0);
+  h.failures.push('PONTE_TEMPO_ESGOTADO'); await h.service.tick();
+  assert.equal(h.get().state.retryCount, 1); assert.equal(h.get().status, 'executando');
+  assert.equal(h.calls.filter(c => c.type === 'snapshot').length, snapshots + 1);
+  h.advance(); await until(h, j => j.status === 'concluido');
+  assert.deepEqual(h.writes, [{ table: 'A_DADOS', offset: 0, count: 50 }, { table: 'A_DADOS', offset: 50, count: 5 }]);
 });
 
 function validValue(c) {

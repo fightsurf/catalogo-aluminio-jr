@@ -268,8 +268,28 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
       const job = await current(c,true);
       if (!job || !['erro','pausado'].includes(job.status)) fail('RETOMADA_INDISPONIVEL');
       const r = await c.query(`UPDATE ${q(CONTROL)}.jobs SET status=$1,pause_requested=false,error=NULL,owner=NULL,lease_token=NULL,lease_until=NULL,
-        version=version+1,updated_at=clock_timestamp() WHERE id=$2 AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING *`, [job.state.phase==='copy'?'executando':'verificando',job.id]);
+        state=$3::jsonb,version=version+1,updated_at=clock_timestamp() WHERE id=$2 AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING *`,
+        [job.state.phase==='copy'?'executando':'verificando',job.id,JSON.stringify({...job.state,retryCount:0,retryAfter:0})]);
       if (!r.rows.length) fail('EXECUCAO_AINDA_ATIVA');
+      return normalize(r.rows[0]);
+    });
+  }
+  async function resumeAutomatic(request) {
+    if (!request || typeof request.jobId !== 'string' || !UUID.test(request.jobId) ||
+        !Number.isSafeInteger(request.version) || request.version < 0) fail('RETOMADA_INVALIDA');
+    return transaction(async c => {
+      if (!await control(c)) return null;
+      const job = await current(c,true);
+      const allowedCodes = ['PONTE_INDISPONIVEL', 'PONTE_TEMPO_ESGOTADO'];
+      if (!job || job.id !== request.jobId || job.version !== request.version || job.status !== 'erro' ||
+          job.pauseRequested !== false || !allowedCodes.includes(job.error?.code)) return null;
+      // The row lock and predicates make stale requests and concurrent pauses a no-op.
+      const r = await c.query(`UPDATE ${q(CONTROL)}.jobs SET status=$1,error=NULL,owner=NULL,lease_token=NULL,lease_until=NULL,
+        state=$2::jsonb,version=version+1,updated_at=clock_timestamp()
+        WHERE id=$3 AND contract_hash=$4 AND version=$5 AND status='erro' AND NOT pause_requested
+          AND error->>'code'=ANY($6::text[]) AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING *`,
+        [job.state.phase==='copy'?'executando':'verificando',JSON.stringify({...job.state,retryCount:0,retryAfter:0}),
+          job.id,contractHash,request.version,allowedCodes]);
       return normalize(r.rows[0]);
     });
   }
@@ -468,7 +488,7 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
       return {nome:t.nome,total:expected,copied:expected,pages:pages.length,complete:true};
     },true);
   }
-  return {status,start,claim,renew,save,release,pause,resume,requestVerify,ensureTarget,writePage,readPage,verifyTable,contractHash};
+  return {status,start,claim,renew,save,release,pause,resume,resumeAutomatic,requestVerify,ensureTarget,writePage,readPage,verifyTable,contractHash};
 }
 
 module.exports={createStore,StorageError};

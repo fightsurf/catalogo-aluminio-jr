@@ -9,8 +9,8 @@ const MAX_COUNT = 2147483647;
 const MESSAGES = {
   PONTE_NAO_CONFIGURADA: 'A conexão com a fábrica precisa ser configurada no servidor.',
   PONTE_ACESSO_RECUSADO: 'A conexão da fábrica recusou o acesso. A chave de acesso precisa ser conferida no servidor.',
-  PONTE_INDISPONIVEL: 'A fábrica não respondeu pelo Cloudflare. Confira se o computador, a API e o túnel estão ligados e clique em Retomar.',
-  PONTE_TEMPO_ESGOTADO: 'A consulta à fábrica excedeu o tempo permitido. O progresso foi salvo; clique em Retomar.',
+  PONTE_INDISPONIVEL: 'A fábrica não respondeu pelo Cloudflare. Confira se o computador, a API e o túnel estão ligados. O progresso salvo foi mantido.',
+  PONTE_TEMPO_ESGOTADO: 'A consulta à fábrica excedeu o tempo permitido. O progresso salvo foi mantido.',
   PONTE_RESPOSTA_INVALIDA: 'A conexão da fábrica não devolveu uma resposta válida. O progresso foi salvo para revisão e retomada.',
   PONTE_RESPOSTA_GRANDE: 'Uma resposta ultrapassou o limite de transferência. A execução parou sem descartar campos.',
   PONTE_CONTRATO_INVALIDO: 'A API da fábrica não confirmou uma leitura completa e somente leitura. A execução foi interrompida.',
@@ -23,6 +23,7 @@ const MESSAGES = {
   CHECKPOINT_DIVERGENTE: 'A sequência dos lotes salvos não conferiu. A execução parou para revisão; o progresso foi mantido.',
   CONTEUDO_DIVERGENTE: 'A conferência encontrou diferença entre a origem e a cópia. Nenhum dado existente será sobrescrito automaticamente.',
   RECONEXAO: 'A conexão com a fábrica foi interrompida. O sistema está tentando novamente; o progresso salvo foi mantido.',
+  PAUSA_SOLICITADA: 'A pausa solicitada foi respeitada. O progresso salvo foi mantido.',
   FALHA_MIGRACAO: 'A execução parou para revisão. O progresso salvo foi mantido. Informe o código exibido abaixo.',
 };
 function fail(code) { const err = new Error(code); err.code = code; throw err; }
@@ -83,12 +84,17 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
     if (state.phase === 'copy') current = tables[state.tableIndex || 0];
     if (state.phase === 'verify') current = tables[state.verifyTableIndex || 0];
     if (state.phase === 'preflight_counts') current = tables[state.preflightIndex || 0];
-    return { id: job.id, status: job.pauseRequested && !['pausado', 'concluido', 'erro'].includes(job.status) ? 'pausando' : job.status,
+    const status = job.pauseRequested && !['pausado', 'concluido', 'erro'].includes(job.status) ? 'pausando' : job.status;
+    const error = job.error ? safeError(job.error) : null;
+    return { id: job.id, versao: job.version, status,
+      retomada_automatica: status === 'erro' && job.pauseRequested === false &&
+        ['PONTE_INDISPONIVEL', 'PONTE_TEMPO_ESGOTADO'].includes(error?.codigo),
       etapa: phases[state.phase] || 'preflight', tabela_atual: current?.nome || null,
       total_tabelas: tables.length, tabelas_concluidas: all.filter(t => t.status === 'concluido').length,
       linhas_copiadas: all.reduce((sum, t) => sum + BigInt(t.copied || 0), 0n).toString(),
       linhas_totais: all.length === tables.length && all.every(t => t.total != null) ? all.reduce((sum, t) => sum + BigInt(t.total), 0n).toString() : null,
-      erro: job.error ? safeError(job.error) : null, iniciado_em: job.createdAt || job.iniciado_em, atualizado_em: job.updatedAt || job.atualizado_em,
+      erro: status === 'pausado' && error?.codigo === 'PAUSA_SOLICITADA' ? null : error,
+      iniciado_em: job.createdAt || job.iniciado_em, atualizado_em: job.updatedAt || job.atualizado_em,
       tabelas: tables.map(t => {
         const row = all.find(s => s.nome === t.nome) || {};
         return { nome: t.nome, status: row.status || 'pendente', linhas_total: row.total ?? null,
@@ -197,7 +203,7 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
     try {
       job = await store.claim(owner);
       if (!job) { delay = 10000; return; }
-      if (job.pauseRequested) { await store.release(job, { status: 'pausado' }); return; }
+      if (job.pauseRequested) { await store.release(job, { status: 'pausado', error: null }); return; }
       if (Number(job.state.retryAfter || 0) > now()) { await store.release(job, {}); delay = 5000; return; }
       let leaseLost = false;
       heartbeat = setInterval(() => store.renew(job).catch(() => { leaseLost = true; }), 10000);
@@ -213,7 +219,9 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
         const attempts = Number(job.state?.retryCount || 0);
         const transient = ['PONTE_INDISPONIVEL', 'PONTE_TEMPO_ESGOTADO'].includes(safe.codigo);
         try {
-          if (transient && attempts < 3) {
+          if (safe.codigo === 'PAUSA_SOLICITADA') {
+            await store.release(job, { status: 'pausado', error: null });
+          } else if (transient && attempts < 3) {
             await store.release(job, { state: { ...job.state, retryCount: attempts + 1, retryAfter: now() + 5000 * 2 ** attempts },
               error: { code: 'RECONEXAO' } });
           } else await store.release(job, { status: 'erro', error: { code: safe.codigo } });
@@ -225,10 +233,14 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
   async function start(user) { await store.start(user); validatedSource = null; schedule(); return status(); }
   async function pause() { await store.pause(); return status(); }
   async function resume() { await store.resume(); validatedSource = null; schedule(); return status(); }
+  async function resumeAutomatic(request) {
+    if (await store.resumeAutomatic(request)) { validatedSource = null; schedule(); }
+    return status();
+  }
   async function verify() { await store.requestVerify(); validatedSource = null; schedule(); return status(); }
   function startWorker() { if (enabled) return; enabled = true; schedule(1000); }
   function stopWorker() { enabled = false; clearTimeout(timer); }
-  return { status, start, pause, resume, verify, startWorker, stopWorker, tick, _step: step };
+  return { status, start, pause, resume, resumeAutomatic, verify, startWorker, stopWorker, tick, _step: step };
 }
 
 module.exports = { createService, safeError, _test: { sameSnapshot, count, FIRST_LOT, FIRST_HASH } };
