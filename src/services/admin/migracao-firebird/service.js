@@ -20,6 +20,7 @@ const MESSAGES = {
   SOURCE_FLOAT_NONFINITE_UNSUPPORTED: 'Foi encontrado um valor numérico que a conexão atual não consegue transportar com fidelidade. A execução parou para revisão.',
   PRIMEIRO_LOTE_DIVERGENTE: 'O arquivo do primeiro lote já importado não confere com o lote aprovado. A execução parou para revisão.',
   CONTAGEM_DIVERGENTE: 'A quantidade de registros mudou ou a resposta veio incompleta. A execução parou para preservar a conferência.',
+  CHECKPOINT_DIVERGENTE: 'A sequência dos lotes salvos não conferiu. A execução parou para revisão; o progresso foi mantido.',
   CONTEUDO_DIVERGENTE: 'A conferência encontrou diferença entre a origem e a cópia. Nenhum dado existente será sobrescrito automaticamente.',
   RECONEXAO: 'A conexão com a fábrica foi interrompida. O sistema está tentando novamente; o progresso salvo foi mantido.',
   FALHA_MIGRACAO: 'A execução parou para revisão. O progresso salvo foi mantido. Informe o código exibido abaixo.',

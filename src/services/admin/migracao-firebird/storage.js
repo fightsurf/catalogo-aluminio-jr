@@ -461,7 +461,8 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
       if(integer(counter.copied)!==expected)fail('TABELA_INCOMPLETA');
       const row=(await c.query(`SELECT count(*)::text AS count,min(__fb_linha)::text AS first,max(__fb_linha)::text AS last FROM ${q(now.schema)}.${q(t.nome)}`)).rows[0];
       if(integer(row.count)!==expected||(expected&&(row.first!=='1'||integer(row.last)!==expected)))fail('CONTAGEM_DESTINO_DIVERGENTE');
-      const pages=(await c.query(`SELECT page_offset::text,row_count FROM ${q(CONTROL)}.pages WHERE job_id=$1 AND table_name=$2 ORDER BY page_offset`,[now.id,t.nome])).rows;
+      // Qualify the numeric column: the text output alias sorts 0,100,50.
+      const pages=(await c.query(`SELECT p.page_offset::text AS page_offset,p.row_count FROM ${q(CONTROL)}.pages p WHERE p.job_id=$1 AND p.table_name=$2 ORDER BY p.page_offset`,[now.id,t.nome])).rows;
       let next=0;for(const p of pages){if(integer(p.page_offset)!==next||!Number.isInteger(p.row_count)||p.row_count<1||p.row_count>500)fail('CHECKPOINT_DIVERGENTE');next+=p.row_count;}
       if(next!==expected)fail('CHECKPOINT_DIVERGENTE');
       return {nome:t.nome,total:expected,copied:expected,pages:pages.length,complete:true};
