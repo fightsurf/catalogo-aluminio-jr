@@ -45,6 +45,8 @@ O controle fica no schema privado `migracao_web_firebird_v1`. Cada execução us
 
 Cada página grava, na mesma transação, os registros tipados, uma cópia comprimida dos valores canônicos, hashes e o checkpoint. A conferência lê os valores realmente persistidos, verifica o arquivo comprimido e compara o conteúdo com uma nova leitura do Firebird. Contagem isolada não permite concluir.
 
+A conferência da sequência ordena os offsets pela coluna numérica original. A conversão para texto na resposta não pode determinar essa ordem: em três páginas, a ordem textual seria 0, 100, 50, gerando um falso `CHECKPOINT_DIVERGENTE`. A correção mantém as verificações de lacunas e sobreposições e permite retomar uma tabela já copiada sem repetir as inserções. Esse código indica um problema na sequência dos lotes; não demonstra, por si só, diferença entre os valores da origem e do destino.
+
 O controle usa lease com prazo, token e versão para impedir dois trabalhadores de gravarem a mesma execução. A confirmação incerta de uma transação exige reencontrar o estado persistido; a rotina não presume que a gravação falhou e não apaga a cópia para recomeçar. Três tentativas limitadas tratam indisponibilidade e timeout da bridge. Falhas persistentes interrompem a execução e mostram um código sem dados pessoais ou credenciais.
 
 Há um teto de 650.000.000 bytes para o tamanho total do banco PostgreSQL, com margem verificada antes e depois de cada lote. Esse limite é uma proteção conservadora para o plano atual, não uma medição do espaço livre físico do serviço. Caso ele seja atingido, a carga para para revisão da capacidade; o código não contrata recursos automaticamente.
