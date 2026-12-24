@@ -27,7 +27,7 @@ const terminal = (overrides = {}) => ({
 async function fixture(t, serviceOverride = {}) {
   const calls = [];
   const service = { status: async () => { calls.push('status'); return baseStatus(); } };
-  for (const action of ['start', 'pause', 'resume', 'verify']) service[action] = async (user) => { calls.push([action, user]); return baseStatus(); };
+  for (const action of ['start', 'pause', 'resume', 'resumeAutomatic', 'verify']) service[action] = async (user) => { calls.push([action, user]); return baseStatus(); };
   Object.assign(service, serviceOverride);
   const app = express();
   app.use(express.json());
@@ -130,6 +130,40 @@ test('token de outra sessão não autoriza alterações', async (t) => {
   const result = await f.post('iniciar', cookieB, first.data.csrfToken);
   assert.equal(result.status, 403);
   assert.deepEqual(f.calls, ['status']);
+});
+
+test('retomada automática recebe somente jobId e version autenticados e retorna status atual', async (t) => {
+  const f = await fixture(t); const cookie = await f.login(); const { data } = await f.status(cookie);
+  const request = { jobId: '12345678-1234-1234-1234-123456789abc', version: 3098 };
+  const response = await f.post('retomar-automaticamente', cookie, data.csrfToken, { body: JSON.stringify(request) });
+  assert.equal(response.status, 202); assert.equal(response.headers.get('cache-control'), 'no-store');
+  const result = await response.json(); assert.equal(result.ok, true); assert.equal(result.csrfToken, data.csrfToken);
+  assert.deepEqual(f.calls.at(-1), ['resumeAutomatic', request]);
+});
+
+test('retomada automática rejeita campos extras, valores inválidos e falhas de sessão, origem ou CSRF', async (t) => {
+  const f = await fixture(t); const cookie = await f.login(); const { data } = await f.status(cookie);
+  const request = { jobId: '12345678-1234-1234-1234-123456789abc', version: 3098 };
+  for (const body of [{}, { jobId: request.jobId }, { version: request.version }, { ...request, extra: true },
+    { ...request, jobId: 'invalid' }, { ...request, jobId: 12 }, { ...request, version: '3098' },
+    { ...request, version: -1 }, { ...request, version: 0.5 }, { ...request, version: Number.MAX_SAFE_INTEGER + 1 }, [request]]) {
+    const response = await f.post('retomar-automaticamente', cookie, data.csrfToken, { body: JSON.stringify(body) });
+    assert.equal(response.status, 403, JSON.stringify(body));
+  }
+  for (const item of [
+    { cookie: undefined, status: 401 }, { cookie: 'unrelated=fixture', status: 401 },
+    { headers: { Origin: undefined }, status: 403 }, { headers: { Origin: 'https://unrelated.example' }, status: 403 },
+    { headers: { 'X-CSRF-Token': undefined }, status: 403 }, { headers: { 'X-CSRF-Token': 'invalid' }, status: 403 },
+    { headers: { 'Content-Type': 'text/plain' }, status: 403 }
+  ]) {
+    const response = await f.post('retomar-automaticamente', Object.hasOwn(item, 'cookie') ? item.cookie : cookie, data.csrfToken,
+      { ...item, body: JSON.stringify(request) });
+    assert.equal(response.status, item.status);
+  }
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const anotherCookie = await f.login(); assert.notEqual(anotherCookie, cookie);
+  const mismatched = await f.post('retomar-automaticamente', anotherCookie, data.csrfToken, { body: JSON.stringify(request) });
+  assert.equal(mismatched.status, 403); assert.deepEqual(f.calls, ['status']);
 });
 
 test('erros de ações são agregados e não expõem SQL, dados ou credenciais', async (t) => {

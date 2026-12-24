@@ -3,6 +3,9 @@
 
   const API = '/api/admin/migracao-firebird';
   const POLL_MS = 3000;
+  const AUTO_RESUME_MS = 30000;
+  const AUTO_RESUME_MAX_MS = 60000;
+  const temporaryErrors = new Set(['PONTE_INDISPONIVEL', 'PONTE_TEMPO_ESGOTADO']);
   const labels = {
     pendente: 'Aguardando', verificando: 'Conferindo', pronto: 'Pronta para iniciar',
     executando: 'Em andamento', copiando: 'Copiando', copiado: 'Cópia recebida', copiada: 'Cópia recebida',
@@ -25,6 +28,16 @@
   let actionBusy = false;
   let refreshPromise = null;
   let pollTimer = null;
+  let autoTimer = null;
+  let autoCandidate = null;
+  let autoDueAt = 0;
+  let autoDelay = AUTO_RESUME_MS;
+  let autoNotBefore = 0;
+  let autoProgress = null;
+  let autoBusy = false;
+  let autoBlocked = false;
+  let manualPause = false;
+  let pageActive = true;
   let ui;
 
   function integer(value) {
@@ -111,9 +124,11 @@
 
   function updateButtons() {
     const status = snapshot && snapshot.job && snapshot.job.status;
-    const enabled = online && !unauthorized && !actionBusy && Boolean(csrfToken) && Boolean(snapshot);
+    const connected = online && !unauthorized && Boolean(csrfToken) && Boolean(snapshot);
+    const enabled = connected && !actionBusy && !autoBusy;
     ui.start.disabled = !enabled || Boolean(status && status !== 'pronto');
-    ui.pause.disabled = !enabled || !activeStatuses.has(status);
+    // Pausing remains available while an automatic resume request is in flight.
+    ui.pause.disabled = !connected || actionBusy || !(activeStatuses.has(status) || eligibleForAutomaticResume(snapshot && snapshot.job));
     ui.resume.disabled = !enabled || !['pausado', 'erro'].includes(status);
     ui.verify.disabled = !enabled || !['concluido'].includes(status);
     ui.refresh.disabled = actionBusy || Boolean(refreshPromise);
@@ -122,6 +137,8 @@
   function renderSnapshot(data) {
     snapshot = data;
     if (typeof data.csrfToken === 'string' && data.csrfToken) csrfToken = data.csrfToken;
+    rememberProgress(data.job);
+    scheduleAutomaticResume();
     const scope = data.escopo || {};
     if (integer(scope.pendentes) !== null) setText(ui.remaining, formatCount(scope.pendentes));
     if (Array.isArray(scope.preservadas)) {
@@ -132,9 +149,12 @@
     fillNames(ui.warnings, Array.isArray(scope.avisos) ? scope.avisos.map((warning) => typeof warning === 'string' ? warning : warning.mensagem || '') : []);
     const job = data.job;
     const status = job && job.status;
+    const automatic = canAutomaticallyResume(job);
     ui.complete.hidden = status !== 'concluido';
     ui.error.hidden = !job || !job.erro;
+    ui.error.className = 'notice ' + (automatic ? 'notice-warning' : 'notice-error');
     if (job && job.erro) setText(ui.error, job.erro.mensagem || 'A execução parou. Confira a conexão e tente retomar.');
+    if (automatic) setText(ui.error, 'Falha temporária de conexão. O progresso foi salvo; o sistema tentará retomar automaticamente.');
     ui.progressSection.hidden = !job;
     setText(ui.currentTable, job && job.tabela_atual ? 'Tabela atual: ' + job.tabela_atual : '');
     if (!job) {
@@ -142,8 +162,8 @@
       setText(ui.step, 'Aguardando o início da migração');
       setText(ui.description, 'Ao iniciar, o sistema confere a conexão, copia as ' + formatCount(scope.pendentes, '44') + ' tabelas restantes e verifica o resultado.');
     } else {
-      setText(ui.status, statusLabel(status));
-      const heading = status === 'concluido' ? 'Todas as tabelas foram conferidas' : status === 'pausado' ? 'A cópia está pausada' : status === 'pausando' ? 'Salvando o progresso antes de pausar' : status === 'erro' ? 'A execução precisa de atenção' : steps[job.etapa] || (status === 'verificando' ? 'Conferindo os dados' : 'Processando a migração');
+      setText(ui.status, automatic ? 'Aguardando reconexão' : statusLabel(status));
+      const heading = automatic ? (autoBusy ? 'Consultando a conexão para retomar' : 'Aguardando a conexão com a fábrica') : status === 'concluido' ? 'Todas as tabelas foram conferidas' : status === 'pausado' ? 'A cópia está pausada' : status === 'pausando' ? 'Salvando o progresso antes de pausar' : status === 'erro' ? 'A execução precisa de atenção' : steps[job.etapa] || (status === 'verificando' ? 'Conferindo os dados' : 'Processando a migração');
       setText(ui.step, heading);
       const descriptions = {
         concluido: 'A cópia das tabelas aprovadas está no Render. Verificar novamente confere os dados sem repetir a importação.',
@@ -153,6 +173,14 @@
         verificando: 'A conferência compara os dados da origem com os registros salvos no Render.'
       };
       setText(ui.description, descriptions[status] || 'O progresso é salvo por lote. A conferência final começa após a cópia.');
+      if (automatic) {
+        const seconds = Math.max(1, Math.ceil((autoDueAt - Date.now()) / 1000));
+        setText(ui.description, autoBusy ? 'Conferindo o estado salvo antes de continuar. Pausar interrompe as tentativas.' : 'Nova tentativa automática em até ' + (autoDueAt ? seconds : autoDelay / 1000) + ' segundos. Mantenha esta página aberta; Pausar interrompe as tentativas.');
+      } else if (eligibleForAutomaticResume(job) && manualPause) {
+        setText(ui.description, 'A retomada automática foi interrompida pelo pedido de pausa. Consulte o estado salvo antes de continuar.');
+      } else if (eligibleForAutomaticResume(job) && autoBlocked && !unauthorized) {
+        setText(ui.description, 'A retomada automática foi interrompida por uma falha de autorização. Atualize a página antes de continuar.');
+      }
       let percent = countPercent(job.linhas_copiadas, job.linhas_totais);
       if (status === 'concluido') percent = 100;
       if (percent === null) ui.progress.removeAttribute('value');
@@ -169,6 +197,7 @@
 
   function setConnection(state, message) {
     online = state === 'online';
+    if (!online) cancelAutomaticResume();
     ui.connection.className = 'connection connection-' + (online ? 'online' : state === 'checking' ? 'checking' : 'offline');
     setText(ui.connection, online ? 'Conectado' : state === 'checking' ? 'Consultando…' : 'Sem atualização');
     ui.network.hidden = online || unauthorized || state === 'checking';
@@ -187,11 +216,17 @@
       });
       if (response.status === 401) {
         unauthorized = true;
+        autoBlocked = true;
+        cancelAutomaticResume();
         ui.auth.hidden = false;
         ui.network.hidden = true;
         const error = new Error('Sessão administrativa obrigatória.');
         error.auth = true;
         throw error;
+      }
+      if (response.status === 403) {
+        autoBlocked = true;
+        cancelAutomaticResume();
       }
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) throw new Error('Resposta inválida do servidor.');
@@ -199,10 +234,93 @@
       if (!response.ok || !data || data.ok === false) {
         const error = new Error(typeof data.erro === 'string' ? data.erro : data.erro && data.erro.mensagem || data.mensagem || 'Não foi possível concluir a solicitação.');
         error.server = true;
+        error.status = response.status;
         throw error;
       }
       return data;
     } finally { clearTimeout(timer); }
+  }
+
+  function eligibleForAutomaticResume(job) {
+    return Boolean(job && job.status === 'erro' && job.retomada_automatica === true &&
+      temporaryErrors.has(job.erro && job.erro.codigo) &&
+      typeof job.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(job.id) &&
+      Number.isSafeInteger(job.versao) && job.versao >= 0);
+  }
+
+  function canAutomaticallyResume(job) {
+    return pageActive && online && !unauthorized && !autoBlocked && !manualPause &&
+      Boolean(csrfToken) && eligibleForAutomaticResume(job);
+  }
+
+  function rememberProgress(job) {
+    if (!job) return;
+    const progress = JSON.stringify([job.id, job.etapa, job.tabela_atual, job.linhas_copiadas,
+      (Array.isArray(job.tabelas) ? job.tabelas : []).map((table) => table.linhas_verificadas)]);
+    if (progress !== autoProgress) {
+      autoProgress = progress;
+      autoDelay = AUTO_RESUME_MS;
+      autoNotBefore = 0;
+    }
+  }
+
+  function cancelAutomaticResume() {
+    clearTimeout(autoTimer);
+    autoTimer = null;
+    autoCandidate = null;
+    autoDueAt = 0;
+  }
+
+  function sameCandidate(job, candidate) {
+    return Boolean(job && candidate && job.id === candidate.jobId && job.versao === candidate.version);
+  }
+
+  function scheduleAutomaticResume() {
+    const job = snapshot && snapshot.job;
+    if (!canAutomaticallyResume(job)) { cancelAutomaticResume(); return; }
+    if (actionBusy || autoBusy) return;
+    if (autoTimer !== null && sameCandidate(job, autoCandidate)) return;
+    cancelAutomaticResume();
+    autoCandidate = { jobId: job.id, version: job.versao };
+    const candidate = autoCandidate;
+    autoDueAt = Math.max(Date.now() + autoDelay, autoNotBefore);
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      runAutomaticResume(candidate);
+    }, Math.max(0, autoDueAt - Date.now()));
+  }
+
+  async function refreshAfterMutation() {
+    // A status request started before the mutation cannot confirm its outcome.
+    if (refreshPromise) await refreshPromise;
+    return refreshStatus(true);
+  }
+
+  async function runAutomaticResume(candidate) {
+    if (autoBusy || actionBusy || !canAutomaticallyResume(snapshot && snapshot.job) || !sameCandidate(snapshot.job, candidate)) return;
+    autoBusy = true;
+    cancelAutomaticResume();
+    updateButtons();
+    try {
+      const current = await refreshStatus(true);
+      if (actionBusy || !canAutomaticallyResume(current && current.job) || !sameCandidate(current.job, candidate)) return;
+      // Only the guarded endpoint may be repeated, after a fresh status read.
+      // Its job/version check makes an uncertain response safe to reconcile.
+      autoDelay = Math.min(autoDelay * 2, AUTO_RESUME_MAX_MS);
+      autoNotBefore = Date.now() + autoDelay;
+      await request('/retomar-automaticamente', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify(candidate)
+      });
+      await refreshAfterMutation();
+    } catch (error) {
+      if (error.auth || error.status === 403) autoBlocked = true;
+      setConnection('offline', 'Não foi possível confirmar a reconexão. O progresso salvo será consultado antes de outra tentativa.');
+    } finally {
+      autoBusy = false;
+      if (snapshot) renderSnapshot(snapshot);
+      else updateButtons();
+    }
   }
 
   async function refreshStatus(force = false) {
@@ -231,6 +349,9 @@
 
   async function runAction(action, button) {
     if (button.disabled || actionBusy || !csrfToken) return;
+    if (action === 'pausar') manualPause = true;
+    if (action === 'iniciar' || action === 'retomar') { manualPause = false; autoBlocked = false; }
+    cancelAutomaticResume();
     actionBusy = true;
     updateButtons();
     try {
@@ -240,16 +361,17 @@
       await request('/' + action, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken }, body: '{}'
       });
-      await refreshStatus(true);
+      await refreshAfterMutation();
     } catch (error) {
       if (!error.auth) {
         setText(ui.error, error.server ? error.message : 'Não foi possível confirmar a solicitação. Consulte o progresso antes de tentar novamente.');
         ui.error.hidden = false;
       }
       setConnection('offline');
-      // Never repeat a POST automatically: the server may already have accepted it.
+      // Manual actions are never repeated automatically: they may already be accepted.
     } finally {
       actionBusy = false;
+      scheduleAutomaticResume();
       updateButtons();
     }
   }
@@ -275,8 +397,9 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
     window.addEventListener('online', () => refreshStatus());
     window.addEventListener('offline', () => setConnection('offline'));
-    window.addEventListener('pagehide', () => clearInterval(pollTimer));
+    window.addEventListener('pagehide', () => { pageActive = false; clearInterval(pollTimer); cancelAutomaticResume(); });
     window.addEventListener('pageshow', (event) => {
+      pageActive = true;
       if (event.persisted) {
         clearInterval(pollTimer);
         pollTimer = setInterval(() => { if (!document.hidden) refreshStatus(); }, POLL_MS);

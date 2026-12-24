@@ -135,3 +135,60 @@ test('contrato real: 44 tabelas, 719 colunas e ordenação de prioridades do coo
   job=await store.save(job,{state:{...job.state,phase:'final'}});
   assert.equal(job.state.phase,'final');
 });
+
+test('retomada automática é condicional, idempotente e preserva páginas e checkpoints',async t=>{
+  const f=await fixture();t.after(()=>f.close());const store=createStore({pool:f.pool,contract});
+  assert.equal(await store.resumeAutomatic({jobId:'00000000-0000-0000-0000-000000000000',version:0}),null);
+  await store.start('admin');let job=await store.claim('worker-fixture');
+  job=await store.save(job,{state:{...job.state,sourceSnapshot:{readOnly:true,identity:'fixture'},preflightIndex:2},tables:job.tables.map((v,i)=>({...v,total:i===0?3:0}))});
+  job=await store.ensureTarget(job);
+  job=await store.save(job,{status:'executando',state:{...job.state,phase:'copy'}});
+  job=await store.writePage(job,table,0,[row(1),row(2)]);
+  job=await store.release(job,{status:'erro',error:{code:'PONTE_INDISPONIVEL'},state:{...job.state,retryCount:3,retryAfter:987654321}});
+  const savedPages=await f.db.query('SELECT page_offset::text,row_count,raw_sha256,gzip_sha256 FROM migracao_web_firebird_v1.pages ORDER BY page_offset');
+  const savedState={...job.state};const savedTables=structuredClone(job.tables);const savedSchema=job.schema;
+  const request={jobId:job.id,version:job.version};
+  assert.equal(await store.resumeAutomatic({...request,jobId:'00000000-0000-0000-0000-000000000000'}),null);
+  assert.equal(await store.resumeAutomatic({...request,version:job.version-1}),null);
+  assert.deepEqual(await store.status(),job);
+  for(const code of ['CONTEUDO_DIVERGENTE','CHECKPOINT_DIVERGENTE','SOURCE_DATABASE_NOT_READ_ONLY','SOURCE_IDENTITY_CHANGED','PAUSA_SOLICITADA','PONTE_ACESSO_RECUSADO','COMMIT_INDETERMINADO','PONTE_RESPOSTA_INVALIDA']){
+    await f.db.query('UPDATE migracao_web_firebird_v1.jobs SET error=$1::jsonb WHERE id=$2',[JSON.stringify({code}),job.id]);
+    const before=await store.status();assert.equal(await store.resumeAutomatic(request),null);assert.deepEqual(await store.status(),before,code);
+  }
+  await f.db.query('UPDATE migracao_web_firebird_v1.jobs SET error=$1::jsonb WHERE id=$2',[JSON.stringify({code:'PONTE_TEMPO_ESGOTADO'}),job.id]);
+  const attempts=await Promise.all([store.resumeAutomatic(request),store.resumeAutomatic(request)]);
+  assert.equal(attempts.filter(Boolean).length,1);job=await store.status();
+  assert.equal(job.version,request.version+1);assert.equal(job.status,'executando');assert.equal(job.pauseRequested,false);assert.equal(job.error,null);
+  assert.deepEqual(job.state,{...savedState,retryCount:0,retryAfter:0});assert.deepEqual(job.tables,savedTables);assert.equal(job.schema,savedSchema);
+  assert.deepEqual(await f.db.query('SELECT page_offset::text,row_count,raw_sha256,gzip_sha256 FROM migracao_web_firebird_v1.pages ORDER BY page_offset'),savedPages);
+  assert.deepEqual(await store.readPage(job,table,0,50),[row(1),row(2)]);
+  assert.equal(await store.resumeAutomatic(request),null);
+  job=await store.claim('worker-after-resume');
+  job=await store.save(job,{status:'erro',error:{code:'PONTE_TEMPO_ESGOTADO'}});
+  assert.equal(await store.resumeAutomatic({jobId:job.id,version:job.version}),null,'active lease cannot be resumed');
+  const leasedVersion=job.version;job=await store.release(job);
+  assert.equal(await store.resumeAutomatic({jobId:job.id,version:leasedVersion}),null,'old lease version remains stale');
+  await store.resumeAutomatic({jobId:job.id,version:job.version});
+  job=await store.claim('verify-fixture');
+  job=await store.release(job,{status:'erro',error:{code:'PONTE_INDISPONIVEL'},state:{...job.state,phase:'verify',retryCount:3,retryAfter:123}});
+  job=await store.resumeAutomatic({jobId:job.id,version:job.version});assert.equal(job.status,'verificando');assert.equal(job.state.retryCount,0);
+  assert.deepEqual((await f.db.query('SELECT * FROM public.saidas')).rows,[{id:7,marca:'SENTINELA'}]);
+  assert.deepEqual((await f.db.query('SELECT * FROM public.clientes')).rows,[{id:1,marca:'SENTINELA'}]);
+});
+
+test('pausa vence retomada automática nos dois ordenamentos e Retomar manual continua disponível',async t=>{
+  const f=await fixture();t.after(()=>f.close());const store=createStore({pool:f.pool,contract});
+  await store.start('admin');let job=await store.claim('race-fixture');
+  job=await store.release(job,{status:'erro',error:{code:'PONTE_INDISPONIVEL'},state:{...job.state,retryCount:3,retryAfter:12345}});
+  const beforePause={jobId:job.id,version:job.version};
+  const [,blocked]=await Promise.all([store.pause(),store.resumeAutomatic(beforePause)]);
+  assert.equal(blocked,null);job=await store.status();assert.equal(job.status,'pausado');assert.equal(job.pauseRequested,true);
+  assert.equal(job.version,beforePause.version,'pause flag protects even without a new version');
+  assert.equal(await store.claim('should-not-start'),null);
+  job=await store.resume();assert.equal(job.status,'verificando');assert.equal(job.pauseRequested,false);assert.equal(job.state.retryCount,0);assert.equal(job.state.retryAfter,0);
+  job=await store.claim('race-fixture-2');job=await store.release(job,{status:'erro',error:{code:'PONTE_TEMPO_ESGOTADO'}});
+  const [resumed]=await Promise.all([store.resumeAutomatic({jobId:job.id,version:job.version}),store.pause()]);
+  assert.ok(resumed);job=await store.status();assert.equal(job.status,'pausado');assert.equal(job.pauseRequested,true);
+  assert.equal(await store.resumeAutomatic({jobId:job.id,version:job.version}),null);
+  assert.equal(await store.claim('still-should-not-start'),null);
+});

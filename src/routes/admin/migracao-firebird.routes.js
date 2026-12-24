@@ -16,7 +16,7 @@ function createRouter({ getService = () => require('../../services/admin/migraca
     if (!req.adminUser || !cookie || !secret) { const err = new Error(); err.code = 'SESSAO_OBRIGATORIA'; throw err; }
     return crypto.createHmac('sha256', secret).update('ajr-firebird-web-v1\0').update(cookie).digest('hex');
   }
-  function mutationGuard(req, res, next) {
+  function mutationGuard(automatic = false) { return (req, res, next) => {
     try {
       const origin = req.get('origin');
       const incoming = req.get('x-csrf-token') || '';
@@ -24,16 +24,19 @@ function createRouter({ getService = () => require('../../services/admin/migraca
       if (!origin || !allowedOrigins().includes(origin) || !/^[a-f0-9]{64}$/.test(incoming) ||
           !crypto.timingSafeEqual(Buffer.from(incoming), Buffer.from(expected)) ||
           !/^application\/json\b/i.test(req.get('content-type') || '') ||
-          !req.body || Array.isArray(req.body) || Object.keys(req.body).length !== 0) {
+          !req.body || Array.isArray(req.body) || (automatic ?
+            Object.keys(req.body).length !== 2 || !Object.hasOwn(req.body, 'jobId') || !Object.hasOwn(req.body, 'version') ||
+              typeof req.body.jobId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.body.jobId) ||
+              !Number.isSafeInteger(req.body.version) || req.body.version < 0 : Object.keys(req.body).length !== 0)) {
         return res.status(403).json({ ok: false, erro: 'Solicitação não autorizada. Atualize a página e tente novamente.' });
       }
       return next();
     } catch (_) { return res.status(403).json({ ok: false, erro: 'Solicitação não autorizada. Atualize a página e tente novamente.' }); }
-  }
-  async function reply(req, res, action) {
+  }; }
+  async function reply(req, res, action, input = req.adminUser) {
     try {
       const service = getService();
-      const data = action ? await service[action](req.adminUser) : await service.status();
+      const data = action ? await service[action](input) : await service.status();
       return res.status(action ? 202 : 200).json({ ...data, csrfToken: csrfToken(req) });
     } catch (err) {
       const error = safeError(err);
@@ -42,8 +45,9 @@ function createRouter({ getService = () => require('../../services/admin/migraca
     }
   }
   router.get('/status', (req, res) => reply(req, res));
+  router.post('/retomar-automaticamente', mutationGuard(true), (req, res) => reply(req, res, 'resumeAutomatic', req.body));
   for (const [path, action] of [['/iniciar', 'start'], ['/pausar', 'pause'], ['/retomar', 'resume'], ['/verificar', 'verify']]) {
-    router.post(path, mutationGuard, (req, res) => reply(req, res, action));
+    router.post(path, mutationGuard(), (req, res) => reply(req, res, action));
   }
   return router;
 }

@@ -6,6 +6,8 @@ Abra `/admin/migracao-firebird`, entre com o login administrativo do Catálogo e
 
 O computador da fábrica, a API local e o túnel Cloudflare precisam continuar ligados. Não é preciso instalar outro exportador no Windows para este escopo. A página pode ser fechada depois de iniciar: o trabalho continua no servidor, com progresso persistido no PostgreSQL. **Pausar** conclui ou abandona com segurança o lote em andamento; **Retomar** usa o progresso salvo. Uma reinicialização do servidor retoma somente uma execução que já tenha sido iniciada pelo administrador.
 
+Com a página aberta e a sessão administrativa válida, a interface também recupera uma execução interrompida por indisponibilidade ou timeout da conexão com a fábrica. A primeira tentativa automática ocorre após 30 segundos; novas falhas sem avanço aumentam o intervalo para 60 segundos. O progresso já confirmado continua sendo usado. **Pausar** interrompe essa recuperação; uma pausa manual só termina ao clicar em **Retomar**. Depois de uma atualização do sistema, recarregue a página para carregar essa versão da interface.
+
 **Verificar novamente** relê a origem e a cópia sem importar os registros outra vez.
 
 ## Escopo aprovado em 23/12/2026
@@ -21,7 +23,7 @@ A relação aprovada está em `docs/tabelas-migracao-firebird-web.csv`. O contra
 
 ## Acesso e transporte
 
-A tela e a API `/api/admin/migracao-firebird` usam o middleware administrativo existente. As quatro ações POST exigem origem permitida, JSON vazio e token CSRF vinculado à sessão. Abrir a tela ou consultar o progresso não cria estruturas nem inicia a carga.
+A tela e a API `/api/admin/migracao-firebird` usam o middleware administrativo existente. As quatro ações manuais POST exigem origem permitida, JSON vazio e token CSRF vinculado à sessão. A ação `POST /retomar-automaticamente` exige as mesmas proteções e aceita somente `{jobId, version}`, com o identificador e a versão obtidos do status. Abrir a tela ou consultar o progresso não cria estruturas nem inicia uma migração nova.
 
 As configurações já existentes no servidor são utilizadas: `DATABASE_URL`, `LEGADO_BRIDGE_URL`, `LEGADO_BRIDGE_API_KEY`, `ADMIN_SESSION_SECRET` e `APP_PUBLIC_URL`. Nenhuma URL de banco, senha ou chave passa pelo navegador. O destino HTTPS da bridge é definido exclusivamente no servidor. Redirecionamentos HTTP não são seguidos.
 
@@ -47,7 +49,17 @@ Cada página grava, na mesma transação, os registros tipados, uma cópia compr
 
 A conferência da sequência ordena os offsets pela coluna numérica original. A conversão para texto na resposta não pode determinar essa ordem: em três páginas, a ordem textual seria 0, 100, 50, gerando um falso `CHECKPOINT_DIVERGENTE`. A correção mantém as verificações de lacunas e sobreposições e permite retomar uma tabela já copiada sem repetir as inserções. Esse código indica um problema na sequência dos lotes; não demonstra, por si só, diferença entre os valores da origem e do destino.
 
-O controle usa lease com prazo, token e versão para impedir dois trabalhadores de gravarem a mesma execução. A confirmação incerta de uma transação exige reencontrar o estado persistido; a rotina não presume que a gravação falhou e não apaga a cópia para recomeçar. Três tentativas limitadas tratam indisponibilidade e timeout da bridge. Falhas persistentes interrompem a execução e mostram um código sem dados pessoais ou credenciais.
+O controle usa lease com prazo, token e versão para impedir dois trabalhadores de gravarem a mesma execução. A confirmação incerta de uma transação exige reencontrar o estado persistido; a rotina não presume que a gravação falhou e não apaga a cópia para recomeçar. O trabalhador faz três novas tentativas para indisponibilidade e timeout da bridge. Se elas se esgotarem, a execução passa a erro; a interface aberta pode solicitar a retomada protegida descrita abaixo. Os códigos exibidos não contêm dados pessoais ou credenciais.
+
+### Recuperação na interface
+
+O status informa `versao` e `retomada_automatica`. A recuperação automática aceita exclusivamente `PONTE_INDISPONIVEL` e `PONTE_TEMPO_ESGOTADO`, quando a execução está em erro e não existe pedido de pausa. Antes de enviar a solicitação, a interface consulta novamente o estado. Dentro de uma transação com bloqueio da execução, o servidor confirma o identificador, a versão, o código, a ausência de pausa e a ausência de um trabalhador ativo. Uma solicitação obsoleta retorna o estado atual sem retomar nada. Isso também protege a pausa feita em outra aba e pedidos duplicados.
+
+No transporte, HTTP 408, 504, 522 e 524 representam timeout; 502, 503, 520, 521 e 523 são tratados como indisponibilidade da conexão. Essa classificação acontece antes de exigir JSON, porque um gateway pode responder com HTML durante uma queda. HTTP 401/403 e 525/526, erros de aplicação e respostas sem o contrato de somente leitura continuam bloqueando a execução para revisão.
+
+Ao retomar, o servidor reinicia apenas os contadores de tentativas de conexão e confere novamente a identidade da origem. O checkpoint, as páginas salvas e os contadores da cópia são preservados. Divergências de conteúdo, estrutura, contagens, capacidade e confirmação incerta continuam exigindo revisão. A interface não repete automaticamente ações manuais cujo resultado ficou incerto.
+
+`PAUSA_SOLICITADA` durante a leitura de um lote é uma parada normal: o lote sem confirmação será relido depois de **Retomar**, e a tela mostra a pausa sem o antigo alerta genérico de erro. Execuções pausadas antes desta correção também recebem essa apresentação, sem exigir alteração dos registros já copiados.
 
 Há um teto de 650.000.000 bytes para o tamanho total do banco PostgreSQL, com margem verificada antes e depois de cada lote. Esse limite é uma proteção conservadora para o plano atual, não uma medição do espaço livre físico do serviço. Caso ele seja atingido, a carga para para revisão da capacidade; o código não contrata recursos automaticamente.
 

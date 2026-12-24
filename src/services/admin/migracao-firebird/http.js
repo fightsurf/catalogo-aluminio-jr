@@ -27,6 +27,10 @@ function criarConsulta({ baseUrl = process.env.LEGADO_BRIDGE_URL,
         body: JSON.stringify({ sql })
       });
       if (response.status === 401 || response.status === 403) throw falha('PONTE_ACESSO_RECUSADO');
+      // Gateways can return HTML when the bridge is offline or times out.
+      // Only these transport failures are eligible for the existing safe retry.
+      if ([408, 504, 522, 524].includes(response.status)) throw falha('PONTE_TEMPO_ESGOTADO');
+      if ([502, 503, 520, 521, 523].includes(response.status)) throw falha('PONTE_INDISPONIVEL');
       if (!response.ok) throw falha('PONTE_RESPOSTA_INVALIDA');
       if (!/^application\/json\b/i.test(response.headers.get('content-type') || '')) throw falha('PONTE_RESPOSTA_INVALIDA');
       const declared = response.headers.get('content-length');
