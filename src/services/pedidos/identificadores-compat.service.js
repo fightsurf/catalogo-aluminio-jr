@@ -53,4 +53,12 @@ async function alocar(c,quantidade){
  if(!valido(saida,maximos[0])||itens.length!==quantidade||new Set(itens).size!==quantidade||!itens.every(id=>valido(id,maximos[1])))throw new Error('Sequência de compatibilidade atrás dos dados existentes ou esgotada.');
  return {saida,itens};
 }
-module.exports={preparar,alocar};
+async function alocarItens(c,quantidade){
+ if(!Number.isSafeInteger(quantidade)||quantidade<1)throw new Error('Quantidade de itens inválida.');
+ const [,limite]=await limites(c);
+ const r=await c.query("SELECT ARRAY(SELECT nextval('erp_operacional.pedidos_itens_v2_saidaitem_compat_seq') FROM generate_series(1,$1::integer)) AS itens",[quantidade]);
+ const itens=r.rows[0].itens.map(Number);
+ if(itens.length!==quantidade||new Set(itens).size!==quantidade||!itens.every(id=>Number.isSafeInteger(id)&&id>limite&&id<=2147483647))throw new Error('Sequência de itens atrás dos dados existentes ou esgotada.');
+ return itens;
+}
+module.exports={preparar,alocar,alocarItens};
