@@ -48,7 +48,9 @@ function parseCookies(req) {
 
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
-    if (key) acc[key] = decodeURIComponent(value);
+    if (key) {
+      try { acc[key] = decodeURIComponent(value); } catch (_) { /* Cookie inválido não derruba a autenticação. */ }
+    }
     return acc;
   }, {});
 }
@@ -131,6 +133,7 @@ function requireAuth(req, res, next) {
     return next();
   }
 
+  res.set('Cache-Control', 'no-store');
   if (wantsJson(req)) {
     return res.status(401).json({ erro: 'Sessao administrativa obrigatoria.' });
   }
@@ -142,6 +145,7 @@ function requireAuth(req, res, next) {
 const router = express.Router();
 
 router.get('/login', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   if (isAuthenticated(req)) {
     return res.redirect(req.query.next || '/');
   }
@@ -171,6 +175,7 @@ router.post('/auth/login', (req, res) => {
 });
 
 router.get('/auth/status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const session = readSession(req);
   return res.json({
     autenticado: Boolean(session),
