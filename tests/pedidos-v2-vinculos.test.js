@@ -16,6 +16,18 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE SCHEMA fbw_9d6c6c740c584d28;
  CREATE TABLE public.clientes(id integer PRIMARY KEY, ativo boolean);
  CREATE TABLE public.vendedores(id integer PRIMARY KEY, ativo boolean);
+ CREATE TABLE public.produtos(item_legado integer, preco numeric, ativo boolean);
+ INSERT INTO public.produtos VALUES(104635,36,true);
+ CREATE TABLE erp_operacional.pedido_valor_embutido_v2(numero_pedido integer,valor_embutido jsonb);
+ CREATE TABLE public.cliente_credito_lancamentos(origem_saida bigint,numero_pedido varchar);
+ CREATE TABLE public.prestacao_pagamentos(origem_saida bigint);
+ CREATE TABLE public.prestacao_pagamento_origens(origem_saida bigint);
+ CREATE TABLE public.carradas_pedidos_fases(numero_pedido varchar,saida integer);
+ CREATE TABLE public.carradas_pedidos_etiquetas_volumes(numero_pedido varchar,saida integer);
+ CREATE TABLE public.carradas_pedidos_local_entrega(numero_pedido varchar,saida integer);
+ CREATE TABLE public.carradas_pedidos_fases_notificacoes(numero_pedido varchar);
+ CREATE TABLE public.pedido_promocoes_posvenda(pedido_ref bigint,pedido_numero text);
+ CREATE TABLE public.pedido_valor_embutido_operacoes(pedido_ref bigint,pedido_numero text);
  CREATE TABLE fbw_9d6c6c740c584d28."ITENS"("ITEM" integer PRIMARY KEY);
  CREATE TABLE fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS"("CODIGO" integer PRIMARY KEY);
  CREATE TABLE fbw_9d6c6c740c584d28."SAIDAS"("SAIDA" integer);
@@ -63,6 +75,11 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.equal(antes.itens[0].sequencia,4);
  const testResult=await service.testarCicloCarradas(payload,1717,20215);
  assert.ok(testResult.sequenciaSemReuso && testResult.numeroComercial && testResult.historicoProtegido);
+ const impreciso=await service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:1,preco:1.005}]},{testeReversao:true});
+ assert.equal(impreciso.pedido.total,1.01);
+ await assert.rejects(()=>service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:0.0000001,preco:35}]},{testeReversao:true}),/Precisão/);
+ const mutacoes=await service.testarCicloMutacoes(payload,20216);
+ assert.ok(mutacoes.edicao && mutacoes.copia && mutacoes.cancelamento && mutacoes.semPersistencia && mutacoes.versaoProtegida);
  assert.equal((await query('SELECT count(*) AS total FROM erp_operacional.pedidos_v2')).rows[0].total,1);
  await ids.preparar(); // Não reinicia os identificadores.
  await service.prepararSequenciaVinculos(); // Não reinicia o contador.
@@ -78,6 +95,29 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.ok(outro.pedido.saidaCompat>pedido.pedido.saidaCompat);
  assert.ok(outro.pedido.itens[0].saidaItem>pedido.pedido.itens[0].saidaItem);
  await ids.preparar(); // Aceita registros nativos válidos sem renumerá-los.
+ // Cada classe de dependência bloqueia uma mutação; nada é apagado.
+ const alvo=outro.pedido;
+ const casos=[
+  ["INSERT INTO public.cliente_credito_lancamentos VALUES ($1,NULL)","DELETE FROM public.cliente_credito_lancamentos WHERE origem_saida=$1",alvo.saidaCompat],
+  ["INSERT INTO public.prestacao_pagamento_origens VALUES ($1)","DELETE FROM public.prestacao_pagamento_origens WHERE origem_saida=$1",alvo.saidaCompat],
+  ["INSERT INTO public.carradas_pedidos_fases VALUES ($1,NULL)","DELETE FROM public.carradas_pedidos_fases WHERE numero_pedido=$1",alvo.numeroFormatado],
+  ["INSERT INTO public.carradas_pedidos_fases_notificacoes VALUES ($1)","DELETE FROM public.carradas_pedidos_fases_notificacoes WHERE numero_pedido=$1",String(alvo.numero)],
+  ["INSERT INTO public.pedido_promocoes_posvenda VALUES ($1,NULL)","DELETE FROM public.pedido_promocoes_posvenda WHERE pedido_ref=$1",alvo.saidaCompat],
+  ["INSERT INTO erp_operacional.pedido_valor_embutido_v2 VALUES ($1,'{}')","DELETE FROM erp_operacional.pedido_valor_embutido_v2 WHERE numero_pedido=$1",alvo.numero],
+  ["INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,valor) VALUES(99,$1,1)","DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=99 AND numero_pedido=$1",alvo.numero]
+ ];
+ for(const [inserir,limpar,ref] of casos){
+  await query(inserir,[ref]);
+  await assert.rejects(()=>service.editar(alvo.saidaCompat,{versao:alvo.versao,volumes:4}),/dependências/);
+  await assert.rejects(()=>service.copiar(alvo.saidaCompat,{versao:alvo.versao,carrada_codigo:1718}),/dependências/);
+  await assert.rejects(()=>service.cancelar(alvo.saidaCompat,{versao:alvo.versao,motivo:'TESTE'}),/dependências/);
+  await query(limpar,[ref]);
+ }
+ const mudanca=await service.editar(alvo.saidaCompat,{versao:alvo.versao,volumes:3});
+ assert.notEqual(mudanca.versao,alvo.versao);
+ const cancelado=await service.cancelar(alvo.saidaCompat,{versao:mudanca.versao,motivo:'TESTE'});
+ assert.equal(cancelado.situacao,'C');
+ await assert.rejects(()=>service.copiar(alvo.saidaCompat,{versao:cancelado.versao,carrada_codigo:1718}),/cancelado/);
  // Uma nova associação financeira usa o mesmo ID técnico do cabeçalho.
  await query("INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,valor) VALUES(1,20216,10),(2,20215,20),(3,20215,30)");
  await query('INSERT INTO fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO" VALUES(3,77,8,999,9)');
