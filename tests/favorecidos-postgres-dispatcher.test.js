@@ -69,5 +69,5 @@ test('erro de PostgreSQL nunca aciona fetch nem depende da URL Cloudflare', asyn
 test('clientes inexistentes preservam 404 e endpoints alheios seguem outro módulo', async () => {
   const { dispatch } = createDispatcher({ services: { clientes: { buscarCliente: async () => null } } });
   await assert.rejects(dispatch('GET', '/api/clientes/9'), error => error.status === 404);
-  assert.equal(await dispatch('GET', '/api/itens'), undefined);
+  assert.equal(await dispatch('GET', '/api/outro-modulo'), undefined);
 });
