@@ -139,6 +139,10 @@ function favorecidosProjection(edits = {}) {
 
 function tableProjection(name, schema, edits = {}) {
   // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
+  if (edits.v2 && name === 'GEORGE_VENDAS_PGTO') {
+    // COD_VENDA é mantido somente para consumidores históricos durante a transição.
+    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE -1 END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,v.numero_pedido) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE 0 END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido)`;
+  }
   if (edits.v2 && name === 'GEORGE_CARRADA') {
     return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
   }
@@ -218,7 +222,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
       const schema = await metadata(client, inspected.tables);
       let edits = {};
-      if (inspected.tables.some(name => ['FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
+      if (inspected.tables.some(name => ['GEORGE_VENDAS_PGTO','FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
         const result = await client.query("SELECT to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
         edits.v2 = process.env.PEDIDOS_V2_PROJECAO === '1';
