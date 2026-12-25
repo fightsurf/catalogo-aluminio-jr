@@ -68,7 +68,7 @@ function createDispatcher({ services = {} } = {}) {
       const id = decodeURIComponent(match[1]);
       if (match[2] !== 'carradas-disponiveis' && process.env.PEDIDOS_V2_PROJECAO === '1') {
         const nativo = await (services.pedidosV2 || require('../../pedidos/pedidos-v2-leitura.service')).consultarDetalheNativo(id);
-        if (nativo) return { success: true, data: match[2] === 'itens' ? { origemPostgresV2:true, versao:nativo.versao, carradaAtual:nativo.carradaAtual, itens:nativo.itens, valorEmbutido:nativo.valorEmbutido } : nativo };
+        if (nativo) return { success: true, data: match[2] === 'itens' ? { origemPostgresV2:true, versao:nativo.versao, carradaAtual:nativo.carradaAtual, itens:nativo.itens, valorEmbutido:nativo.valorEmbutido, pedido:nativo } : nativo };
       }
       if (match[2] === 'carradas-disponiveis') return { success: true, data: await module.listarCarradasDisponiveisParaPedido(id) };
       const detalhe = missing(await module.buscarDetalheEdicaoPedido(id), 'Pedido não encontrado.');
