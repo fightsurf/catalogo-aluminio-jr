@@ -59,7 +59,14 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   const sql=contrato.tabelas.find(x=>x.nome===logical).colunas.filter(x=>!skip.has(x.nome)).map(x=>'ADD COLUMN IF NOT EXISTS "'+x.nome.toLowerCase()+'" '+(x.codec==='bytes'?'text':x.tipo_pg)).join(',');
   await db.exec('ALTER TABLE erp_operacional.'+table+' '+sql);
  }
- const query=async(sql,params)=>{const r=await db.query(sql,params??[]);return {...r,rowCount:r.rows.length};};
+ // A projeção deve manter até os itens sem cabeçalho, com todos os campos originais.
+ const origemCols=contrato.tabelas.find(x=>x.nome==='SAIDASITENS').colunas.filter(x=>x.nome!=='SAIDAITEM').map(x=>'ADD COLUMN IF NOT EXISTS "'+x.nome+'" '+x.tipo_pg).join(',');
+ await db.exec('ALTER TABLE fbw_9d6c6c740c584d28."SAIDASITENS" '+origemCols);
+ await db.exec('INSERT INTO fbw_9d6c6c740c584d28."SAIDASITENS"("SAIDAITEM","SAIDA","EMPRESA","PDV","SEQUENCIA","ITEM","DESCRICAO","QUANTIDADE","PRECO","SUBTOTALITEM") VALUES(271975,999999,7,8,3,104635,decode(\'4f5246414f\',\'hex\'),2,10,20)');
+ await db.exec('INSERT INTO erp_operacional.mapa_itens_pedido(numero_pedido,sequencia_nova,saidaitem_origem,sequencia_original,linha_origem) VALUES(NULL,NULL,271975,3,2)');
+ // PGlite não disponibiliza a conversão LATIN1. A fixture contém somente bytes ASCII
+ // nos itens de origem; o SQL exato com LATIN1 é validado no PostgreSQL do Render.
+ const query=async(sql,params)=>{const r=await db.query(sql.replace(/convert_from\((src\."[^"]+"), 'LATIN1'\)/g,"convert_from($1, 'UTF8')"),params??[]);return {...r,rowCount:r.rows.length};};
  require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:{query,connect:async()=>({query,release(){}})}};
  delete require.cache[servicePath];
  const service=require(servicePath);
@@ -69,6 +76,11 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const preparar=require('../src/services/legado/postgres-leitura/query').prepare;
  await ids.preparar();
  await service.prepararSequenciaVinculos();
+ const orfao=preparar('SELECT SAIDAITEM,SAIDA,EMPRESA,PDV,QUANTIDADE,PRECO,SUBTOTALITEM FROM SAIDASITENS WHERE SAIDAITEM=?',[271975],'fbw_9d6c6c740c584d28',{v2:true});
+ const linhaOrfa=(await query(orfao.text,orfao.values)).rows;
+ assert.deepEqual(linhaOrfa,[{saidaitem:271975,saida:999999,empresa:7,pdv:8,quantidade:'2.000000',preco:'10.00000',subtotalitem:'20.000000'}]);
+ 
+
  const antes=await leitor.consultarItensLegado(20216);
  assert.equal(antes.numero_pedido,20215);
  assert.equal(antes.itens[0].saidaItem,271976);
