@@ -44,10 +44,12 @@ async function inserir(payload, {testeReversao=false,valorEmbutido=null}={}){
  const cols=['numero_pedido','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao'];
  await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[numero,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N']);
  }
+ let carradaVinculada=null;
  if(carrada!==null){
  await c.query('SELECT pg_advisory_xact_lock(78219403)');
- const existe=await c.query('SELECT codigo FROM erp_operacional.carradas_v2 WHERE codigo='+p+'1 FOR KEY SHARE',[carrada]);
+ const existe=await c.query('SELECT codigo,data,motorista FROM erp_operacional.carradas_v2 WHERE codigo='+p+'1 FOR KEY SHARE',[carrada]);
  if(existe.rowCount!==1)throw new Error('Carrada inexistente.');
+ carradaVinculada={sucesso:true,codigo:carrada,data:existe.rows[0].data,descricao:String(existe.rows[0].motorista??'').trim()};
  await c.query('LOCK TABLE erp_operacional.carradas_pedidos_v2 IN SHARE ROW EXCLUSIVE MODE');
  const codigo=(await c.query('SELECT COALESCE(max(codigo),0)+1 AS codigo FROM erp_operacional.carradas_pedidos_v2')).rows[0].codigo;
  await c.query('INSERT INTO erp_operacional.carradas_pedidos_v2 (codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES ('+[1,2,3,4,5].map(k=>p+k).join(',')+')',[codigo,carrada,numero,volumes,'direto']);
@@ -57,7 +59,7 @@ async function inserir(payload, {testeReversao=false,valorEmbutido=null}={}){
  await c.query('INSERT INTO erp_operacional.pedido_valor_embutido_v2(numero_pedido,valor_embutido) VALUES ('+p+'1,'+p+'2::jsonb)',[numero,JSON.stringify(valorNormalizado)]);
  }
  await c.query(testeReversao?'ROLLBACK':'COMMIT');
- return {testeReversao,valorEmbutido:valorNormalizado,pedido:{numero,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
+ return {testeReversao,carradaVinculada,valorEmbutido:valorNormalizado,pedido:{numero,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
 module.exports={inserir};
