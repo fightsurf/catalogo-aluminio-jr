@@ -202,11 +202,7 @@ function criarServico({ pool } = {}) {
       const id = validarId(result.rows[0].id);
       const row = { id, ...d, ativo: d.ativo ?? true, desativado: d.desativado ?? 'N', tipofavorecido: 1, geografia_status: 'pendente', geografia_motivo: 'cadastro_nativo' };
       const cols = Object.keys(row);
-      const saved = await client.query(`INSERT INTO public.clientes AS c (${cols.join(', ')}, datacadastro) VALUES (${cols.map((_,i)=>'
-}
-
-module.exports = { ...criarServico(), criarServico, ClientesError };
-+(i+1)).join(', ')}, CURRENT_DATE) RETURNING ${COLUNAS}`, Object.values(row));
+      const saved = await client.query(`INSERT INTO public.clientes AS c (${cols.join(', ')}, datacadastro) VALUES (${cols.map((_,i)=>String.fromCharCode(36)+(i+1)).join(', ')}, CURRENT_DATE) RETURNING ${COLUNAS}`, Object.values(row));
       await client.query('COMMIT');
       return mapearCliente(saved.rows[0]);
     } catch (err) {
@@ -223,11 +219,8 @@ module.exports = { ...criarServico(), criarServico, ClientesError };
     }
     const cols = Object.keys(d);
     if (!cols.length) return buscarCliente(id);
-    const rows = await consultar(`UPDATE public.clientes c SET ${cols.map((col,i)=>col+' = 
-}
-
-module.exports = { ...criarServico(), criarServico, ClientesError };
-+(i+1)).join(', ')} WHERE c.id = ${cols.length+1} AND c.tipofavorecido = 1 RETURNING ${COLUNAS}`, [...Object.values(d),id]);
+    const marker = String.fromCharCode(36);
+    const rows = await consultar(`UPDATE public.clientes c SET ${cols.map((col,i)=>col+' = '+marker+(i+1)).join(', ')} WHERE c.id = ${marker}${cols.length+1} AND c.tipofavorecido = 1 RETURNING ${COLUNAS}`, [...Object.values(d),id]);
     return rows.length ? mapearCliente(rows[0]) : null;
   }
   return { listarClientes, buscarCliente, criarCliente, atualizarCliente, desativarCliente: id => atualizarCliente(id,{ativo:false}), reativarCliente: id => atualizarCliente(id,{ativo:true}) };
