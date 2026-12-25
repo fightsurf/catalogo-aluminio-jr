@@ -564,3 +564,30 @@ test('pagehide cancela a tentativa e pageshow retoma polling com um único timer
   await p.clock.advance(120000);
   assert.equal(mutations(p).length, 1);
 });
+
+
+test('401 interrompe polling e somente revalidação manual recupera sessão e consultas', async (t) => {
+  let authenticated = true;
+  const p = await page(t, () => authenticated ? response(progress()) : response({ erro: 'Sessão expirada' }, 401), { clock: true });
+  authenticated = false;
+  await p.clock.advance(3000);
+  assert.equal(p.get('auth-message').hidden, false);
+  assert.equal(p.get('connection-status').textContent, 'Sessão expirada');
+  assert.equal(p.get('copied-rows').textContent, '200');
+  const calls = p.calls.length;
+  await p.clock.advance(120000);
+  p.window.dispatchEvent(new p.window.Event('online'));
+  p.document.dispatchEvent(new p.window.Event('visibilitychange'));
+  await settle();
+  assert.equal(p.calls.length, calls);
+  assert.equal(mutations(p).length, 0);
+  authenticated = true;
+  p.get('refresh-button').click();
+  await settle();
+  assert.equal(p.calls.length, calls + 1);
+  assert.equal(p.get('auth-message').hidden, true);
+  assert.equal(p.get('connection-status').textContent, 'Conectado');
+  await p.clock.advance(3000);
+  assert.equal(p.calls.length, calls + 2);
+  assert.equal(mutations(p).length, 0);
+});
