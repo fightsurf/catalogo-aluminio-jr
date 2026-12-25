@@ -29,7 +29,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE TABLE public.pedido_promocoes_posvenda(pedido_ref bigint,pedido_numero text);
  CREATE TABLE public.pedido_valor_embutido_operacoes(pedido_ref bigint,pedido_numero text);
  CREATE TABLE fbw_9d6c6c740c584d28."ITENS"("ITEM" integer PRIMARY KEY);
- CREATE TABLE fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS"("CODIGO" integer PRIMARY KEY);
+ CREATE TABLE fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS"("CODIGO" integer PRIMARY KEY,"NUMERO" bytea,"SAIDA" integer,"EMPRESA" integer,"PDV" integer);
  CREATE TABLE fbw_9d6c6c740c584d28."SAIDAS"("SAIDA" integer);
  CREATE TABLE fbw_9d6c6c740c584d28."SAIDASITENS"("SAIDAITEM" integer);
  CREATE TABLE fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO"("CODIGO" integer,"COD_VENDA" integer,"EMPRESA" integer,"SAIDA" integer,"PDV" integer);
@@ -50,7 +50,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  INSERT INTO fbw_9d6c6c740c584d28."SAIDAS" VALUES(20216),(271974);
  INSERT INTO fbw_9d6c6c740c584d28."SAIDASITENS" VALUES(271976);
  INSERT INTO erp_operacional.carradas_v2 VALUES (1718,'2026-12-25',decode('4a6fe36f','hex')),(1717,'2026-12-26',decode('4a6f73e9','hex'));
- INSERT INTO fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" VALUES(16283);
+ INSERT INTO fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" VALUES(16283,decode('30303230323135','hex'),999999,7,8);
  INSERT INTO erp_operacional.carradas_pedidos_v2(codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES (16283,1718,20215,1,'direto');
  `);
  // Reproduz todas as colunas projetadas pelo contrato no banco isolado.
@@ -79,6 +79,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const orfao=preparar('SELECT SAIDAITEM,SAIDA,EMPRESA,PDV,QUANTIDADE,PRECO,SUBTOTALITEM FROM SAIDASITENS WHERE SAIDAITEM=?',[271975],'fbw_9d6c6c740c584d28',{v2:true});
  const linhaOrfa=(await query(orfao.text,orfao.values)).rows;
  assert.deepEqual(linhaOrfa,[{saidaitem:271975,saida:999999,empresa:7,pdv:8,quantidade:'2.000000',preco:'10.00000',subtotalitem:'20.000000'}]);
+ const vinculoHistorico=preparar('SELECT CODIGO,NUMERO,SAIDA,EMPRESA,PDV FROM GEORGE_CARRADA_PEDIDOS WHERE CODIGO=?',[16283],'fbw_9d6c6c740c584d28',{v2:true});
+ assert.deepEqual((await query(vinculoHistorico.text,vinculoHistorico.values)).rows,[{codigo:16283,numero:'0020215',saida:999999,empresa:7,pdv:8}]);
  
 
  const antes=await leitor.consultarItensLegado(20216);
