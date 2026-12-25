@@ -243,9 +243,19 @@ async function normalizarLinha(c,i){
  return {item,quantidade,preco,descricao,centavos,saidaItem:i.saidaItem==null?null:Number(i.saidaItem)};
 }
 async function editarNaTransacao(c,id,payload){
- validarCampos(payload,['versao','obs','volumes','itens']);
+ validarCampos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo']);
  const {h,itens,link}=await carregarMutavel(c,id,payload.versao);
  const n=h.numero_pedido;
+ const data=payload.data===undefined?null:String(payload.data??'');
+ if(data!==null&&!/^\d{4}-\d{2}-\d{2}$/.test(data))throw new Error('Data do pedido inválida.');
+ const vendedor=payload.vendedor===undefined?h.vendedor:Number(payload.vendedor);
+ if(!Number.isSafeInteger(vendedor)||vendedor<1||vendedor>2147483647)throw new Error('Vendedor inválido.');
+ if(vendedor!==h.vendedor&&(await c.query('SELECT id FROM public.vendedores WHERE id=$1 AND ativo=true FOR SHARE',[vendedor])).rowCount!==1)throw new Error('Vendedor inválido.');
+ const carrada=payload.carrada_codigo===undefined?undefined:Number(payload.carrada_codigo);
+ if(carrada!==undefined){
+  if(!Number.isSafeInteger(carrada)||carrada<1||carrada>2147483647)throw new Error('Retirar vínculo de carrada ainda não integrado.');
+  await buscarCarrada(c,carrada);
+ }
  const volumes=payload.volumes===undefined?Number(h.volumes):Number(payload.volumes);
  if(!Number.isSafeInteger(volumes)||volumes<0||volumes>2147483647||payload.volumes===null)throw new Error('Volumes inválidos.');
  const obs=payload.obs===undefined?h.obs:String(payload.obs??'');
@@ -281,9 +291,11 @@ async function editarNaTransacao(c,id,payload){
    await c.query('INSERT INTO '+I+' (numero_pedido,sequencia,item,descricao,quantidade,preco,subtotalitem,situacao,saidaitem_compat) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',[n,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.centavos/100,'N',i.saidaItem]);
   }
  }
- if(link)await c.query('UPDATE erp_operacional.carradas_pedidos_v2 SET qtde_volume=$2 WHERE codigo=$1',[link.codigo,volumes]);
- const versao=(await c.query('UPDATE '+H+' SET obs=$2,volumes=$3,total=$4,totalitens=$4,totalprodutos=$4,dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao',[n,obs,volumes,total])).rows[0].versao;
- return {sucesso:true,numero:n,saidaCompat:id,versao,total,volumes,codigoVinculo:link?.codigo??null,itens:lista.map(i=>({saidaItem:i.saidaItem,sequencia:i.sequencia,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco,subtotal:i.centavos/100})).sort((a,b)=>a.sequencia-b.sequencia)};
+ let codigoVinculo=link?.codigo??null;
+ if(link)await c.query('UPDATE erp_operacional.carradas_pedidos_v2 SET qtde_volume=$2,codigo_carrada=$3 WHERE codigo=$1',[link.codigo,volumes,carrada??link.codigo_carrada]);
+ else if(carrada!==undefined)codigoVinculo=(await vincularNaTransacao(c,n,carrada,volumes)).codigoVinculo;
+ const versao=(await c.query('UPDATE '+H+' SET obs=$2,volumes=$3,total=$4,totalitens=$4,totalprodutos=$4,data=coalesce($5::date,data),vendedor=$6,dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao',[n,obs,volumes,total,data,vendedor])).rows[0].versao;
+ return {sucesso:true,numero:n,saidaCompat:id,versao,total,volumes,codigoVinculo,itens:lista.map(i=>({saidaItem:i.saidaItem,sequencia:i.sequencia,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco,subtotal:i.centavos/100})).sort((a,b)=>a.sequencia-b.sequencia)};
 }
 async function copiarNaTransacao(c,id,payload){
  validarCampos(payload,['versao','carrada_codigo','data']);
@@ -292,12 +304,14 @@ async function copiarNaTransacao(c,id,payload){
  if(!Number.isSafeInteger(carrada)||carrada<1)throw new Error('Informe a carrada de destino.');
  const data=payload.data??(await c.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS data")).rows[0].data;
  const lista=[];
+ let precosAtualizados=0;
  for(const item of itens){
   const r=await c.query('SELECT preco FROM public.produtos WHERE ativo=true AND item_legado=$1 FOR SHARE',[item.item]);
   if(r.rowCount!==1||r.rows[0].preco==null||!Number.isFinite(Number(r.rows[0].preco))||Number(r.rows[0].preco)<0)throw new Error('Produto sem preço ativo único.');
+  if(Number(r.rows[0].preco)!==Number(item.preco))precosAtualizados++;
   lista.push({item:item.item,descricao:item.descricao,quantidade:Number(item.quantidade),preco:Number(r.rows[0].preco)});
  }
- return inserirNaTransacao(c,{data,favorecido:h.favorecido,vendedor:h.vendedor,obs:h.obs,volumes:0,carrada_codigo:carrada,itens:lista});
+ return {...await inserirNaTransacao(c,{data,favorecido:h.favorecido,vendedor:h.vendedor,obs:h.obs,volumes:0,carrada_codigo:carrada,itens:lista}),precosAtualizados,itensSemPrecoAtual:0};
 }
 async function cancelarNaTransacao(c,id,payload){
  validarCampos(payload,['versao','motivo']);
@@ -311,13 +325,28 @@ async function cancelarNaTransacao(c,id,payload){
 async function editar(id,payload,{testeReversao=false}={}){return transacao(c=>editarNaTransacao(c,Number(id),payload),{testeReversao});}
 async function copiar(id,payload,{testeReversao=false}={}){return transacao(c=>copiarNaTransacao(c,Number(id),payload),{testeReversao});}
 async function cancelar(id,payload,{testeReversao=false}={}){return transacao(c=>cancelarNaTransacao(c,Number(id),payload),{testeReversao});}
+// O DTO é montado antes do COMMIT: falha ao carregar a resposta reverte a mutação.
+async function mutacaoDetalheNaTransacao(c,id,acao,payload){
+ let resultado;
+ if(acao==='editar')resultado=await editarNaTransacao(c,id,payload);
+ else if(acao==='copiar')resultado=await copiarNaTransacao(c,id,payload);
+ else if(acao==='cancelar')resultado=await cancelarNaTransacao(c,id,payload);
+ else throw new Error('Mutação inválida.');
+ const saida=resultado.pedido?.saidaCompat??resultado.saidaCompat;
+ const detalhe=await require('./pedidos-v2-leitura.service').consultarDetalheNativoNaTransacao(c,saida);
+ if(!detalhe)throw new Error('Não foi possível confirmar a mutação no PostgreSQL.');
+ return {...resultado,detalhe};
+}
+async function mutarComDetalhe(id,acao,payload,{testeReversao=false}={}){
+ return transacao(c=>mutacaoDetalheNaTransacao(c,Number(id),acao,payload),{testeReversao});
+}
 async function testarCicloMutacoes(payload,saidaHistorica){
  const assert=require('node:assert/strict');
  const r=await transacao(async c=>{
   await assert.rejects(()=>carregarMutavel(c,saidaHistorica,'historico'),/histórico/);
   const original=await inserirNaTransacao(c,payload);
   const a=original.pedido, linha=a.itens[0];
-  const editado=await editarNaTransacao(c,a.saidaCompat,{versao:a.versao,volumes:a.volumes+1,obs:'TESTE REVERSÍVEL',itens:[{saidaItem:linha.saidaItem,item:linha.item,descricao:linha.descricao,quantidade:linha.quantidade+1,preco:linha.preco},{item:linha.item,descricao:linha.descricao,quantidade:1,preco:linha.preco}]});
+  const editado=await mutacaoDetalheNaTransacao(c,a.saidaCompat,'editar',{versao:a.versao,volumes:a.volumes+1,obs:'TESTE REVERSÍVEL',itens:[{saidaItem:linha.saidaItem,item:linha.item,descricao:linha.descricao,quantidade:linha.quantidade+1,preco:linha.preco},{item:linha.item,descricao:linha.descricao,quantidade:1,preco:linha.preco}]});
   assert.notEqual(editado.versao,a.versao);
   assert.equal(editado.itens[0].saidaItem,linha.saidaItem);
   assert.ok(editado.itens[1].saidaItem>linha.saidaItem);
@@ -325,7 +354,7 @@ async function testarCicloMutacoes(payload,saidaHistorica){
   const lido=await require('./pedidos-v2-leitura.service').consultarItensLegadoNaTransacao(c,a.saidaCompat);
   assert.deepEqual(lido.itens,editado.itens);
   assert.equal(Number(lido.carradas[0].qtde_volume),editado.volumes);
-  const detalhe=await require('./pedidos-v2-leitura.service').consultarDetalheNativoNaTransacao(c,a.saidaCompat);
+  const detalhe=editado.detalhe;
   assert.equal(detalhe.versao,editado.versao);
   assert.equal(detalhe.idMestre,a.saidaCompat);
   assert.equal(detalhe.numero,a.numeroFormatado);
@@ -338,26 +367,30 @@ async function testarCicloMutacoes(payload,saidaHistorica){
   assert.deepEqual(detalhe.itens,editado.itens);
   await assert.rejects(()=>editarNaTransacao(c,a.saidaCompat,{versao:a.versao,volumes:7}),/Versão desatualizada/);
   await assert.rejects(()=>editarNaTransacao(c,a.saidaCompat,{versao:editado.versao,itens:[{saidaItem:linha.saidaItem,item:linha.item,descricao:linha.descricao,quantidade:1,preco:linha.preco}]}),/Remoção/);
-  const copia=await copiarNaTransacao(c,a.saidaCompat,{versao:editado.versao,carrada_codigo:payload.carrada_codigo,data:payload.data});
+  const copia=await mutacaoDetalheNaTransacao(c,a.saidaCompat,'copiar',{versao:editado.versao,carrada_codigo:payload.carrada_codigo,data:payload.data});
   const b=copia.pedido;
   assert.notEqual(a.saidaCompat,b.saidaCompat);
+  assert.equal(copia.detalhe.idMestre,b.saidaCompat);
+  assert.equal(copia.detalhe.versao,b.versao);
   assert.equal(b.volumes,0);
   assert.equal(b.carrada_codigo,payload.carrada_codigo);
   assert.ok(b.itens.every(i=>!editado.itens.some(j=>i.saidaItem===j.saidaItem)));
   const preco=(await c.query('SELECT preco FROM public.produtos WHERE ativo AND item_legado=$1',[linha.item])).rows[0].preco;
   assert.ok(b.itens.every(i=>i.preco===Number(preco)));
-  const cancelado=await cancelarNaTransacao(c,b.saidaCompat,{versao:b.versao,motivo:'TESTE REVERSÍVEL'});
+  const cancelado=await mutacaoDetalheNaTransacao(c,b.saidaCompat,'cancelar',{versao:b.versao,motivo:'TESTE REVERSÍVEL'});
   assert.equal(cancelado.codigoVinculo,copia.carradaVinculada.codigoVinculo);
+  assert.equal(cancelado.detalhe.situacao,'C');
+  assert.equal(cancelado.detalhe.motivoCancelamento,'TESTE REVERSÍVEL');
   const estado=await c.query('SELECT situacao,motivocancelamento FROM '+H+' WHERE numero_pedido=$1',[b.numero]);
   assert.deepEqual(estado.rows,[{situacao:'C',motivocancelamento:'TESTE REVERSÍVEL'}]);
   assert.ok((await c.query('SELECT situacao FROM '+I+' WHERE numero_pedido=$1',[b.numero])).rows.every(i=>i.situacao==='C'));
   await assert.rejects(()=>editarNaTransacao(c,b.saidaCompat,{versao:cancelado.versao,volumes:1}),/cancelado/);
   assert.equal((await c.query('SELECT situacao FROM '+H+' WHERE numero_pedido=$1',[a.numero])).rows[0].situacao,'N');
-  return {edicao:true,copia:true,cancelamento:true,versaoProtegida:true,historicoProtegido:true,vinculoPreservado:true,precoAtual:true,detalheNativo:true,ids:[a.saidaCompat,b.saidaCompat],numeros:[a.numero,b.numero],itens:[...editado.itens,...b.itens].map(i=>i.saidaItem),vinculos:[editado.codigoVinculo,cancelado.codigoVinculo]};
+  return {edicao:true,copia:true,cancelamento:true,versaoProtegida:true,historicoProtegido:true,vinculoPreservado:true,precoAtual:true,detalheNativo:true,detalheAtomico:true,ids:[a.saidaCompat,b.saidaCompat],numeros:[a.numero,b.numero],itens:[...editado.itens,...b.itens].map(i=>i.saidaItem),vinculos:[editado.codigoVinculo,cancelado.codigoVinculo]};
  },{testeReversao:true});
  const v=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE saida_compat=ANY($1::integer[])) AS pedidos,(SELECT count(*) FROM '+I+' WHERE saidaitem_compat=ANY($2::integer[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE codigo=ANY($3::integer[])) AS vinculos',[r.ids,r.itens,r.vinculos]);
  assert.ok(Object.values(v.rows[0]).every(x=>Number(x)===0),'Teste deixou registros persistentes');
  return {...r,semPersistencia:true};
 }
 
-module.exports={inserir,moverCarrada,editar,copiar,cancelar,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes};
+module.exports={inserir,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes};
