@@ -14,7 +14,7 @@ SELECT p."__fb_linha" linha_origem,p."CODIGO" codigo,
  convert_from(p."PAGO",'LATIN1') pago,p."DATA_PGTO" data_pgto,p."VALOR"::numeric valor,
  convert_from(p."TITULAR_CHEQUE",'LATIN1') titular_cheque,convert_from(p."OBSERVACAO",'LATIN1') observacao,
  convert_from(p."NUMERO_CHEQUE",'LATIN1') numero_cheque,
- CASE WHEN d.status='mapeado' THEN 'direto' WHEN d.status='sem_saida' AND v.n=1 THEN 'via_venda' ELSE 'revisar' END status_migracao
+ CASE WHEN d.status='mapeado' THEN 'direto' WHEN d.status='sem_saida' AND v.n=1 THEN 'via_venda' WHEN d.status='sem_saida' AND v.n=0 AND trim(convert_from(g."NUMERO",'LATIN1'))='C'||g."FAVORECIDO"::text THEN 'financeiro_cliente' ELSE 'revisar' END status_migracao
 FROM fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO" p
 JOIN erp_operacional.mapa_vinculos_pedido d ON d.tabela='GEORGE_VENDAS_PGTO' AND d.linha_origem=p."__fb_linha"
 LEFT JOIN vendas v ON v.codigo=p."COD_VENDA"
