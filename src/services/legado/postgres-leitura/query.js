@@ -141,23 +141,24 @@ function tableProjection(name, schema, edits = {}) {
   // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
   if (edits.v2 && name === 'GEORGE_VENDAS_PGTO') {
     // COD_VENDA é mantido somente para consumidores históricos durante a transição.
-    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE -1 END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,v.numero_pedido) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE 0 END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido)`;
+    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
   }
   if (edits.v2 && name === 'GEORGE_CARRADA') {
     return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
   }
   if (edits.v2 && name === 'GEORGE_CARRADA_PEDIDOS') {
-    return "george_carrada_pedidos AS NOT MATERIALIZED (SELECT v.codigo,COALESCE(m.numero_original,lpad(v.numero_pedido::text,7,'0')) AS numero,v.qtde_volume,v.codigo_carrada,v.observacao,COALESCE(m.empresa_origem,-1) AS empresa,COALESCE(m.saida_origem,v.numero_pedido) AS saida,COALESCE(m.pdv_origem,0) AS pdv,convert_from(v.entrega,'LATIN1') AS entrega,v.obs_entrega FROM erp_operacional.carradas_pedidos_v2 v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido)";
+    return "george_carrada_pedidos AS NOT MATERIALIZED (SELECT v.codigo,COALESCE(m.numero_original,h.numero) AS numero,v.qtde_volume,v.codigo_carrada,v.observacao,COALESCE(m.empresa_origem,-1) AS empresa,COALESCE(m.saida_origem,h.saida_compat) AS saida,COALESCE(m.pdv_origem,0) AS pdv,convert_from(v.entrega,'LATIN1') AS entrega,v.obs_entrega FROM erp_operacional.carradas_pedidos_v2 v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)";
   }
   if (edits.v2 && ['SAIDAS','SAIDASITENS'].includes(name)) {
     const header=name==='SAIDAS';
     const target=header?'pedidos_v2':'pedidos_itens_v2';
     const columns=TABLES.get(name).colunas.map(col=>{
       const n=col.nome;
-      const special={EMPRESA:'COALESCE(m.empresa_origem,-1)',PDV:'COALESCE(m.pdv_origem,0)',SAIDA:'COALESCE(m.saida_origem,v.numero_pedido)',NUMERO:"COALESCE(m.numero_original,lpad(v.numero_pedido::text,7,'0'))",SAIDAITEM:'COALESCE(i.saidaitem_origem,v.sequencia)',SEQUENCIA:'CASE WHEN i.linha_origem IS NULL THEN v.sequencia ELSE i.sequencia_original END'};
+      const mestre=header?'v':'h';
+      const special={EMPRESA:'COALESCE(m.empresa_origem,-1)',PDV:'COALESCE(m.pdv_origem,0)',SAIDA:'COALESCE(m.saida_origem,'+mestre+'.saida_compat)',NUMERO:'COALESCE(m.numero_original,'+mestre+'.numero)',SAIDAITEM:'COALESCE(i.saidaitem_origem,v.saidaitem_compat)',SEQUENCIA:'CASE WHEN i.linha_origem IS NULL THEN v.sequencia ELSE i.sequencia_original END'};
       return (special[n]||('v.'+quote(n.toLowerCase())))+' AS '+quote(n.toLowerCase());
     });
-    return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'})`;
+    return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'})`;
   }
   // Compatibilidade temporária das consultas antigas: os campos não existem na tabela operacional.
   if (edits.pedidos && ['SAIDAS','SAIDASITENS'].includes(name)) {
