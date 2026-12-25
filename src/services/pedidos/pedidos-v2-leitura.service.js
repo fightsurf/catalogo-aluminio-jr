@@ -23,7 +23,7 @@ async function consultarItensLegado(idMestre){
  if(mapa.rowCount!==1)return null;
  const dados=await consultar(mapa.rows[0].numero_pedido);
  if(!dados)return null;
- const itens=await pool.query('SELECT v.*,m.saidaitem_origem FROM erp_operacional.pedidos_itens_v2 v JOIN erp_operacional.mapa_itens_pedido m ON m.numero_pedido=v.numero_pedido AND m.sequencia_nova=v.sequencia WHERE v.numero_pedido=$1 ORDER BY v.sequencia',[mapa.rows[0].numero_pedido]);
- return {numero_pedido:mapa.rows[0].numero_pedido,itens:itens.rows.map(i=>({saidaItem:i.saidaitem_origem,sequencia:i.sequencia,item:i.item,descricao:String(i.descricao||'').trim(),quantidade:Number(i.quantidade),preco:Number(i.preco),subtotal:Number(i.subtotalitem)})),carradas:dados.carradas};
+ const itens=await pool.query('SELECT v.*,m.saidaitem_origem,m.sequencia_original FROM erp_operacional.pedidos_itens_v2 v JOIN erp_operacional.mapa_itens_pedido m ON m.numero_pedido=v.numero_pedido AND m.sequencia_nova=v.sequencia WHERE v.numero_pedido=$1 ORDER BY v.sequencia',[mapa.rows[0].numero_pedido]);
+ return {numero_pedido:mapa.rows[0].numero_pedido,itens:itens.rows.map(i=>({saidaItem:i.saidaitem_origem,sequencia:i.sequencia_original,item:i.item,descricao:String(i.descricao||'').trim(),quantidade:Number(i.quantidade),preco:Number(i.preco),subtotal:Number(i.subtotalitem)})),carradas:dados.carradas};
 }
 module.exports={consultar,consultarItensLegado};
