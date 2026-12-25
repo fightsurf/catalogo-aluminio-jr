@@ -11,6 +11,9 @@ async function executar(){
  const sql=fs.readFileSync(path.resolve(__dirname,'../../../../db/sql',script),'utf8');
  try{await client.query(sql);}catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
  }
+ if(!(await client.query("SELECT to_regclass('public.vendedores') AS tabela")).rows[0].tabela){
+ try{await client.query(fs.readFileSync(path.resolve(__dirname,'../../../../db/sql','normalizacao_vendedores.sql'),'utf8'));}catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
+ }
  const pedidos=await client.query('SELECT motivo,count(*)::integer AS quantidade FROM erp_operacional.mapa_numero_pedido GROUP BY motivo ORDER BY motivo');
  const vinculos=await client.query('SELECT tabela,status,count(*)::integer AS quantidade FROM erp_operacional.mapa_vinculos_pedido GROUP BY tabela,status ORDER BY tabela,status');
  const itens=await client.query('SELECT status,count(*)::integer AS quantidade FROM erp_operacional.mapa_itens_pedido GROUP BY status ORDER BY status');
