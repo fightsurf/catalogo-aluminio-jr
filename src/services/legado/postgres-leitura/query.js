@@ -138,6 +138,17 @@ function favorecidosProjection(edits = {}) {
 }
 
 function tableProjection(name, schema, edits = {}) {
+  // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
+  if (edits.v2 && ['SAIDAS','SAIDASITENS'].includes(name)) {
+    const header=name==='SAIDAS';
+    const target=header?'pedidos_v2':'pedidos_itens_v2';
+    const columns=TABLES.get(name).colunas.map(col=>{
+      const n=col.nome;
+      const special={EMPRESA:'COALESCE(m.empresa_origem,-1)',PDV:'COALESCE(m.pdv_origem,0)',SAIDA:'COALESCE(m.saida_origem,v.numero_pedido)',NUMERO:"COALESCE(m.numero_original,lpad(v.numero_pedido::text,7,'0'))",SAIDAITEM:'COALESCE(i.saidaitem_origem,v.sequencia)',SEQUENCIA:'CASE WHEN i.linha_origem IS NULL THEN v.sequencia ELSE i.sequencia_original END'};
+      return (special[n]||('v.'+quote(n.toLowerCase())))+' AS '+quote(n.toLowerCase());
+    });
+    return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'})`;
+  }
   // Compatibilidade temporária das consultas antigas: os campos não existem na tabela operacional.
   if (edits.pedidos && ['SAIDAS','SAIDASITENS'].includes(name)) {
     const target = name.toLowerCase() + '_operacionais';
@@ -204,6 +215,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       if (inspected.tables.some(name => ['FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
         const result = await client.query("SELECT to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
+        edits.v2 = process.env.PEDIDOS_V2_PROJECAO === '1';
       }
       const prepared = prepare(sql, params, schema, edits);
       const result = await client.query(prepared.text, prepared.values);
