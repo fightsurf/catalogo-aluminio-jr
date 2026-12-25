@@ -1,5 +1,6 @@
 'use strict';
 const pool=require('../../../db/connection');
+const identificadores=require('./identificadores-compat.service');
 const p=String.fromCharCode(36);
 const H='erp_operacional.pedidos_v2', I='erp_operacional.pedidos_itens_v2';
 // Serviço interno: não ativa a migração nem expõe rota até os testes de integração.
@@ -104,13 +105,15 @@ async function inserirNaTransacao(c,payload,{valorEmbutido=null}={}){
  const numeroFormatado=String(numero).padStart(7,'0');
  const duplicado=await c.query('SELECT 1 FROM '+H+' WHERE numero_pedido='+p+'1 OR trim(numero)='+p+'2',[numero,numeroFormatado]);
  if(duplicado.rowCount)throw new Error('Número de pedido já existente; revisar sequência.');
- const cols=['numero_pedido','numero','data','favorecido','vendedor','obs','volumes','total','totalitens','totalprodutos','situacao','tipopadrao'];
- await c.query('INSERT INTO '+H+' ('+cols.join(',')+') VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+')',[numero,numeroFormatado,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1]);
+ const compat=await identificadores.alocar(c,itens.length);
+ const cols=['numero_pedido','numero','data','favorecido','vendedor','obs','volumes','total','totalitens','totalprodutos','situacao','tipopadrao','saida_compat'];
+ await c.query('INSERT INTO '+H+' ('+cols.join(',')+') VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+')',[numero,numeroFormatado,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1,compat.saida]);
  for(const i of itens){
  const existe=await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."ITENS" WHERE "ITEM"='+p+'1',[i.item]);
  if(existe.rowCount!==1)throw new Error('Produto inexistente.');
- const cols=['numero_pedido','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao'];
- await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[numero,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N']);
+ i.saidaItem=compat.itens[i.sequencia-1];
+ const cols=['numero_pedido','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao','saidaitem_compat'];
+ await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[numero,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N',i.saidaItem]);
  }
  let carradaVinculada=null;
  if(carrada!==null) carradaVinculada=await vincularNaTransacao(c,numero,carrada,volumes);
@@ -118,7 +121,7 @@ async function inserirNaTransacao(c,payload,{valorEmbutido=null}={}){
  await c.query('CREATE TABLE IF NOT EXISTS erp_operacional.pedido_valor_embutido_v2 (numero_pedido integer PRIMARY KEY REFERENCES erp_operacional.pedidos_v2(numero_pedido), valor_embutido jsonb NOT NULL, atualizado_em timestamptz NOT NULL DEFAULT now())');
  await c.query('INSERT INTO erp_operacional.pedido_valor_embutido_v2(numero_pedido,valor_embutido) VALUES ('+p+'1,'+p+'2::jsonb)',[numero,JSON.stringify(valorNormalizado)]);
  }
- return {carradaVinculada,valorEmbutido:valorNormalizado,pedido:{numero,numeroFormatado,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
+ return {carradaVinculada,valorEmbutido:valorNormalizado,pedido:{numero,numeroFormatado,saidaCompat:compat.saida,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
 }
 async function inserir(payload,{testeReversao=false,valorEmbutido=null}={}){
  return transacao(c=>inserirNaTransacao(c,payload,{valorEmbutido}),{testeReversao});
@@ -145,12 +148,30 @@ async function testarCicloCarradas(payload,destino,numeroHistorico){
   assert.equal(vinculo.rows[0].qtde_volume,pedido.pedido.volumes);
   const itens=await c.query('SELECT count(*) AS quantidade FROM '+I+' WHERE numero_pedido='+p+'1',[n]);
   assert.equal(Number(itens.rows[0].quantidade),payload.itens.length);
-  return {numero:n,codigoVinculo:movido.codigoVinculo,numeroComercial:true,movimento:true,historicoProtegido:true};
+  const dados=await require('./pedidos-v2-leitura.service').consultarItensLegadoNaTransacao(c,pedido.pedido.saidaCompat);
+  assert.equal(dados.numero_pedido,n);
+  assert.deepEqual(dados.itens.map(i=>i.saidaItem),pedido.pedido.itens.map(i=>i.saidaItem));
+  // Testa o mesmo compilador que as rotas antigas vão usar, sem ativá-lo em produção.
+  const preparar=require('../legado/postgres-leitura/query').prepare;
+  const legado=async(sql,valores)=>{
+   const q=preparar(sql,valores,'fbw_9d6c6c740c584d28',{v2:true});
+   return (await c.query(q.text,q.values)).rows;
+  };
+  const cabecalho=await legado('SELECT SAIDA,NUMERO FROM SAIDAS WHERE SAIDA=?',[pedido.pedido.saidaCompat]);
+  assert.deepEqual(cabecalho,[{saida:pedido.pedido.saidaCompat,numero:pedido.pedido.numeroFormatado}]);
+  const itensProjetados=await legado('SELECT SAIDAITEM,SAIDA,SEQUENCIA FROM SAIDASITENS WHERE SAIDA=? ORDER BY SEQUENCIA',[pedido.pedido.saidaCompat]);
+  assert.deepEqual(itensProjetados.map(i=>i.saidaitem),pedido.pedido.itens.map(i=>i.saidaItem));
+  assert.ok(itensProjetados.every(i=>i.saida===pedido.pedido.saidaCompat));
+  const carradas=await legado('SELECT SAIDA,CODIGO_CARRADA FROM GEORGE_CARRADA_PEDIDOS WHERE CODIGO=?',[movido.codigoVinculo]);
+  assert.deepEqual(carradas,[{saida:pedido.pedido.saidaCompat,codigo_carrada:destino}]);
+  return {numero:n,codigoVinculo:movido.codigoVinculo,numeroComercial:true,movimento:true,historicoProtegido:true,saidaCompat:pedido.pedido.saidaCompat,itensCompat:pedido.pedido.itens.map(i=>i.saidaItem),leituraCompat:true};
  },{testeReversao:true});
  const repetido=await inserir(payload,{testeReversao:true});
  assert.ok(repetido.carradaVinculada.codigoVinculo>r.codigoVinculo,'Identificador do vínculo revertido foi reutilizado');
- const verificado=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE numero_pedido=ANY('+p+'1::integer[])) AS pedidos,(SELECT count(*) FROM '+I+' WHERE numero_pedido=ANY('+p+'1::integer[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=ANY('+p+'1::integer[]) OR codigo=ANY('+p+'2::integer[])) AS vinculos',[[r.numero,repetido.pedido.numero],[r.codigoVinculo,repetido.carradaVinculada.codigoVinculo]]);
+ assert.ok(repetido.pedido.saidaCompat>r.saidaCompat,'Identificador técnico do pedido reutilizado');
+ assert.ok(repetido.pedido.itens.every(i=>i.saidaItem>Math.max(...r.itensCompat)),'Identificador técnico de item reutilizado');
+ const verificado=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE numero_pedido=ANY('+p+'1::integer[]) OR saida_compat=ANY('+p+'3::integer[])) AS pedidos,(SELECT count(*) FROM '+I+' WHERE numero_pedido=ANY('+p+'1::integer[]) OR saidaitem_compat=ANY('+p+'4::integer[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=ANY('+p+'1::integer[]) OR codigo=ANY('+p+'2::integer[])) AS vinculos',[[r.numero,repetido.pedido.numero],[r.codigoVinculo,repetido.carradaVinculada.codigoVinculo],[r.saidaCompat,repetido.pedido.saidaCompat],[...r.itensCompat,...repetido.pedido.itens.map(i=>i.saidaItem)]]);
  assert.ok(Object.values(verificado.rows[0]).every(v=>Number(v)===0),'Teste deixou registros persistentes');
- return {...r,codigoAposRollback:repetido.carradaVinculada.codigoVinculo,sequenciaSemReuso:true};
+ return {...r,codigoAposRollback:repetido.carradaVinculada.codigoVinculo,saidaAposRollback:repetido.pedido.saidaCompat,itensAposRollback:repetido.pedido.itens.map(i=>i.saidaItem),sequenciaSemReuso:true};
 }
 module.exports={inserir,moverCarrada,prepararSequenciaVinculos,testarCicloCarradas};
