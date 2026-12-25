@@ -339,6 +339,10 @@ async function buscarItensPedido(idMestre) {
   if (!pedido) {
     return null;
   }
+  if (pedido.origemPostgresV2 === true) return {
+    origemPostgresV2:true, versao:pedido.versao, carradaAtual:normalizarCarrada(pedido.carradaAtual),
+    itens:pedido.itens, valorEmbutido:pedido.valorEmbutido
+  };
 
   const resultado = {
     carradaAtual: normalizarCarrada(pedido.carradaAtual),
@@ -378,6 +382,10 @@ async function buscarDetalhePedido(idMestre) {
   if (!pedido) {
     return null;
   }
+  if (pedido.origemPostgresV2 === true) return {
+    ...normalizarPedido(pedido), origemPostgresV2:true, versao:pedido.versao, totalLiquidado:pedido.totalLiquidado,
+    itens:pedido.itens, valorEmbutido:pedido.valorEmbutido
+  };
 
   const resultado = {
     ...(await enriquecerPedidosComPagamentos([normalizarPedido({
