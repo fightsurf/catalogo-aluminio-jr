@@ -143,84 +143,49 @@ async function buscarItem(item) {
   };
 }
 
-async function atualizarDescricaoItem({ item, descricao }) {
-  assertReadOnly('PUT', '/api/itens');
-  const itemNormalizado = normalizarInteiroPositivo(item, 'ITEM do legado inválido.');
-
-  const response = await fetch(`${baseUrlLegado()}/api/itens/${encodeURIComponent(itemNormalizado)}/descricao`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    },
-    body: JSON.stringify({ descricao })
-  });
-
-  const parsed = await lerJson(response);
-
-  return {
-    mensagem: parsed?.mensagem || 'Descrição atualizada com sucesso.',
-    dado: mapearItem(parsed?.dado || {})
-  };
+async function gravarItem({item, descricao, preco}) {
+  const id = normalizarInteiroPositivo(item, 'ITEM inválido.');
+  const pool = require('../../../../db/connection');
+  const client = await pool.connect();
+  const p = String.fromCharCode(36);
+  const schema = '"fbw_9d6c6c740c584d28"';
+  let tabelas = [];
+  try {
+    await client.query('BEGIN');
+    // Preserva a cópia de importação: alterações operacionais ficam em tabelas próprias.
+    await client.query('SELECT pg_advisory_xact_lock(78219402)');
+    await client.query('CREATE SCHEMA IF NOT EXISTS erp_operacional');
+    await client.query('CREATE TABLE IF NOT EXISTS erp_operacional.item_edicoes (item integer PRIMARY KEY, descricao text)');
+    await client.query('CREATE TABLE IF NOT EXISTS erp_operacional.preco_edicoes (produtopreco integer PRIMARY KEY, preco numeric NOT NULL)');
+    const found = await client.query('SELECT "ITEM" FROM '+schema+'."ITENS" WHERE "ITEM" = '+p+'1',[id]);
+    if (!found.rowCount) throw new Error('Item não encontrado.');
+    if (descricao !== undefined) {
+      const nome = limparTexto(descricao);
+      if (!nome) throw new Error('Descrição obrigatória.');
+      await client.query('INSERT INTO erp_operacional.item_edicoes(item,descricao) VALUES ('+p+'1,'+p+'2) ON CONFLICT(item) DO UPDATE SET descricao=EXCLUDED.descricao',[id,nome]);
+    }
+    if (preco !== undefined) {
+      const valor = normalizarPrecoProduto(preco);
+      const rows = await client.query('SELECT pp."PRODUTOPRECO" AS id,pp."TABELAPRECO" AS tabela,convert_from(pp."UNIDADE",\'LATIN1\') AS unidade,COALESCE(e.preco,pp."PRECO") AS anterior FROM '+schema+'."PRODUTOSPRECO" pp LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco=pp."PRODUTOPRECO" WHERE pp."ITEM" = '+p+'1',[id]);
+      if (rows.rowCount !== 14 || new Set(rows.rows.map(r=>r.tabela)).size !== 14) throw new Error('Item sem as 14 tabelas de preços esperadas.');
+      for (const row of rows.rows) {
+        await client.query('INSERT INTO erp_operacional.preco_edicoes(produtopreco,preco) VALUES ('+p+'1,'+p+'2) ON CONFLICT(produtopreco) DO UPDATE SET preco=EXCLUDED.preco',[row.id,valor]);
+        tabelas.push({produtoPrecoId:row.id,tabelaPreco:row.tabela,unidade:row.unidade,precoAnterior:row.anterior,precoAplicado:valor});
+      }
+    }
+    await client.query('COMMIT');
+  } catch(e) {await client.query('ROLLBACK').catch(()=>{});throw e;}
+  finally {client.release();}
+  const dado=mapearItem({...await consultas.buscarItem(id),descricaoAplicada:descricao,precoAplicado:preco,quantidadeTabelasAtualizadas:tabelas.length,tabelasPrecoAtualizadas:tabelas});
+  return {mensagem:'Item atualizado no PostgreSQL.',dado};
 }
-
-async function atualizarPrecoItem({ item, preco }) {
-  assertReadOnly('PUT', '/api/itens');
-  const itemNormalizado = normalizarInteiroPositivo(item, 'ITEM do legado inválido.');
-
-  const response = await fetch(`${baseUrlLegado()}/api/itens/${encodeURIComponent(itemNormalizado)}/preco`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    },
-    body: JSON.stringify({ preco })
-  });
-
-  const parsed = await lerJson(response);
-
-  return {
-    mensagem: parsed?.mensagem || 'Preços atualizados com sucesso em todas as tabelas.',
-    dado: mapearItem(parsed?.dado || {})
-  };
-}
-
-async function sincronizarDescricaoProduto({ produtoId, item }) {
-  assertReadOnly('PUT', '/api/itens');
-  const produto = await produtoService.buscar(produtoId);
-
-  if (!limparTexto(produto?.nome)) {
-    throw new Error('Produto do Render sem nome válido para sincronismo.');
-  }
-
-  const precoProduto = normalizarPrecoProduto(produto?.preco);
-  const itemNormalizado = normalizarInteiroPositivo(item, 'ITEM do legado inválido.');
-
-  const response = await fetch(`${baseUrlLegado()}/api/itens/${encodeURIComponent(itemNormalizado)}/sincronizar-render`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json'
-    },
-    body: JSON.stringify({
-      descricao: produto.nome,
-      preco: precoProduto
-    })
-  });
-
-  const parsed = await lerJson(response);
-  const dado = mapearItem(parsed?.dado || {});
-
-  return {
-    mensagem: parsed?.mensagem || 'Produto sincronizado com o item legado com sucesso.',
-    produto: {
-      id: produto.id,
-      nome: limparTexto(produto.nome),
-      preco: precoProduto,
-      item_legado: produto?.item_legado ?? null
-    },
-    dado
-  };
+async function atualizarDescricaoItem({item,descricao}) {return gravarItem({item,descricao});}
+async function atualizarPrecoItem({item,preco}) {return gravarItem({item,preco});}
+async function sincronizarDescricaoProduto({produtoId,item}) {
+  const produto=await produtoService.buscar(produtoId);
+  const preco=normalizarPrecoProduto(produto.preco);
+  const result=await gravarItem({item,descricao:produto.nome,preco});
+  return {...result,produto:{id:produto.id,nome:produto.nome,preco,item_legado:produto.item_legado}};
 }
 
 async function associarProdutoAoItemLegado({ produtoId, item }) {
