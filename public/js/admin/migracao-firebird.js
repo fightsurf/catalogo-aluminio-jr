@@ -231,10 +231,20 @@
     online = state === 'online';
     if (!online) cancelAutomaticResume();
     ui.connection.className = 'connection connection-' + (online ? 'online' : state === 'checking' ? 'checking' : 'offline');
-    setText(ui.connection, online ? 'Conectado' : state === 'checking' ? 'Consultando…' : 'Sem atualização');
+    setText(ui.connection, online ? 'Conectado' : unauthorized ? 'Sessão expirada' : state === 'checking' ? 'Consultando…' : 'Sem atualização');
     ui.network.hidden = online || unauthorized || state === 'checking';
     if (!ui.network.hidden) setText(ui.network, message || 'Não foi possível atualizar a tela. O último progresso foi mantido; tentaremos consultar novamente.');
     updateButtons();
+  }
+
+  function stopPolling() {
+    if (pollTimer !== null) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  function startPolling() {
+    if (!pageActive || unauthorized || pollTimer !== null) return;
+    pollTimer = setInterval(() => { if (!document.hidden) refreshStatus(); }, POLL_MS);
   }
 
   async function request(path, options = {}) {
@@ -248,7 +258,9 @@
       });
       if (response.status === 401) {
         unauthorized = true;
+        csrfToken = '';
         autoBlocked = true;
+        stopPolling();
         cancelAutomaticResume();
         ui.auth.hidden = false;
         ui.network.hidden = true;
@@ -355,8 +367,9 @@
     }
   }
 
-  async function refreshStatus(force = false) {
+  async function refreshStatus(force = false, manualAuthCheck = false) {
     if (refreshPromise) return refreshPromise;
+    if (unauthorized && !manualAuthCheck) return null;
     if (actionBusy && !force) return null;
     refreshPromise = (async () => {
       try {
@@ -366,6 +379,7 @@
         ui.auth.hidden = true;
         setConnection('online');
         renderSnapshot(data);
+        startPolling();
         return data;
       } catch (error) {
         setConnection('offline', error.auth ? '' : 'Não foi possível atualizar a tela. O último progresso foi mantido; a consulta será refeita automaticamente.');
@@ -426,21 +440,21 @@
     ui.pause.addEventListener('click', () => runAction('pausar', ui.pause));
     ui.resume.addEventListener('click', () => runAction('retomar', ui.resume));
     ui.verify.addEventListener('click', () => runAction('verificar', ui.verify));
-    ui.refresh.addEventListener('click', () => refreshStatus());
+    ui.refresh.addEventListener('click', () => refreshStatus(false, true));
     ui.filter.addEventListener('input', renderTables);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
     window.addEventListener('online', () => refreshStatus());
     window.addEventListener('offline', () => setConnection('offline'));
-    window.addEventListener('pagehide', () => { pageActive = false; clearInterval(pollTimer); cancelAutomaticResume(); });
+    window.addEventListener('pagehide', () => { pageActive = false; stopPolling(); cancelAutomaticResume(); });
     window.addEventListener('pageshow', (event) => {
       pageActive = true;
       if (event.persisted) {
-        clearInterval(pollTimer);
-        pollTimer = setInterval(() => { if (!document.hidden) refreshStatus(); }, POLL_MS);
-        refreshStatus();
+        stopPolling();
+        startPolling();
+        refreshStatus(false, true);
       }
     });
-    pollTimer = setInterval(() => { if (!document.hidden) refreshStatus(); }, POLL_MS);
+    startPolling();
     refreshStatus();
   }
 
