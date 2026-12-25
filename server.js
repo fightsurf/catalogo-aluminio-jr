@@ -679,6 +679,11 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
           const verificado=await dbTeste.query('SELECT (SELECT count(*) FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1) AS pedidos,(SELECT count(*) FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1) AS carradas',[teste.pedido.numero]);
           if(Object.values(verificado.rows[0]).some(v=>Number(v)!==0))throw new Error('Teste de reversão divergente');
           console.log('[pedidos-v2-escrita] transação revertida e ausência de registros confirmada');
+          const financeiro=require('./src/services/pedidos/pagamentos-v2-leitura.service');
+          const normal=await financeiro.consultar(20210);
+          const revisao=await financeiro.consultar(9677);
+          if(!normal || normal.pagamentos.length!==1 || Number(normal.resumo.total_pago)!==67.25 || !revisao || revisao.pagamentos.length!==2 || Number(revisao.resumo.total_lancado)!==7671 || !revisao.revisaoPendente) throw new Error('Teste financeiro v2 divergente');
+          console.log('[pagamentos-v2-teste] leitura e revisão validadas');
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
     });
