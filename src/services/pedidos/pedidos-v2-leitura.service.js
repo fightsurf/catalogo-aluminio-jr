@@ -1,7 +1,7 @@
 'use strict';
 const pool=require('../../../db/connection');
 async function consultarNaTransacao(client,n){
- const pedido=await client.query('SELECT * FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1',[n]);
+ const pedido=await client.query('SELECT *,dtmodificacao::text AS versao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1',[n]);
  if(!pedido.rowCount)return null;
  const itens=await client.query('SELECT * FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1 ORDER BY sequencia',[n]);
  const pagamentos=await client.query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE numero_pedido=$1 ORDER BY codigo',[n]);
