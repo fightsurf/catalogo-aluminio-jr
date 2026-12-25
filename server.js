@@ -661,6 +661,10 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       filaSaudacao.iniciar();
       // Retoma somente a cópia iniciada pelo administrador, com checkpoints no PostgreSQL.
       require('./src/services/admin/migracao-firebird').startWorker();
+      // Auditoria paralela autorizada: não substitui tabelas operacionais.
+      require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar()
+        .then(resultado => console.log('[mapa-pedidos] auditoria concluída', JSON.stringify(resultado)))
+        .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
     });
   } catch (err) {
     console.error('[AVN] Falha na migração inicial; servidor não iniciado:', err);
