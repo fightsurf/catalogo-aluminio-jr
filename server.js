@@ -670,6 +670,9 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
           const resultado=await require('./src/services/pedidos/pedidos-v2-leitura.service').consultar(20215);
           if(!resultado || resultado.pedido.numero_pedido!==20215 || resultado.itens.length!==1 || resultado.carradas.length!==1) throw new Error('Teste de leitura v2 divergente');
           console.log('[pedidos-v2-teste] leitura validada');
+          const adaptado=await require('./src/services/pedidos/pedidos-v2-leitura.service').consultarItensLegado(271974);
+          if(!adaptado || adaptado.numero_pedido!==20215 || adaptado.itens.length!==1 || adaptado.itens[0].saidaItem==null) throw new Error('Teste adaptador v2 divergente');
+          console.log('[pedidos-v2-adaptador] leitura validada');
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
     });
