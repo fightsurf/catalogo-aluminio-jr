@@ -220,7 +220,7 @@ async function inserirPedidoPostgres(payload) {
   let preparado;
   try { preparado=await prepararPayloadLegado(payload); } catch(e){e.pedidoNaoGravado=true;throw e;}
   const resultado=await require('../../pedidos/pedidos-escrita.service').inserir(preparado,{valorEmbutido:payload?.valorEmbutido??null});
-  const pedido={...resultado.pedido,numero:String(resultado.pedido.numero).padStart(7,'0'),valorEmbutido:resultado.valorEmbutido};
+  const pedido={...resultado.pedido,numero:String(resultado.pedido.numero).padStart(7,'0'),idMestre:resultado.pedido.saidaCompat,saida:resultado.pedido.saidaCompat,empresa:-1,pdv:0,valorEmbutido:resultado.valorEmbutido};
   const carradaVinculada=resultado.carradaVinculada;
   const resposta={success:true,pedido,carradaVinculada};
   if(payload?.aviso_whatsapp_carrada===true){
