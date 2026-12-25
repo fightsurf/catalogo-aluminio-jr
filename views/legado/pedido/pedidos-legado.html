@@ -2568,7 +2568,7 @@
         const json = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/copiar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ codigoCarrada })
+          body: JSON.stringify({ codigoCarrada, ...(pedidoCarregado.origemPostgresV2 ? {versao:pedidoCarregado.versao} : {}) })
         });
 
         const novo = json?.data?.pedidoNovo;
@@ -3026,7 +3026,7 @@
         const json = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/cancelar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ motivo })
+          body: JSON.stringify({ motivo, ...(pedidoCarregado.origemPostgresV2 ? {versao:pedidoCarregado.versao} : {}) })
         });
 
         const cancelado = json?.data;
@@ -3122,12 +3122,14 @@
         setMensagem('Calculando a quantidade de volumes...');
 
         const json = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/calcular-volumes`, {
-          method: 'POST'
+          method: 'POST',
+          ...(pedidoCarregado.origemPostgresV2 ? {headers:{'Content-Type':'application/json'},body:JSON.stringify({versao:pedidoCarregado.versao})} : {})
         });
 
         const volumes = Number(json?.data?.volumes ?? json?.data?.totalVolumes ?? 0);
         calculoVolumesItens = Array.isArray(json?.data?.itens) ? json.data.itens : [];
         pedidoCarregado.volumes = volumes;
+        if (json?.data?.versao) pedidoCarregado.versao = json.data.versao;
         pedidosEncontrados = pedidosEncontrados.map((pedido) => (
           String(pedido?.idMestre || '') === String(pedidoCarregado?.idMestre || '')
             ? { ...pedido, volumes }
@@ -3372,6 +3374,10 @@
       limparBuscaEmbutidoEdicao();
       const jsonItens = await fetchJson(`/api/legado/pedidos/${pedidoBase.idMestre}/itens`);
 
+      const nativo = jsonItens?.data?.origemPostgresV2 === true;
+      if (nativo && (!jsonItens.data.pedido || Number(jsonItens.data.pedido.idMestre)!==Number(pedidoBase.idMestre) || !jsonItens.data.versao)) {
+        throw new Error('Não foi possível confirmar o detalhe e a versão do pedido. Reabra-o.');
+      }
       calculoVolumesItens = [];
       pedidoCarregado = {
         idMestre: pedidoBase?.idMestre || null,
@@ -3392,7 +3398,8 @@
         carradaAtual: jsonItens?.data?.carradaAtual || null,
         valorEmbutido: jsonItens?.data?.valorEmbutido ?? null,
         avisoValorEmbutido: jsonItens?.data?.avisoValorEmbutido || '',
-        itens: Array.isArray(jsonItens?.data?.itens) ? jsonItens.data.itens : []
+        itens: Array.isArray(jsonItens?.data?.itens) ? jsonItens.data.itens : [],
+        ...(nativo ? jsonItens.data.pedido : {})
       };
 
       modoEdicao = false;
@@ -3533,6 +3540,13 @@
         }))
       };
 
+      if (pedidoCarregado.origemPostgresV2 === true) {
+        if (!pedidoCarregado.versao) { setMensagem('Reabra o pedido para obter a versão atual.', true); return; }
+        payload.versao = pedidoCarregado.versao;
+        payload.itens = payload.itens.map((item,i)=>({...item,saidaItem:itensEdicao[i]?.saidaItem??null}));
+        if (carradaFoiAlterada) payload.carrada_codigo = codigoCarradaNova || null;
+      }
+
       const textoOriginal = btnSalvarAlteracoes.textContent;
       let enviouPedido = false;
       let respostaValidada = false;
@@ -3563,7 +3577,7 @@
         }
         respostaValidada = true;
 
-        if (carradaFoiAlterada) {
+        if (carradaFoiAlterada && !pedidoCarregado.origemPostgresV2) {
           const jsonCarrada = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/carrada`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -3575,7 +3589,7 @@
           }
         }
 
-        const totalPagoAtual = Number(pedidoCarregado?.totalPago || 0);
+        const totalPagoAtual = Number(pedidoCarregado.origemPostgresV2 ? pedidoAtualizado.totalPago : pedidoCarregado?.totalPago || 0);
 
         calculoVolumesItens = [];
         pedidoCarregado = {
