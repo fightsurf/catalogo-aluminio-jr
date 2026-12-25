@@ -15,4 +15,15 @@ async function consultar(numero){
  return {pedido:pedido.rows[0],itens:itens.rows,pagamentos:pagamentos.rows,carradas:carradas.rows};
  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
-module.exports={consultar};
+// Adaptador de leitura para a interface antiga. Não altera identificadores usados em gravações.
+async function consultarItensLegado(idMestre){
+ const id=Number(idMestre);
+ if(!Number.isSafeInteger(id))throw Object.assign(new Error('Identificador inválido'),{status:400});
+ const mapa=await pool.query('SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1',[id]);
+ if(mapa.rowCount!==1)return null;
+ const dados=await consultar(mapa.rows[0].numero_pedido);
+ if(!dados)return null;
+ const itens=await pool.query('SELECT v.*,m.saidaitem_origem FROM erp_operacional.pedidos_itens_v2 v JOIN erp_operacional.mapa_itens_pedido m ON m.numero_pedido=v.numero_pedido AND m.sequencia_nova=v.sequencia WHERE v.numero_pedido=$1 ORDER BY v.sequencia',[mapa.rows[0].numero_pedido]);
+ return {numero_pedido:mapa.rows[0].numero_pedido,itens:itens.rows.map(i=>({saidaItem:i.saidaitem_origem,sequencia:i.sequencia,item:i.item,descricao:String(i.descricao||'').trim(),quantidade:Number(i.quantidade),preco:Number(i.preco),subtotal:Number(i.subtotalitem)})),carradas:dados.carradas};
+}
+module.exports={consultar,consultarItensLegado};
