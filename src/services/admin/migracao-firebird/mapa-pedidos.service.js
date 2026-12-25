@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const pool=require('../../../../db/connection');
-const scripts=['mapa_numero_pedido_inteiro.sql','mapa_vinculos_pedido.sql','mapa_itens_pedido.sql'];
+const scripts=['mapa_numero_pedido_inteiro.sql','mapa_vinculos_pedido.sql','mapa_itens_pedido.sql','auditoria_excecoes_pedidos.sql'];
 async function executar(){
  const client=await pool.connect();
  try{
