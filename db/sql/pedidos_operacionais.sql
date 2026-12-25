@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS erp_operacional.migracoes (nome text PRIMARY KEY, con
 DO $migration$
 BEGIN
  IF NOT EXISTS (SELECT 1 FROM erp_operacional.migracoes WHERE nome='pedidos_v1') THEN
+ IF EXISTS (SELECT 1 FROM fbw_9d6c6c740c584d28."SAIDAS" WHERE "SAIDA"=-430) THEN RAISE EXCEPTION 'Identificador reservado já utilizado'; END IF;
  CREATE TABLE erp_operacional.saidas_operacionais AS SELECT
  "EMPRESA" AS "empresa",
  "SAIDA" AS "saida",
@@ -142,7 +143,9 @@ BEGIN
  "PROFISSIONAL" AS "profissional",
  convert_from("STASTUSTITULOS",'LATIN1') AS "stastustitulos"
  FROM fbw_9d6c6c740c584d28."SAIDAS";
- ALTER TABLE erp_operacional.saidas_operacionais ADD PRIMARY KEY ("empresa","saida","pdv");
+ UPDATE erp_operacional.saidas_operacionais SET saida=-430 WHERE saida=-1 AND empresa=-1 AND pdv=999;
+ ALTER TABLE erp_operacional.saidas_operacionais DROP COLUMN empresa, DROP COLUMN pdv;
+ ALTER TABLE erp_operacional.saidas_operacionais ADD PRIMARY KEY (saida);
  IF (SELECT count(*) FROM erp_operacional.saidas_operacionais) <> (SELECT count(*) FROM fbw_9d6c6c740c584d28."SAIDAS") THEN RAISE EXCEPTION 'Contagem divergente SAIDAS'; END IF;
  CREATE TABLE erp_operacional.saidasitens_operacionais AS SELECT
  "EMPRESA" AS "empresa",
@@ -285,7 +288,9 @@ BEGIN
  convert_from("CLASSTRIB",'LATIN1') AS "classtrib",
  "SUBTOTALCOMPRA" AS "subtotalcompra"
  FROM fbw_9d6c6c740c584d28."SAIDASITENS";
- ALTER TABLE erp_operacional.saidasitens_operacionais ADD PRIMARY KEY ("empresa","saida","saidaitem","pdv");
+ UPDATE erp_operacional.saidasitens_operacionais SET saida=-430 WHERE saida=-1 AND empresa=-1 AND pdv=999;
+ ALTER TABLE erp_operacional.saidasitens_operacionais DROP COLUMN empresa, DROP COLUMN pdv;
+ ALTER TABLE erp_operacional.saidasitens_operacionais ADD PRIMARY KEY (saida,saidaitem);
  IF (SELECT count(*) FROM erp_operacional.saidasitens_operacionais) <> (SELECT count(*) FROM fbw_9d6c6c740c584d28."SAIDASITENS") THEN RAISE EXCEPTION 'Contagem divergente SAIDASITENS'; END IF;
  INSERT INTO erp_operacional.migracoes(nome) VALUES ('pedidos_v1');
  END IF;
