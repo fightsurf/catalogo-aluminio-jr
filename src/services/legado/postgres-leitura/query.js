@@ -132,6 +132,12 @@ function favorecidosProjection() {
 }
 
 function tableProjection(name, schema, edits = {}) {
+  // Compatibilidade temporária das consultas antigas: os campos não existem na tabela operacional.
+  if (edits.pedidos && ['SAIDAS','SAIDASITENS'].includes(name)) {
+    const target = name.toLowerCase() + '_operacionais';
+    const columns = TABLES.get(name).colunas.map(col => col.nome === 'EMPRESA' ? '-1::integer AS empresa' : col.nome === 'PDV' ? '0::integer AS pdv' : quote(col.nome.toLowerCase()));
+    return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM erp_operacional.${target})`;
+  }
   if (edits.carradas && name === 'GEORGE_CARRADA') return 'george_carrada AS NOT MATERIALIZED (SELECT codigo,data,motorista,km_final,km_inicial,tipo,analisado FROM erp_operacional.carradas_operacionais)';
   if (edits.carradas && name === 'GEORGE_CARRADA_PEDIDOS') return 'george_carrada_pedidos AS NOT MATERIALIZED (SELECT codigo,numero,qtde_volume,codigo_carrada,observacao,empresa,saida,pdv,entrega,obs_entrega FROM erp_operacional.carradas_pedidos_operacionais)';
   if (!ALLOWED.has(name) || !/^fbw_[0-9a-f]{16}$/.test(schema || '')) throw unavailable('SCHEMA_LEITURA_INVALIDO');
@@ -189,8 +195,8 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
       const schema = await metadata(client, inspected.tables);
       let edits = {};
-      if (inspected.tables.some(name => ['ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS'].includes(name))) {
-        const result = await client.query("SELECT to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas");
+      if (inspected.tables.some(name => ['ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
+        const result = await client.query("SELECT to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
       }
       const prepared = prepare(sql, params, schema, edits);
