@@ -38,4 +38,32 @@ async function salvar(codigo,payload){
  return id;
  });
 }
-module.exports={preparar,salvar};
+async function exigirCarrada(c,id){
+ const r=await c.query('SELECT codigo FROM '+C+' WHERE codigo='+p+'1 FOR UPDATE',[id]);
+ if(!r.rowCount)throw new Error('Carrada não encontrada.');
+}
+async function adicionar(codigo,payload){
+ const id=validarId(codigo);
+ return transacao(async c=>{await exigirCarrada(c,id);await vincular(c,id,payload.numero);return id;});
+}
+async function mover(origem,destino,numero){
+ const a=validarId(origem),b=validarId(destino),n=String(numero??'').trim();
+ if(a===b||!n)throw new Error('Destino ou pedido inválido.');
+ return transacao(async c=>{
+ await exigirCarrada(c,a);await exigirCarrada(c,b);
+ const rows=await c.query('SELECT codigo,codigo_carrada FROM '+V+' WHERE trim(numero)='+p+'1 FOR UPDATE',[n]);
+ if(rows.rowCount!==1||rows.rows[0].codigo_carrada!==a)throw new Error('Vínculo inexistente ou ambíguo.');
+ await c.query('UPDATE '+V+' SET codigo_carrada='+p+'1 WHERE codigo='+p+'2',[b,rows.rows[0].codigo]);
+ return {origem:a,destino:b,numero:n};
+ });
+}
+async function remover(codigo,numero){
+ const id=validarId(codigo),n=String(numero??'').trim();if(!n)throw new Error('Pedido inválido.');
+ return transacao(async c=>{await exigirCarrada(c,id);const r=await c.query('DELETE FROM '+V+' WHERE codigo_carrada='+p+'1 AND trim(numero)='+p+'2 RETURNING codigo',[id,n]);if(r.rowCount!==1)throw new Error('Vínculo inexistente ou ambíguo.');return id;});
+}
+async function excluir(codigo){
+ const id=validarId(codigo);
+ return transacao(async c=>{await exigirCarrada(c,id);await c.query('DELETE FROM '+V+' WHERE codigo_carrada='+p+'1',[id]);await c.query('DELETE FROM '+C+' WHERE codigo='+p+'1',[id]);return id;});
+}
+module.exports={preparar,salvar,adicionar,mover,remover,excluir};
+
