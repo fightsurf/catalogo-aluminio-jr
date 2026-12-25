@@ -221,8 +221,14 @@ async function inserirPedidoPostgres(payload) {
   try { preparado=await prepararPayloadLegado(payload); } catch(e){e.pedidoNaoGravado=true;throw e;}
   const resultado=await require('../../pedidos/pedidos-escrita.service').inserir(preparado,{valorEmbutido:payload?.valorEmbutido??null});
   const pedido={...resultado.pedido,numero:String(resultado.pedido.numero).padStart(7,'0'),valorEmbutido:resultado.valorEmbutido};
-  const carradaVinculada=preparado.carrada_codigo==null?null:{sucesso:true,codigo:preparado.carrada_codigo};
-  return {success:true,pedido,carradaVinculada};
+  const carradaVinculada=resultado.carradaVinculada;
+  const resposta={success:true,pedido,carradaVinculada};
+  if(payload?.aviso_whatsapp_carrada===true){
+    resposta.avisoWhatsappCarrada=carradaVinculada?.sucesso===true
+      ? await notificarEntradaCarrada({favorecido:preparado.favorecido,numeroPedido:pedido.numero,carrada:carradaVinculada})
+      : {status:'nao_enviado',motivo:'carrada_nao_vinculada'};
+  }
+  return resposta;
 }
 module.exports = {
   inserirPedido
