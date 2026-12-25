@@ -137,7 +137,7 @@ async function calcularVolumesPedido(req, res) {
       });
     }
 
-    const data = await pedidosLegadoService.calcularESalvarVolumesPedido(idMestre);
+    const data = await pedidosLegadoService.calcularESalvarVolumesPedido(idMestre, req.body || {});
 
     return res.json({
       success: true,
