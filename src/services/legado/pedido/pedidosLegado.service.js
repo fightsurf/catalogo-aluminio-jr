@@ -354,6 +354,14 @@ async function buscarItensPedido(idMestre) {
         }))
       : []
   };
+  // Comparação paralela: não troca a fonte enquanto houver diferenças.
+  if (process.env.PEDIDOS_V2_AUDITORIA === '1') {
+    try {
+      const novo = await require('../../pedidos/pedidos-v2-leitura.service').consultarItensLegado(idMestre);
+      const chave = itens => itens.map(i => JSON.stringify([Number(i.saidaItem),Number(i.item),Number(i.quantidade),Number(i.preco),Number(i.subtotal)])).sort().join('|');
+      console.log('[pedidos-v2-comparacao]', novo && chave(novo.itens) === chave(resultado.itens) ? 'igual' : 'divergente');
+    } catch (_) { console.warn('[pedidos-v2-comparacao] falha'); }
+  }
   resultado.valorEmbutido = await valorEmbutidoService.obterValorEmbutido(idMestre, resultado.itens);
   return resultado;
 }
