@@ -3,7 +3,7 @@ const pool=require('../../../db/connection');
 const p=String.fromCharCode(36);
 const H='erp_operacional.pedidos_v2', I='erp_operacional.pedidos_itens_v2';
 // Serviço interno: não ativa a migração nem expõe rota até os testes de integração.
-async function inserir(payload, {testeReversao=false}={}){
+async function inserir(payload, {testeReversao=false,valorEmbutido=null}={}){
  const data=String(payload.data??'');
  const favorecido=Number(payload.favorecido),vendedor=Number(payload.vendedor);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isInteger(favorecido)||favorecido<=0||!Number.isInteger(vendedor)||vendedor<=0)throw new Error('Dados do pedido inválidos.');
@@ -19,6 +19,7 @@ async function inserir(payload, {testeReversao=false}={}){
  if(payload.total!=null&&Math.abs(Number(payload.total)-total)>0.01)throw new Error('Total divergente.');
  const carrada=payload.carrada_codigo==null?null:Number(payload.carrada_codigo);
  if(carrada!==null&&(!Number.isSafeInteger(carrada)||carrada<=0||!Number.isInteger(volumes)))throw new Error('Carrada ou volumes inválidos.');
+ const valorNormalizado=valorEmbutido==null?null:require('../legado/pedido/valor-embutido.service').normalizarValorEmbutido(valorEmbutido,itens);
  const c=await pool.connect();
  try{
  await c.query('BEGIN');
@@ -51,8 +52,12 @@ async function inserir(payload, {testeReversao=false}={}){
  const codigo=(await c.query('SELECT COALESCE(max(codigo),0)+1 AS codigo FROM erp_operacional.carradas_pedidos_v2')).rows[0].codigo;
  await c.query('INSERT INTO erp_operacional.carradas_pedidos_v2 (codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES ('+[1,2,3,4,5].map(k=>p+k).join(',')+')',[codigo,carrada,numero,volumes,'direto']);
  }
+ if(valorNormalizado){
+ await c.query('CREATE TABLE IF NOT EXISTS erp_operacional.pedido_valor_embutido_v2 (numero_pedido integer PRIMARY KEY REFERENCES erp_operacional.pedidos_v2(numero_pedido), valor_embutido jsonb NOT NULL, atualizado_em timestamptz NOT NULL DEFAULT now())');
+ await c.query('INSERT INTO erp_operacional.pedido_valor_embutido_v2(numero_pedido,valor_embutido) VALUES ('+p+'1,'+p+'2::jsonb)',[numero,JSON.stringify(valorNormalizado)]);
+ }
  await c.query(testeReversao?'ROLLBACK':'COMMIT');
- return {testeReversao,pedido:{numero,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
+ return {testeReversao,valorEmbutido:valorNormalizado,pedido:{numero,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
 module.exports={inserir};
