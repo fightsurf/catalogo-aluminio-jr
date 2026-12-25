@@ -1,7 +1,7 @@
 'use strict';
 const pool=require('../../../db/connection');
 const p=String.fromCharCode(36);
-const H='erp_operacional.saidas_operacionais', I='erp_operacional.saidasitens_operacionais';
+const H='erp_operacional.pedidos_v2', I='erp_operacional.pedidos_itens_v2';
 // Serviço interno: não ativa a migração nem expõe rota até os testes de integração.
 async function inserir(payload){
  const data=String(payload.data??'');
@@ -26,21 +26,24 @@ async function inserir(payload){
  if(cliente.rowCount!==1)throw new Error('Cliente inválido.');
  const vend=await c.query('SELECT id FROM public.vendedores WHERE id='+p+'1 AND ativo=true',[vendedor]);
  if(vend.rowCount!==1)throw new Error('Vendedor inválido.');
- const ids=await c.query("SELECT COALESCE(max(saida),0)+1 AS saida, COALESCE(max(CASE WHEN trim(numero) ~ '^[0-9]{7}$' AND tipopadrao=1 THEN trim(numero)::integer END),0)+1 AS numero FROM "+H);
- const saida=ids.rows[0].saida,numero=String(ids.rows[0].numero).padStart(7,'0');
- if(numero.length!==7)throw new Error('Sequência de pedidos esgotada.');
- const duplicado=await c.query('SELECT 1 FROM '+H+' WHERE trim(numero)='+p+'1',[numero]);
- if(duplicado.rowCount)throw new Error('Número de pedido já existente.');
- const cols=['saida','numero','data','favorecido','vendedor','obs','volumes','total','totalitens','totalprodutos','situacao','tipopadrao'];
- await c.query('INSERT INTO '+H+' ('+cols.join(',')+') VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+')',[saida,numero,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1]);
+ // Sequência comercial independente dos números históricos.
+ await c.query('CREATE TABLE IF NOT EXISTS erp_operacional.sequencia_pedido_comercial (id integer PRIMARY KEY CHECK(id=1), ultimo integer NOT NULL)');
+ await c.query('INSERT INTO erp_operacional.sequencia_pedido_comercial VALUES (1,20215) ON CONFLICT DO NOTHING');
+ const ids=await c.query('UPDATE erp_operacional.sequencia_pedido_comercial SET ultimo=ultimo+1 WHERE id=1 RETURNING ultimo');
+ const numero=ids.rows[0].ultimo;
+ if(numero>9999999)throw new Error('Sequência de pedidos esgotada.');
+ const duplicado=await c.query('SELECT 1 FROM '+H+' WHERE numero_pedido='+p+'1',[numero]);
+ if(duplicado.rowCount)throw new Error('Número de pedido já existente; revisar sequência.');
+ const cols=['numero_pedido','data','favorecido','vendedor','obs','volumes','total','totalitens','totalprodutos','situacao','tipopadrao'];
+ await c.query('INSERT INTO '+H+' ('+cols.join(',')+') VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+')',[numero,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1]);
  for(const i of itens){
  const existe=await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."ITENS" WHERE "ITEM"='+p+'1',[i.item]);
  if(existe.rowCount!==1)throw new Error('Produto inexistente.');
- const cols=['saida','saidaitem','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao'];
- await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[saida,i.sequencia,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N']);
+ const cols=['numero_pedido','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao'];
+ await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[numero,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N']);
  }
  await c.query('COMMIT');
- return {pedido:{saida,numero,data,favorecido,vendedor,total,volumes,itens}};
+ return {pedido:{numero,data,favorecido,vendedor,total,volumes,itens}};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
 module.exports={inserir};
