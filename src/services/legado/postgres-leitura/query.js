@@ -111,7 +111,7 @@ function inspect(sql, params) {
   return { sql: prepared, tables: [...tables] };
 }
 
-function favorecidosProjection() {
+function favorecidosProjection(edits = {}) {
   // O importador comprovou a codificação Latin-1 reversível. A projeção dos
   // clientes é usada para os campos já normalizados; demais tipos continuam
   // preservados. Nada de SELECT dados ou senha/documentos no resultado.
@@ -127,8 +127,14 @@ function favorecidosProjection() {
     const original = `(o.dados->>'${name}')::${type}`;
     fields.push(`${native ? `CASE WHEN c.id IS NOT NULL THEN c.${native} ELSE ${original} END` : original} AS ${name.toLowerCase()}`);
   }
-  return `favorecidos AS NOT MATERIALIZED (SELECT ${fields.join(', ')} FROM erp_legado.favorecidos_origem o
-    FULL JOIN public.clientes c ON c.favorecido_firebird = o.favorecido)`;
+  const base = `SELECT ${fields.join(', ')} FROM erp_legado.favorecidos_origem o
+    FULL JOIN public.clientes c ON c.favorecido_firebird = o.favorecido`;
+  if (!edits.vendedores) return `favorecidos AS NOT MATERIALIZED (${base})`;
+  const columns = ['favorecido', ...TEXT_FIELDS.map(n=>n.toLowerCase()), ...Object.keys(NUMBER_FIELDS).map(n=>n.toLowerCase())];
+  const native = {favorecido:'v.id',nome:'v.nome',codigo:'v.codigo',comissao:'v.comissao',desativado:"CASE WHEN v.ativo THEN 'N' ELSE 'S' END",isvendedor:"'S'"};
+  const projection = columns.map(n=>`${native[n] || 'b.'+n} AS ${n}`).join(', ');
+  return `favorecidos AS NOT MATERIALIZED (SELECT ${columns.map(n=>'b.'+n).join(', ')} FROM (${base}) b WHERE NOT EXISTS (SELECT 1 FROM public.vendedores v WHERE v.id=b.favorecido)
+    UNION ALL SELECT ${projection} FROM public.vendedores v LEFT JOIN (${base}) b ON b.favorecido=v.id)`;
 }
 
 function tableProjection(name, schema, edits = {}) {
@@ -158,7 +164,7 @@ function tableProjection(name, schema, edits = {}) {
 function prepare(sql, params, schema, edits = {}) {
   const inspected = inspect(sql, params);
   const ctes = inspected.tables.map(name => name === 'FAVORECIDOS'
-    ? favorecidosProjection() : tableProjection(name, schema, edits));
+    ? favorecidosProjection(edits) : tableProjection(name, schema, edits));
   const original = inspected.sql.trim();
   const text = /^WITH\b/i.test(original)
     ? `WITH ${ctes.join(', ')}, ${original.replace(/^WITH\s+/i, '')}`
@@ -195,8 +201,8 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
       const schema = await metadata(client, inspected.tables);
       let edits = {};
-      if (inspected.tables.some(name => ['ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
-        const result = await client.query("SELECT to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
+      if (inspected.tables.some(name => ['FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
+        const result = await client.query("SELECT to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
       }
       const prepared = prepare(sql, params, schema, edits);
