@@ -910,6 +910,7 @@
     let cacheProdutosImportacao = null;
     let importandoRelatorio = false;
     let copiaEmAndamento = false;
+    let requisicaoCopiaNativa = null;
     let copiaRelatorioEmAndamento = false;
     let pedidoAguardandoCopiaRelatorio = null;
     let particaoEmAndamento = false;
@@ -2565,10 +2566,16 @@
         btnFecharCopia.disabled = true;
         btnConfirmarCopia.textContent = 'Criando...';
 
+        if(pedidoCarregado.origemPostgresV2){
+          const contexto=JSON.stringify([pedidoCarregado.idMestre,pedidoCarregado.versao,codigoCarrada]);
+          if(requisicaoCopiaNativa?.contexto!==contexto){
+            requisicaoCopiaNativa={contexto,id:crypto.randomUUID()};
+          }
+        }
         const json = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/copiar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ codigoCarrada, ...(pedidoCarregado.origemPostgresV2 ? {versao:pedidoCarregado.versao} : {}) })
+          body: JSON.stringify({ codigoCarrada, ...(pedidoCarregado.origemPostgresV2 ? {versao:pedidoCarregado.versao,requisicaoId:requisicaoCopiaNativa.id} : {}) })
         });
 
         const novo = json?.data?.pedidoNovo;
@@ -2576,6 +2583,7 @@
           throw new Error('A API não retornou o novo pedido copiado.');
         }
 
+        requisicaoCopiaNativa = null;
         pedidoCarregado = novo;
         calculoVolumesItens = [];
         pedidosEncontrados = [pedidoOrigemVisual, novo];
@@ -2599,15 +2607,18 @@
         }
 
         try {
+          if(json?.data?.reutilizada===true) mensagens.push('Cópia já confirmada anteriormente; nenhum pedido ou aviso duplicado.');
+          else {
           await enviarWhatsappCarradaAutomatico(novo);
           mensagens.push(`Aviso de carrada enviado pelo WhatsApp para ${novo?.cliente?.nome || 'o cliente'}.`);
+          }
         } catch (error) {
           mensagens.push(`Pedido copiado, mas o aviso de carrada no WhatsApp falhou: ${error.message}`);
         }
 
         setMensagem(mensagens.join(' '));
       } catch (error) {
-        setMensagem(error.message || 'Erro ao copiar o pedido.', true);
+        setMensagem(pedidoCarregado?.origemPostgresV2 && !error.respostaDefinitiva ? 'Resultado da cópia não confirmado. Repita somente para a mesma carrada para recuperar a operação, ou consulte os pedidos antes de iniciar outra cópia.' : error.message || 'Erro ao copiar o pedido.', true);
       } finally {
         copiaEmAndamento = false;
         btnConfirmarCopia.disabled = false;
