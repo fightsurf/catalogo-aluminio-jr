@@ -688,7 +688,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
       // Teste PostgreSQL independente da ponte Firebird; todas as gravações são revertidas.
-      require('./src/services/pedidos/pagamentos-v2-escrita.service').testarCiclo(20215)
+      require('./src/services/pedidos/pagamentos-v2-escrita.service').prepararSequencia()
+        .then(() => require('./src/services/pedidos/pagamentos-v2-escrita.service').testarCiclo(20215))
         .then(resultado => console.log('[pagamentos-v2-ciclo]', JSON.stringify(resultado)))
         .catch(err => console.error('[pagamentos-v2-ciclo] falhou', err.code || 'ERRO', err.message));
     });
