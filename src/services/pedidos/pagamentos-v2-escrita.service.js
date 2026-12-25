@@ -22,4 +22,24 @@ async function inserir(payload,{testeReversao=false}={}){
  return {testeReversao,pagamento:resultado.rows[0]};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
-module.exports={inserir};
+async function alterar(codigo,payload,{excluir=false,testeReversao=false}={}){
+ const id=Number(codigo),numero=Number(payload.numero_pedido);
+ if(!Number.isInteger(id)||id<=0||!Number.isInteger(numero)||numero===0)throw new Error('Identificação inválida.');
+ const d=excluir?null:validar(payload),c=await pool.connect();
+ try{
+ await c.query('BEGIN');
+ await c.query('SELECT pg_advisory_xact_lock(78219406)');
+ await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+ const anterior=await c.query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE codigo=$1 AND numero_pedido=$2 FOR UPDATE',[id,numero]);
+ if(anterior.rowCount!==1)throw new Error('Pagamento não encontrado no pedido.');
+ // Por enquanto somente registros novos, sem dependências históricas ou cheques.
+ const p=anterior.rows[0];
+ if(p.condicao!=='V'||(!excluir&&d.condicao!=='V'))throw new Error('Alteração de cheque ainda não integrada.');
+ const bloqueio=await c.query(`SELECT EXISTS(SELECT 1 FROM public.prestacao_pagamentos WHERE origem_pagamento_codigo=$1 UNION ALL SELECT 1 FROM public.prestacao_pagamento_origens WHERE origem_pagamento_codigo=$1 UNION ALL SELECT 1 FROM public.cliente_credito_lancamentos WHERE origem_tipo='GEORGE_VENDAS_PGTO' AND origem_id::text=$1::text UNION ALL SELECT 1 FROM fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO" WHERE "CODIGO"=$1) AS bloqueado`,[id]);
+ if(bloqueio.rows[0].bloqueado)throw new Error('Pagamento histórico ou vinculado: alteração bloqueada até integração completa.');
+ const resultado=excluir?await c.query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=$1 RETURNING *',[id]):await c.query('UPDATE erp_operacional.pagamentos_v2 SET valor=$2,data_pgto=$3,observacao=$4 WHERE codigo=$1 RETURNING *',[id,d.valor,d.data,d.observacao]);
+ await c.query(testeReversao?'ROLLBACK':'COMMIT');
+ return {testeReversao,pagamento:resultado.rows[0]};
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+module.exports={inserir,alterar};
