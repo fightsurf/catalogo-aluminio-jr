@@ -1,4 +1,6 @@
 const produtoService = require('../../produto/produto.service');
+const consultas = require('../postgres-leitura/itens.service');
+const { assertReadOnly } = require('../postgres-leitura/dispatcher');
 
 function limparTexto(valor) {
   if (typeof valor !== 'string') {
@@ -125,18 +127,10 @@ function mapearItem(item) {
 }
 
 async function listarItens(filtros = {}) {
-  const response = await fetch(montarUrlItens(filtros), {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json'
-    }
-  });
-
-  const parsed = await lerJson(response);
-  const dados = Array.isArray(parsed?.dados) ? parsed.dados.map(mapearItem) : [];
+  const dados = (await consultas.listarItens(filtros)).map(mapearItem);
 
   return {
-    total: parsed?.total ?? dados.length,
+    total: dados.length,
     dados
   };
 }
@@ -144,21 +138,13 @@ async function listarItens(filtros = {}) {
 async function buscarItem(item) {
   const itemNormalizado = normalizarInteiroPositivo(item, 'ITEM do legado inválido.');
 
-  const response = await fetch(`${baseUrlLegado()}/api/itens/${encodeURIComponent(itemNormalizado)}`, {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json'
-    }
-  });
-
-  const parsed = await lerJson(response);
-
   return {
-    dado: mapearItem(parsed?.dado || {})
+    dado: mapearItem(await consultas.buscarItem(itemNormalizado))
   };
 }
 
 async function atualizarDescricaoItem({ item, descricao }) {
+  assertReadOnly('PUT', '/api/itens');
   const itemNormalizado = normalizarInteiroPositivo(item, 'ITEM do legado inválido.');
 
   const response = await fetch(`${baseUrlLegado()}/api/itens/${encodeURIComponent(itemNormalizado)}/descricao`, {
@@ -179,6 +165,7 @@ async function atualizarDescricaoItem({ item, descricao }) {
 }
 
 async function atualizarPrecoItem({ item, preco }) {
+  assertReadOnly('PUT', '/api/itens');
   const itemNormalizado = normalizarInteiroPositivo(item, 'ITEM do legado inválido.');
 
   const response = await fetch(`${baseUrlLegado()}/api/itens/${encodeURIComponent(itemNormalizado)}/preco`, {
@@ -199,6 +186,7 @@ async function atualizarPrecoItem({ item, preco }) {
 }
 
 async function sincronizarDescricaoProduto({ produtoId, item }) {
+  assertReadOnly('PUT', '/api/itens');
   const produto = await produtoService.buscar(produtoId);
 
   if (!limparTexto(produto?.nome)) {

@@ -10,7 +10,7 @@ function missing(value, message) {
 }
 function assertReadOnly(method, path) {
   if (['GET', 'HEAD'].includes(method)) return;
-  if (/^\/api\/(?:clientes|vendedores|carradas|pagamentos|pedidos-insercao(?:-v2)?|legado\/pedidos|cheques\/encaminhamentos)(?:\/|$)/.test(path)) {
+  if (/^\/api\/(?:clientes|vendedores|funcionarios|itens|carradas|pagamentos|pedidos-insercao(?:-v2)?|legado\/pedidos|cheques\/encaminhamentos)(?:\/|$)/.test(path)) {
     throw Object.assign(new Error('Gravações no Firebird estão suspensas durante a migração. As consultas continuam disponíveis no PostgreSQL.'),
       { status: 409, statusCode: 409, code: 'FIREBIRD_SOMENTE_LEITURA', pedidoNaoGravado: true });
   }
@@ -27,8 +27,22 @@ function createDispatcher({ services = {} } = {}) {
     if (verb === 'POST' && path === '/api/mala-direta/compradores-carradas') {
       return { dados: await service('mala-direta').compradoresCarradas(body.codigos) };
     }
+    if (verb === 'POST' && path === '/api/vendas/termometro-vendas/painel-carradas') {
+      return { dados: await service('termometro-vendas').carregarPainelCarradas(body) };
+    }
     assertReadOnly(verb, path);
     if (verb !== 'GET') return undefined;
+
+    if (path === '/api/itens') return list(await service('itens').listarItens(filters));
+    if ((match = path.match(/^\/api\/itens\/([^/]+)$/))) return { dado: await service('itens').buscarItem(decodeURIComponent(match[1])) };
+    if (path === '/api/funcionarios') return service('funcionarios').listar(filters);
+    if ((match = path.match(/^\/api\/funcionarios\/([^/]+)$/))) {
+      return missing(await service('funcionarios').buscarPorId(decodeURIComponent(match[1])), 'Funcionário não encontrado.');
+    }
+    if (path === '/api/custos/salarios') return { success: true, data: await service('custos').listarUltimosSalarios() };
+    if (path === '/api/fechamento-mensal/itens-vendidos') return { dados: await service('fechamento-mensal').itensVendidosPorMes(filters) };
+    if (path === '/api/vendas/termometro-vendas/itens-mes') return { dados: await service('termometro-vendas').carregarVendasMensaisPorItem(filters) };
+    if (path === '/api/vendas/termometro-vendas/historico-item') return { dados: await service('termometro-vendas').carregarHistoricoItem(filters) };
 
     if (path === '/api/clientes') {
       const dados = await (services.clientes || require('../clientes/clientes.service')).listarClientes(filters);

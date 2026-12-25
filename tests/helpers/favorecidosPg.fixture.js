@@ -18,7 +18,8 @@ const envelope = value => value == null ? null : {
   base64: Buffer.from(value, 'latin1').toString('base64')
 };
 
-async function createFixture() {
+async function createFixture({ tables: extraTables = [] } = {}) {
+  const fixtureTables = [...new Set([...TABLES, ...extraTables])];
   // Real PostgreSQL engine, entirely in memory. Never opens the production pool.
   const pg = new PGlite();
   const { rows: [{ today }] } = await pg.query("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'America/Fortaleza', 'YYYY-MM-DD') AS today");
@@ -45,7 +46,7 @@ async function createFixture() {
           FROM generate_series(0, length(bytes) - 1) AS positions(pos)), '')
         ELSE pg_catalog.convert_from(bytes, encoding::name) END
     $fixture$`);
-  for (const name of TABLES) {
+  for (const name of fixtureTables) {
     const definition = contract.tabelas.find(table => table.nome === name);
     assert.ok(definition, `Missing migration contract for ${name}`);
     const columns = definition.colunas.map(column => `${quote(column.nome)} ${column.tipo_pg}`).join(', ');
@@ -121,7 +122,7 @@ async function createFixture() {
   await insert('GEORGE_CHEQUES_ENCAMINHA', { CODIGO: 60, DATA: today, FAVORECIDO: 302, DESCRICAO: 'Repasse Ç' });
   await insert('GEORGE_CHEQUES_ESCOLHA', { CODIGO: 70, CARRADA_PEDIDOS_PGTO_COD: 901, CHEQUE_ENCAMINHA_COD: 60 });
   const tableStates = [];
-  for (const name of TABLES) {
+  for (const name of fixtureTables) {
     const { rows: [{ total }] } = await pg.query(`SELECT COUNT(*)::integer AS total FROM ${SCHEMA}.${quote(name)}`);
     tableStates.push({ nome: name, total, copied: total, verified: total, status: 'concluido' });
   }
