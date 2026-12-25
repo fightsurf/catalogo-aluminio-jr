@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { AUTHORISED_WAIVER, copyTarget, waiverFor, pendingWaiver } = require('./waiver');
 const FIRST_LOT = 'firebird-lote1-60f75b9b8b929254fe3901eb6ab20533bcd49608fb0068928fedf825a862e7ee';
 const FIRST_HASH = FIRST_LOT.slice('firebird-lote1-'.length);
 const PAGE_SIZE = 50;
@@ -18,6 +19,8 @@ const MESSAGES = {
   SOURCE_SCHEMA_CHANGED: 'A estrutura do Firebird mudou em relação à lista aprovada. É necessário conferir a mudança antes de continuar.',
   SOURCE_IDENTITY_CHANGED: 'A origem mudou durante a migração. A cópia foi interrompida para evitar misturar bancos diferentes.',
   SOURCE_FLOAT_NONFINITE_UNSUPPORTED: 'Foi encontrado um valor numérico que a conexão atual não consegue transportar com fidelidade. A execução parou para revisão.',
+  DISPENSA_INVALIDA: 'O registro da dispensa autorizada não confere. A execução parou e os dados salvos foram mantidos.',
+  DISPENSA_CHECKPOINT_DIVERGENTE: 'O progresso salvo não corresponde à dispensa autorizada. A execução parou e os dados salvos foram mantidos.',
   PRIMEIRO_LOTE_DIVERGENTE: 'O arquivo do primeiro lote já importado não confere com o lote aprovado. A execução parou para revisão.',
   CONTAGEM_DIVERGENTE: 'A quantidade de registros mudou ou a resposta veio incompleta. A execução parou para preservar a conferência.',
   CHECKPOINT_DIVERGENTE: 'A sequência dos lotes salvos não conferiu. A execução parou para revisão; o progresso foi mantido.',
@@ -86,19 +89,32 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
     if (state.phase === 'preflight_counts') current = tables[state.preflightIndex || 0];
     const status = job.pauseRequested && !['pausado', 'concluido', 'erro'].includes(job.status) ? 'pausando' : job.status;
     const error = job.error ? safeError(job.error) : null;
+    const waived = all.reduce((sum, row) => sum + BigInt(waiverFor(job, row)?.skippedRows || 0), 0n);
+    const totalsKnown = all.length === tables.length && all.every(t => t.total != null);
     return { id: job.id, versao: job.version, status,
       retomada_automatica: status === 'erro' && job.pauseRequested === false &&
         ['PONTE_INDISPONIVEL', 'PONTE_TEMPO_ESGOTADO'].includes(error?.codigo),
       etapa: phases[state.phase] || 'preflight', tabela_atual: current?.nome || null,
       total_tabelas: tables.length, tabelas_concluidas: all.filter(t => t.status === 'concluido').length,
       linhas_copiadas: all.reduce((sum, t) => sum + BigInt(t.copied || 0), 0n).toString(),
-      linhas_totais: all.length === tables.length && all.every(t => t.total != null) ? all.reduce((sum, t) => sum + BigInt(t.total), 0n).toString() : null,
+      linhas_totais: totalsKnown ? all.reduce((sum, t) => sum + BigInt(t.total), 0n).toString() : null,
+      linhas_a_copiar: totalsKnown ? all.reduce((sum, t) => sum + BigInt(copyTarget(job, t)), 0n).toString() : null,
+      linhas_dispensadas: waived.toString(),
+      concluido_com_dispensa: status === 'concluido' && waived > 0n,
+      dispensa_autorizada_pendente: pendingWaiver(job) ? {
+        tabela: AUTHORISED_WAIVER.tableName,
+        linhas_preservadas: String(AUTHORISED_WAIVER.retainedRows),
+        linhas_dispensadas: String(AUTHORISED_WAIVER.skippedRows),
+        proxima_tabela: AUTHORISED_WAIVER.nextTableName,
+      } : null,
       erro: status === 'pausado' && error?.codigo === 'PAUSA_SOLICITADA' ? null : error,
       iniciado_em: job.createdAt || job.iniciado_em, atualizado_em: job.updatedAt || job.atualizado_em,
       tabelas: tables.map(t => {
         const row = all.find(s => s.nome === t.nome) || {};
         return { nome: t.nome, status: row.status || 'pendente', linhas_total: row.total ?? null,
-          linhas_copiadas: String(row.copied || 0), linhas_verificadas: String(row.verified || 0) };
+          linhas_copiadas: String(row.copied || 0), linhas_verificadas: String(row.verified || 0),
+          linhas_a_copiar: row.total == null ? null : String(copyTarget(job, row)),
+          linhas_dispensadas: String(waiverFor(job, row)?.skippedRows || 0) };
       }) };
   }
   async function status() { return { ok: true, escopo: scope(), job: publicJob(await store.status()) }; }
@@ -148,16 +164,17 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
       if (!table) return store.save(job, { state: { ...state, phase: 'verify', verifyTableIndex: 0, verifyOffset: 0 }, status: 'verificando' });
       const progress = job.tables.find(t => t.nome === table.nome);
       const total = count(progress.total);
+      const target = count(copyTarget(job, progress));
       const offset = count(state.offset || 0);
-      if (offset > total || offset !== count(progress.copied)) fail('CONTAGEM_DIVERGENTE');
-      if (offset === total) {
+      if (offset > target || offset !== count(progress.copied)) fail('CONTAGEM_DIVERGENTE');
+      if (offset === target) {
         if (count(await source.count(table)) !== total) fail('CONTAGEM_DIVERGENTE');
         await store.verifyTable(job, table);
         return store.save(job, { tables: withTable(job, table.nome, { status: 'copiado' }),
           state: { ...state, tableIndex: (state.tableIndex || 0) + 1, offset: 0 } });
       }
-      const page = await source.readPage(table, { offset, limit: PAGE_SIZE });
-      const expected = Math.min(PAGE_SIZE, total - offset);
+      const expected = Math.min(PAGE_SIZE, target - offset);
+      const page = await source.readPage(table, { offset, limit: expected });
       if (page.offset !== offset || page.rows.length !== expected || page.nextOffset !== offset + expected) fail('CONTAGEM_DIVERGENTE');
       return store.writePage(job, table, offset, page.rows);
     }
@@ -166,19 +183,20 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
       if (!table) return store.save(job, { state: { ...state, phase: 'final' } });
       const progress = job.tables.find(t => t.nome === table.nome);
       const total = count(progress.total);
+      const target = count(copyTarget(job, progress));
       const offset = count(state.verifyOffset || 0);
-      if (offset > total || count(progress.copied) !== total) fail('CONTAGEM_DIVERGENTE');
-      if (offset === total) {
+      if (offset > target || count(progress.copied) !== target) fail('CONTAGEM_DIVERGENTE');
+      if (offset === target) {
         await source.guard();
         if (count(await source.count(table)) !== total) fail('CONTAGEM_DIVERGENTE');
         await store.verifyTable(job, table);
-        return store.save(job, { tables: withTable(job, table.nome, { status: 'concluido', verified: total }),
+        return store.save(job, { tables: withTable(job, table.nome, { status: 'concluido', verified: target }),
           state: { ...state, verifyTableIndex: (state.verifyTableIndex || 0) + 1, verifyOffset: 0 } });
       }
-      const page = await source.readPage(table, { offset, limit: PAGE_SIZE });
-      const actual = await store.readPage(job, table, offset, PAGE_SIZE);
-      const expected = Math.min(PAGE_SIZE, total - offset);
-      if (page.rows.length !== expected || page.nextOffset !== offset + expected) fail('CONTAGEM_DIVERGENTE');
+      const expected = Math.min(PAGE_SIZE, target - offset);
+      const page = await source.readPage(table, { offset, limit: expected });
+      const actual = await store.readPage(job, table, offset, expected);
+      if (page.offset !== offset || page.rows.length !== expected || page.nextOffset !== offset + expected) fail('CONTAGEM_DIVERGENTE');
       if (JSON.stringify(page.rows) !== JSON.stringify(actual)) fail('CONTEUDO_DIVERGENTE');
       return store.save(job, { tables: withTable(job, table.nome, { status: 'verificando', verified: page.nextOffset }),
         state: { ...state, verifyOffset: page.nextOffset } });
@@ -187,7 +205,8 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
       const final = await source.snapshot();
       if (!sameSnapshot(final, state.sourceSnapshot)) fail('SOURCE_IDENTITY_CHANGED');
       await checkFirstBatch();
-      if (job.tables.length !== tables.length || job.tables.some(t => t.status !== 'concluido' || count(t.verified) !== count(t.total))) fail('CONTAGEM_DIVERGENTE');
+      if (job.tables.length !== tables.length || job.tables.some(t => t.status !== 'concluido' ||
+          count(t.copied) !== count(copyTarget(job, t)) || count(t.verified) !== count(copyTarget(job, t)))) fail('CONTAGEM_DIVERGENTE');
       return store.save(job, { status: 'concluido', error: null,
         state: { ...state, phase: 'complete', finishedAt: new Date(now()).toISOString(), applicationAdapted: false } });
     }
@@ -232,7 +251,7 @@ function createService({ store, source, contract, pool, verifyFirstBatch,
   }
   async function start(user) { await store.start(user); validatedSource = null; schedule(); return status(); }
   async function pause() { await store.pause(); return status(); }
-  async function resume() { await store.resume(); validatedSource = null; schedule(); return status(); }
+  async function resume(user) { await store.resume(user); validatedSource = null; schedule(); return status(); }
   async function resumeAutomatic(request) {
     if (await store.resumeAutomatic(request)) { validatedSource = null; schedule(); }
     return status();

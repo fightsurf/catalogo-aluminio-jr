@@ -104,16 +104,25 @@
       const status = document.createElement('span');
       status.className = 'table-status';
       status.dataset.state = Object.prototype.hasOwnProperty.call(labels, state.status) ? state.status : 'pendente';
-      setText(status, statusLabel(state.status));
+      const waived = integer(state.linhas_dispensadas);
+      const hasWaiver = waived !== null && waived > 0n;
+      setText(status, statusLabel(state.status) + (hasWaiver ? ' com dispensa' : ''));
       const counts = document.createElement('div');
       counts.className = 'table-counts';
       const copied = document.createElement('p');
       const copiedValue = document.createElement('strong');
       setText(copiedValue, formatCount(state.linhas_copiadas, '0'));
-      copied.append(copiedValue, document.createTextNode(' / ' + formatCount(state.linhas_total) + ' copiadas'));
+      copied.append(copiedValue, document.createTextNode(' / ' + formatCount(state.linhas_a_copiar ?? state.linhas_total) + ' copiadas'));
       const verified = document.createElement('p');
       setText(verified, formatCount(state.linhas_verificadas, '0') + ' conferidas');
       counts.append(copied, verified);
+      if (hasWaiver) {
+        const waivedCount = document.createElement('p');
+        setText(waivedCount, formatCount(state.linhas_dispensadas) + ' dispensadas por autorização');
+        const originalCount = document.createElement('p');
+        setText(originalCount, formatCount(state.linhas_total) + ' na origem');
+        counts.append(waivedCount, originalCount);
+      }
       item.append(info, status, counts);
       ui.tables.appendChild(item);
     }
@@ -150,8 +159,22 @@
     const job = data.job;
     const status = job && job.status;
     const automatic = canAutomaticallyResume(job);
+    const pendingWaiver = job && job.dispensa_autorizada_pendente;
+    const waived = job && integer(job.linhas_dispensadas);
+    const hasWaiver = waived !== null && waived !== undefined && waived > 0n;
+    const completedWithWaiver = status === 'concluido' && (hasWaiver || job.concluido_com_dispensa === true);
     ui.complete.hidden = status !== 'concluido';
-    ui.error.hidden = !job || !job.erro;
+    setText(ui.completeTitle, completedWithWaiver ? 'Cópia conferida com dispensa autorizada.' : 'Cópia conferida.');
+    setText(ui.completeDescription, completedWithWaiver ?
+      formatCount(job.linhas_copiadas) + ' registros copiados e conferidos; ' + formatCount(job.linhas_dispensadas) + ' dispensados por autorização. A troca das telas para o PostgreSQL é a próxima etapa.' :
+      'A troca das telas para o PostgreSQL é a próxima etapa.');
+    ui.waiverPending.hidden = !pendingWaiver;
+    if (pendingWaiver) setText(ui.waiverPending,
+      'Dispensa autorizada para ' + pendingWaiver.tabela + '. Ao clicar em Retomar, os ' +
+      formatCount(pendingWaiver.linhas_preservadas) + ' registros já copiados serão preservados, os ' +
+      formatCount(pendingWaiver.linhas_dispensadas) + ' restantes serão dispensados e a cópia seguirá para ' +
+      pendingWaiver.proxima_tabela + '.');
+    ui.error.hidden = !job || !job.erro || Boolean(pendingWaiver);
     ui.error.className = 'notice ' + (automatic ? 'notice-warning' : 'notice-error');
     if (job && job.erro) setText(ui.error, job.erro.mensagem || 'A execução parou. Confira a conexão e tente retomar.');
     if (automatic) setText(ui.error, 'Falha temporária de conexão. O progresso foi salvo; o sistema tentará retomar automaticamente.');
@@ -162,8 +185,8 @@
       setText(ui.step, 'Aguardando o início da migração');
       setText(ui.description, 'Ao iniciar, o sistema confere a conexão, copia as ' + formatCount(scope.pendentes, '44') + ' tabelas restantes e verifica o resultado.');
     } else {
-      setText(ui.status, automatic ? 'Aguardando reconexão' : statusLabel(status));
-      const heading = automatic ? (autoBusy ? 'Consultando a conexão para retomar' : 'Aguardando a conexão com a fábrica') : status === 'concluido' ? 'Todas as tabelas foram conferidas' : status === 'pausado' ? 'A cópia está pausada' : status === 'pausando' ? 'Salvando o progresso antes de pausar' : status === 'erro' ? 'A execução precisa de atenção' : steps[job.etapa] || (status === 'verificando' ? 'Conferindo os dados' : 'Processando a migração');
+      setText(ui.status, pendingWaiver ? 'Aguardando Retomar' : completedWithWaiver ? 'Conferida com dispensa' : automatic ? 'Aguardando reconexão' : statusLabel(status));
+      const heading = pendingWaiver ? 'Pronta para seguir para a próxima tabela' : completedWithWaiver ? 'Migração conferida com dispensa autorizada' : automatic ? (autoBusy ? 'Consultando a conexão para retomar' : 'Aguardando a conexão com a fábrica') : status === 'concluido' ? 'Todas as tabelas foram conferidas' : status === 'pausado' ? 'A cópia está pausada' : status === 'pausando' ? 'Salvando o progresso antes de pausar' : status === 'erro' ? 'A execução precisa de atenção' : steps[job.etapa] || (status === 'verificando' ? 'Conferindo os dados' : 'Processando a migração');
       setText(ui.step, heading);
       const descriptions = {
         concluido: 'A cópia das tabelas aprovadas está no Render. Verificar novamente confere os dados sem repetir a importação.',
@@ -173,7 +196,11 @@
         verificando: 'A conferência compara os dados da origem com os registros salvos no Render.'
       };
       setText(ui.description, descriptions[status] || 'O progresso é salvo por lote. A conferência final começa após a cópia.');
-      if (automatic) {
+      if (pendingWaiver) {
+        setText(ui.description, 'Clique em Retomar para registrar a dispensa já autorizada e continuar. O restante dispensado não ficará pendente para revisão.');
+      } else if (completedWithWaiver) {
+        setText(ui.description, 'Todos os registros previstos para cópia foram conferidos. Os registros dispensados permanecem identificados separadamente. Verificar novamente confere a mesma cópia sem importar os registros dispensados.');
+      } else if (automatic) {
         const seconds = Math.max(1, Math.ceil((autoDueAt - Date.now()) / 1000));
         setText(ui.description, autoBusy ? 'Conferindo o estado salvo antes de continuar. Pausar interrompe as tentativas.' : 'Nova tentativa automática em até ' + (autoDueAt ? seconds : autoDelay / 1000) + ' segundos. Mantenha esta página aberta; Pausar interrompe as tentativas.');
       } else if (eligibleForAutomaticResume(job) && manualPause) {
@@ -181,13 +208,18 @@
       } else if (eligibleForAutomaticResume(job) && autoBlocked && !unauthorized) {
         setText(ui.description, 'A retomada automática foi interrompida por uma falha de autorização. Atualize a página antes de continuar.');
       }
-      let percent = countPercent(job.linhas_copiadas, job.linhas_totais);
+      const copyTarget = job.linhas_a_copiar ?? job.linhas_totais;
+      let percent = countPercent(job.linhas_copiadas, copyTarget);
       if (status === 'concluido') percent = 100;
       if (percent === null) ui.progress.removeAttribute('value');
       else ui.progress.value = percent;
       setText(ui.percent, percent === null ? '—' : numberFormatter.format(percent) + '%');
-      setText(ui.progressLabel, integer(job.linhas_totais) === null ? 'Conferindo o tamanho da migração' : 'Cópia de ' + formatCount(job.linhas_totais) + ' registros');
+      setText(ui.progressLabel, integer(copyTarget) === null ? 'Conferindo o tamanho da migração' : 'Cópia de ' + formatCount(copyTarget) + ' registros');
       setText(ui.copied, formatCount(job.linhas_copiadas, '0'));
+      ui.waivedStat.hidden = !hasWaiver;
+      setText(ui.waived, formatCount(job.linhas_dispensadas, '0'));
+      ui.waiverSummary.hidden = !hasWaiver;
+      if (hasWaiver) setText(ui.waiverSummary, 'Total original: ' + formatCount(job.linhas_totais) + ' registros. Meta de cópia: ' + formatCount(copyTarget) + '; dispensa autorizada: ' + formatCount(job.linhas_dispensadas) + '.');
       setText(ui.verified, formatCount(job.tabelas_concluidas, '0') + ' / ' + formatCount(job.total_tabelas, formatCount(scope.pendentes, '44')));
     }
     setText(ui.updated, 'Consulta atualizada às ' + new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date()) + '.');
@@ -382,8 +414,10 @@
       remaining: byId('remaining-count'), preservedCount: byId('preserved-count'),
       connection: byId('connection-status'), auth: byId('auth-message'), network: byId('network-message'),
       error: byId('job-error'), complete: byId('complete-message'), status: byId('job-status'), step: byId('current-step'),
+      completeTitle: byId('complete-title'), completeDescription: byId('complete-description'), waiverPending: byId('waiver-pending'),
       currentTable: byId('current-table'), progressSection: byId('progress-section'), progress: byId('total-progress'),
       progressLabel: byId('progress-label'), percent: byId('progress-percent'), copied: byId('copied-rows'), verified: byId('verified-tables'),
+      waived: byId('waived-rows'), waivedStat: byId('waived-rows-stat'), waiverSummary: byId('waiver-summary'),
       description: byId('action-description'), start: byId('start-button'), pause: byId('pause-button'), resume: byId('resume-button'), verify: byId('verify-button'),
       updated: byId('last-update'), refresh: byId('refresh-button'), tables: byId('table-list'), tableCount: byId('table-list-count'), filter: byId('table-filter'), empty: byId('tables-empty'),
       preserved: byId('preserved-list'), excluded: byId('excluded-list'), warnings: byId('scope-warnings')
