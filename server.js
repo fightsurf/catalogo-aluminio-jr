@@ -673,6 +673,12 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
           const adaptado=await require('./src/services/pedidos/pedidos-v2-leitura.service').consultarItensLegado(271974);
           if(!adaptado || adaptado.numero_pedido!==20215 || adaptado.itens.length!==1 || adaptado.itens[0].saidaItem==null) throw new Error('Teste adaptador v2 divergente');
           console.log('[pedidos-v2-adaptador] leitura validada');
+          const teste=await require('./src/services/pedidos/pedidos-escrita.service').inserir({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]},{testeReversao:true});
+          if(!teste.testeReversao) throw new Error('Teste sem reversão');
+          const dbTeste=require('./db/connection');
+          const verificado=await dbTeste.query('SELECT (SELECT count(*) FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1) AS pedidos,(SELECT count(*) FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1) AS carradas',[teste.pedido.numero]);
+          if(Object.values(verificado.rows[0]).some(v=>Number(v)!==0))throw new Error('Teste de reversão divergente');
+          console.log('[pedidos-v2-escrita] transação revertida e ausência de registros confirmada');
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
     });
