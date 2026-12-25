@@ -147,7 +147,10 @@ function tableProjection(name, schema, edits = {}) {
     return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
   }
   if (edits.v2 && name === 'GEORGE_CARRADA_PEDIDOS') {
-    return "george_carrada_pedidos AS NOT MATERIALIZED (SELECT v.codigo,COALESCE(m.numero_original,h.numero) AS numero,v.qtde_volume,v.codigo_carrada,v.observacao,COALESCE(m.empresa_origem,-1) AS empresa,COALESCE(m.saida_origem,h.saida_compat) AS saida,COALESCE(m.pdv_origem,0) AS pdv,convert_from(v.entrega,'LATIN1') AS entrega,v.obs_entrega FROM erp_operacional.carradas_pedidos_v2 v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)";
+    // Vínculos históricos podem ter sido reconciliados pelo número comercial.
+    // O contrato legado preserva as chaves exatas da linha original, inclusive nulos.
+    if(!/^fbw_[0-9a-f]{16}$/.test(schema||''))throw unavailable('SCHEMA_LEITURA_INVALIDO');
+    return `george_carrada_pedidos AS NOT MATERIALIZED (SELECT v.codigo,CASE WHEN src."CODIGO" IS NOT NULL THEN convert_from(src."NUMERO", 'LATIN1') ELSE COALESCE(m.numero_original,h.numero) END AS numero,v.qtde_volume,v.codigo_carrada,v.observacao,CASE WHEN src."CODIGO" IS NOT NULL THEN src."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN src."CODIGO" IS NOT NULL THEN src."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN src."CODIGO" IS NOT NULL THEN src."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv,convert_from(v.entrega,'LATIN1') AS entrega,v.obs_entrega FROM erp_operacional.carradas_pedidos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_CARRADA_PEDIDOS" src ON src."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
   }
   if (edits.v2 && ['SAIDAS','SAIDASITENS'].includes(name)) {
     const header=name==='SAIDAS';
