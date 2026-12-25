@@ -1,0 +1,46 @@
+'use strict';
+const pool=require('../../../db/connection');
+const p=String.fromCharCode(36);
+const H='erp_operacional.saidas_operacionais', I='erp_operacional.saidasitens_operacionais';
+// Serviço interno: não ativa a migração nem expõe rota até os testes de integração.
+async function inserir(payload){
+ const data=String(payload.data??'');
+ const favorecido=Number(payload.favorecido),vendedor=Number(payload.vendedor);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isInteger(favorecido)||favorecido<=0||!Number.isInteger(vendedor)||vendedor<=0)throw new Error('Dados do pedido inválidos.');
+ if(!Array.isArray(payload.itens)||!payload.itens.length)throw new Error('Informe itens.');
+ const itens=payload.itens.map((i,index)=>{
+ const item=Number(i.item),quantidade=Number(i.quantidade),preco=Number(i.preco),descricao=String(i.descricao??'').trim();
+ if(!Number.isInteger(item)||item<=0||!Number.isFinite(quantidade)||quantidade<=0||!Number.isFinite(preco)||preco<0||!descricao)throw new Error('Item inválido.');
+ return {item,quantidade,preco,descricao,sequencia:index+1,subtotal:Math.round(quantidade*preco*100)/100};
+ });
+ const total=Math.round(itens.reduce((s,i)=>s+i.subtotal,0)*100)/100;
+ const volumes=Number(payload.volumes??0);
+ if(!Number.isFinite(volumes)||volumes<0)throw new Error('Volumes inválidos.');
+ if(payload.total!=null&&Math.abs(Number(payload.total)-total)>0.01)throw new Error('Total divergente.');
+ if(payload.carrada_codigo!=null)throw new Error('Vinculação transacional ainda não integrada.');
+ const c=await pool.connect();
+ try{
+ await c.query('BEGIN');
+ await c.query('SELECT pg_advisory_xact_lock(78219404)');
+ const cliente=await c.query('SELECT id FROM public.clientes WHERE id='+p+'1 AND ativo=true',[favorecido]);
+ if(cliente.rowCount!==1)throw new Error('Cliente inválido.');
+ const vend=await c.query('SELECT id FROM public.vendedores WHERE id='+p+'1 AND ativo=true',[vendedor]);
+ if(vend.rowCount!==1)throw new Error('Vendedor inválido.');
+ const ids=await c.query("SELECT COALESCE(max(saida),0)+1 AS saida, COALESCE(max(CASE WHEN trim(numero) ~ '^[0-9]{7}$' AND tipopadrao=1 THEN trim(numero)::integer END),0)+1 AS numero FROM "+H);
+ const saida=ids.rows[0].saida,numero=String(ids.rows[0].numero).padStart(7,'0');
+ if(numero.length!==7)throw new Error('Sequência de pedidos esgotada.');
+ const duplicado=await c.query('SELECT 1 FROM '+H+' WHERE trim(numero)='+p+'1',[numero]);
+ if(duplicado.rowCount)throw new Error('Número de pedido já existente.');
+ const cols=['saida','numero','data','favorecido','vendedor','obs','volumes','total','totalitens','totalprodutos','situacao','tipopadrao'];
+ await c.query('INSERT INTO '+H+' ('+cols.join(',')+') VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+')',[saida,numero,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1]);
+ for(const i of itens){
+ const existe=await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."ITENS" WHERE "ITEM"='+p+'1',[i.item]);
+ if(existe.rowCount!==1)throw new Error('Produto inexistente.');
+ const cols=['saida','saidaitem','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao'];
+ await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[saida,i.sequencia,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N']);
+ }
+ await c.query('COMMIT');
+ return {pedido:{saida,numero,data,favorecido,vendedor,total,volumes,itens}};
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+module.exports={inserir};
