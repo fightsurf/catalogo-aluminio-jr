@@ -22,28 +22,20 @@ function getBridgeBaseUrl() {
 }
 
 async function request(path, options = {}) {
-  const local = await require('../postgres-leitura/dispatcher').dispatch(options.method || 'GET', path);
+  const method = options.method || 'GET';
+  const writer = require('./carradas-escrita.service');
+  const reader = require('../postgres-leitura/carradas.service');
+  const payload = options.body ? JSON.parse(options.body) : {};
+  const parts = path.split('/').filter(Boolean);
+  const id = parts[2];
+  if (method === 'POST' && parts.length === 2) return {dado:await reader.buscarDetalheCarrada(await writer.salvar(null,payload))};
+  if (method === 'PUT' && parts.length === 3) return {dado:await reader.buscarDetalheCarrada(await writer.salvar(id,payload))};
+  if (method === 'POST' && parts.length === 4 && parts[3] === 'pedidos') return {dado:await reader.buscarDetalheCarrada(await writer.adicionar(id,payload))};
+  if (method === 'DELETE' && parts.length === 3) return {dado:{codigo:await writer.excluir(id)}};
+  const local = await require('../postgres-leitura/dispatcher').dispatch(method,path,payload);
   if (local !== undefined) return local;
-  const headers = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    ...(options.headers || {})
-  };
-
-  const response = await fetch(`${getBridgeBaseUrl()}${path}`, {
-    ...options,
-    headers
-  });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    throw new Error(data?.detalhe || data?.erro || `Falha HTTP ${response.status}`);
-  }
-
-  return data;
+  throw new Error('Operação ainda não implementada no PostgreSQL.');
 }
-
 
 async function mapearComConcorrencia(itens, limite, worker) {
   const lista = Array.isArray(itens) ? itens : [];
