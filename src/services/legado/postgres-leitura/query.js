@@ -115,16 +115,20 @@ function favorecidosProjection() {
   // O importador comprovou a codificação Latin-1 reversível. A projeção dos
   // clientes é usada para os campos já normalizados; demais tipos continuam
   // preservados. Nada de SELECT dados ou senha/documentos no resultado.
-  const fields = ['o.favorecido'];
+  const fields = ['COALESCE(c.id, o.favorecido) AS favorecido'];
   for (const name of TEXT_FIELDS) {
     let value = `convert_from(decode(o.dados->'${name}'->>'base64', 'base64'), 'LATIN1')`;
-    const native = { NOME: 'nome', RAZAO: 'razao', CODIGO: 'codigo', FONE1: 'telefone_principal', CIDADE: 'cidade', UF: 'uf', DESATIVADO: 'desativado' }[name];
+    const native = { NOME: 'nome', RAZAO: 'razao', CODIGO: 'codigo', FONE1: 'telefone_principal', CIDADE: 'cidade', UF: 'uf', DESATIVADO: 'desativado', FONE2: 'telefone_secundario', CELULAR: 'celular', ISVENDEDOR: 'isvendedor_origem' }[name];
     if (native) value = `CASE WHEN c.id IS NOT NULL THEN c.${native} ELSE ${value} END`;
     fields.push(`${value} AS ${name.toLowerCase()}`);
   }
-  for (const [name, type] of Object.entries(NUMBER_FIELDS)) fields.push(`(o.dados->>'${name}')::${type} AS ${name.toLowerCase()}`);
+  for (const [name, type] of Object.entries(NUMBER_FIELDS)) {
+    const native = { TIPOFAVORECIDO: 'tipofavorecido', VENDEDOR: 'vendedor_favorecido_firebird' }[name];
+    const original = `(o.dados->>'${name}')::${type}`;
+    fields.push(`${native ? `CASE WHEN c.id IS NOT NULL THEN c.${native} ELSE ${original} END` : original} AS ${name.toLowerCase()}`);
+  }
   return `favorecidos AS NOT MATERIALIZED (SELECT ${fields.join(', ')} FROM erp_legado.favorecidos_origem o
-    LEFT JOIN public.clientes c ON c.favorecido_firebird = o.favorecido)`;
+    FULL JOIN public.clientes c ON c.favorecido_firebird = o.favorecido)`;
 }
 
 function tableProjection(name, schema) {
