@@ -233,6 +233,109 @@ test('status copiada persistido pelo backend é mostrado como cópia recebida', 
   assert.equal(p.get('complete-message').hidden, true);
 });
 
+function waiverProgress({ pending = false, complete = false } = {}) {
+  const data = progress(pending ? 'erro' : complete ? 'concluido' : 'executando');
+  data.escopo.tabelas = [
+    { nome: 'GEORGE_PROD_GRUPO', sistemas: ['Java'] },
+    { nome: 'GEORGE_PROD_SERIE', sistemas: ['Java'] }
+  ];
+  Object.assign(data.job, {
+    id: '9d6c6c74-0c58-4d28-a478-fb6bbea35575', versao: 17950,
+    etapa: complete ? 'concluido' : 'copia',
+    tabela_atual: pending ? 'GEORGE_PROD_GRUPO' : complete ? null : 'GEORGE_PROD_SERIE',
+    linhas_totais: '301337', linhas_copiadas: complete ? '300167' : '293330',
+    linhas_a_copiar: pending ? '301337' : '300167', linhas_dispensadas: pending ? '0' : '1170',
+    concluido_com_dispensa: complete, tabelas_concluidas: complete ? 44 : 0,
+    retomada_automatica: false,
+    erro: pending ? { codigo: 'SOURCE_FLOAT_NONFINITE_UNSUPPORTED', mensagem: 'A execução parou para revisão.' } : null,
+    dispensa_autorizada_pendente: pending ? {
+      tabela: 'GEORGE_PROD_GRUPO', linhas_preservadas: '2100', linhas_dispensadas: '1170', proxima_tabela: 'GEORGE_PROD_SERIE'
+    } : null,
+    tabelas: [
+      { nome: 'GEORGE_PROD_GRUPO', status: pending ? 'copiando' : complete ? 'concluido' : 'copiado',
+        linhas_total: '3270', linhas_a_copiar: pending ? '3270' : '2100', linhas_dispensadas: pending ? '0' : '1170',
+        linhas_copiadas: '2100', linhas_verificadas: complete ? '2100' : '0' },
+      { nome: 'GEORGE_PROD_SERIE', status: complete ? 'concluido' : 'pendente',
+        linhas_total: '50', linhas_a_copiar: '50', linhas_dispensadas: '0',
+        linhas_copiadas: complete ? '50' : '0', linhas_verificadas: complete ? '50' : '0' }
+    ]
+  });
+  return data;
+}
+
+test('dispensa autorizada aguarda Retomar manual e segue para a próxima tabela sem repetir POST', async (t) => {
+  let data = waiverProgress({ pending: true });
+  // A mensagem de erro numérico nunca pode entrar no retry, mesmo com sinalização incorreta.
+  data.job.retomada_automatica = true;
+  const p = await page(t, (url, options) => {
+    if (options.method === 'POST') {
+      assert.equal(url, '/api/admin/migracao-firebird/retomar');
+      assert.equal(options.body, '{}');
+      assert.equal(options.headers['X-CSRF-Token'], 'token-de-teste');
+      data = waiverProgress();
+    }
+    return response(data);
+  }, { clock: true });
+  assert.equal(p.get('waiver-pending').hidden, false);
+  assert.match(p.get('waiver-pending').textContent, /2\.100.*preservados.*1\.170.*dispensados.*GEORGE_PROD_SERIE/);
+  assert.equal(p.get('job-status').textContent, 'Aguardando Retomar');
+  assert.equal(p.get('job-error').hidden, true);
+  assert.equal(p.get('resume-button').disabled, false);
+  assert.equal(p.get('waived-rows-stat').hidden, true);
+  await p.clock.advance(90000);
+  assert.equal(p.calls.filter(call => call.options.method === 'POST').length, 0);
+  p.get('resume-button').click();
+  p.get('resume-button').click();
+  await settle();
+  assert.equal(p.calls.filter(call => call.options.method === 'POST').length, 1);
+  assert.equal(p.get('waiver-pending').hidden, true);
+  assert.equal(p.get('current-table').textContent, 'Tabela atual: GEORGE_PROD_SERIE');
+  assert.equal(p.get('copied-rows').textContent, '293.330');
+  assert.equal(p.get('waived-rows').textContent, '1.170');
+});
+
+test('progresso com dispensa usa meta de cópia e mantém o total original separado', async (t) => {
+  const p = await page(t, () => response(waiverProgress()));
+  assert.equal(p.get('total-progress').value, 97.72);
+  assert.equal(p.get('progress-label').textContent, 'Cópia de 300.167 registros');
+  assert.equal(p.get('copied-rows').textContent, '293.330');
+  assert.equal(p.get('waived-rows-stat').hidden, false);
+  assert.equal(p.get('waived-rows').textContent, '1.170');
+  assert.match(p.get('waiver-summary').textContent, /301\.337.*300\.167.*1\.170/);
+  const group = p.document.querySelector('.table-item');
+  assert.equal(group.querySelector('.table-status').textContent, 'Cópia recebida com dispensa');
+  assert.match(group.textContent, /2\.100 \/ 2\.100 copiadas/);
+  assert.match(group.textContent, /1\.170 dispensadas por autorização/);
+  assert.match(group.textContent, /3\.270 na origem/);
+  assert.equal(p.get('complete-message').hidden, true);
+});
+
+test('conclusão com dispensa não apresenta linhas dispensadas como copiadas ou conferidas', async (t) => {
+  const p = await page(t, () => response(waiverProgress({ complete: true })));
+  assert.equal(p.get('complete-message').hidden, false);
+  assert.equal(p.get('complete-title').textContent, 'Cópia conferida com dispensa autorizada.');
+  assert.match(p.get('complete-description').textContent, /300\.167 registros copiados e conferidos; 1\.170 dispensados/);
+  assert.equal(p.get('current-step').textContent, 'Migração conferida com dispensa autorizada');
+  assert.equal(p.get('job-status').textContent, 'Conferida com dispensa');
+  assert.equal(p.get('copied-rows').textContent, '300.167');
+  assert.equal(p.get('total-progress').value, 100);
+  assert.equal(p.get('verify-button').disabled, false);
+  const group = p.document.querySelector('.table-item');
+  assert.equal(group.querySelector('.table-status').textContent, 'Conferida com dispensa');
+  assert.match(group.textContent, /2\.100 conferidas/);
+  assert.doesNotMatch(group.textContent, /3\.270 (copiadas|conferidas)/);
+});
+
+test('status antigo sem campos de dispensa conserva progresso e apresentação originais', async (t) => {
+  const p = await page(t, () => response(progress()));
+  assert.equal(p.get('waiver-pending').hidden, true);
+  assert.equal(p.get('waived-rows-stat').hidden, true);
+  assert.equal(p.get('waiver-summary').hidden, true);
+  assert.equal(p.get('total-progress').value, 20);
+  assert.equal(p.get('progress-label').textContent, 'Cópia de 1.000 registros');
+  assert.doesNotMatch(p.get('table-list').textContent, /dispensa/);
+});
+
 const transient = () => {
   const data = progress('erro');
   data.job.id = '9d6c6c74-0c58-4d28-a478-fb6bbea35575';

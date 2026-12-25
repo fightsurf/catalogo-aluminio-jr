@@ -37,9 +37,10 @@
       </div>
       <div id="network-message" class="notice notice-warning" hidden role="status"></div>
       <div id="job-error" class="notice notice-error" hidden role="alert"></div>
+      <div id="waiver-pending" class="notice notice-warning" hidden role="status"></div>
       <div id="complete-message" class="notice notice-success" hidden role="status">
-        <strong>Cópia conferida.</strong>
-        <p>A troca das telas para o PostgreSQL é a próxima etapa.</p>
+        <strong id="complete-title">Cópia conferida.</strong>
+        <p id="complete-description">A troca das telas para o PostgreSQL é a próxima etapa.</p>
       </div>
 
       <div class="execution-state">
@@ -53,8 +54,10 @@
         <progress id="total-progress" max="100" aria-label="Progresso da cópia"></progress>
         <div class="execution-numbers">
           <p><strong id="copied-rows">0</strong><span>registros copiados</span></p>
+          <p id="waived-rows-stat" hidden><strong id="waived-rows">0</strong><span>registros dispensados por autorização</span></p>
           <p><strong id="verified-tables">0 / 44</strong><span>tabelas conferidas</span></p>
         </div>
+        <p id="waiver-summary" class="small-note" hidden></p>
       </div>
 
       <p id="action-description" class="action-description">Ao iniciar, o sistema confere a conexão, copia as 44 tabelas restantes e verifica o resultado.</p>

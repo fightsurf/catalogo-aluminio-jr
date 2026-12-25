@@ -2,9 +2,9 @@
 
 ## Uso
 
-Abra `/admin/migracao-firebird`, entre com o login administrativo do Catálogo e clique em **Iniciar migração**. A aplicação confere a origem, consulta as contagens, prepara o destino, copia os dados e faz uma segunda leitura integral para comparar o resultado.
+Abra `/admin/migracao-firebird`, entre com o login administrativo do Catálogo e clique em **Iniciar migração**. A aplicação confere a origem, consulta as contagens, prepara o destino, copia os dados e faz uma segunda leitura de todos os registros previstos para cópia para comparar o resultado. A dispensa específica autorizada em 25/12/2026 está documentada abaixo.
 
-O computador da fábrica, a API local e o túnel Cloudflare precisam continuar ligados. Não é preciso instalar outro exportador no Windows para este escopo. A página pode ser fechada depois de iniciar: o trabalho continua no servidor, com progresso persistido no PostgreSQL. **Pausar** conclui ou abandona com segurança o lote em andamento; **Retomar** usa o progresso salvo. Uma reinicialização do servidor retoma somente uma execução que já tenha sido iniciada pelo administrador.
+O computador da fábrica, a API local e o túnel Cloudflare precisam continuar ligados. Não é preciso instalar outro exportador no Windows para este escopo. A página pode ser fechada depois de iniciar: o trabalho continua no servidor, com progresso persistido no PostgreSQL. **Pausar** conclui ou abandona com segurança o lote em andamento; **Retomar** usa o progresso salvo. Uma reinicialização do servidor continua somente uma execução já em andamento; execuções pausadas ou em erro permanecem paradas.
 
 Com a página aberta e a sessão administrativa válida, a interface também recupera uma execução interrompida por indisponibilidade ou timeout da conexão com a fábrica. A primeira tentativa automática ocorre após 30 segundos; novas falhas sem avanço aumentam o intervalo para 60 segundos. O progresso já confirmado continua sendo usado. **Pausar** interrompe essa recuperação; uma pausa manual só termina ao clicar em **Retomar**. Depois de uma atualização do sistema, recarregue a página para carregar essa versão da interface.
 
@@ -43,7 +43,7 @@ Os 239 campos de texto têm charset NONE. O Firebird produz uma representação 
 
 Inteiros, decimais, datas e horários passam como strings exatas. Os 21 campos FLOAT e 8 DOUBLE são preservados pelo valor IEEE; um indicador separado mantém o sinal de zero negativo. Valores numéricos não finitos interrompem a execução. Não há BLOB, array, view ou coluna calculada neste escopo.
 
-DBKEY é usado somente para ordenar e conferir páginas da origem congelada. Não é adotado como identidade permanente de negócio. Mudanças detectadas na origem interrompem a execução. A conferência final relê todos os dados, inclusive nas tabelas sem chave e nas linhas com valores repetidos.
+DBKEY é usado somente para ordenar e conferir páginas da origem congelada. Não é adotado como identidade permanente de negócio. Mudanças detectadas na origem interrompem a execução. A conferência final relê todos os registros previstos para cópia, inclusive nas tabelas sem chave e nas linhas com valores repetidos. Registros dispensados por autorização são contabilizados separadamente, sem recebê-los como copiados ou conferidos.
 
 A conversão de bytes aceita também a UDF legada `ASCII_VAL`, que pode retornar valores negativos para bytes acima de 127. A máscara `BIN_AND(...,255)` preserva os oito bits antes de converter textos e DBKEY para hexadecimal. Essa correção evita o erro `Invalid offset parameter -2 to SUBSTRING` sem alterar o formato dos dados, o contrato ou os checkpoints; uma execução interrompida por esse erro pode usar **Retomar** após a atualização do servidor.
 
@@ -63,15 +63,25 @@ O status informa `versao` e `retomada_automatica`. A recuperação automática a
 
 No transporte, HTTP 408, 504, 522 e 524 representam timeout; 502, 503, 520, 521 e 523 são tratados como indisponibilidade da conexão. Essa classificação acontece antes de exigir JSON, porque um gateway pode responder com HTML durante uma queda. HTTP 401/403 e 525/526, erros de aplicação e respostas sem o contrato de somente leitura continuam bloqueando a execução para revisão.
 
-Ao retomar, o servidor reinicia apenas os contadores de tentativas de conexão e confere novamente a identidade da origem. O checkpoint, as páginas salvas e os contadores da cópia são preservados. Divergências de conteúdo, estrutura, contagens, capacidade e confirmação incerta continuam exigindo revisão. A interface não repete automaticamente ações manuais cujo resultado ficou incerto.
+Na retomada comum, o servidor reinicia apenas os contadores de tentativas de conexão e confere novamente a identidade da origem. O checkpoint, as páginas salvas e os contadores da cópia são preservados. A dispensa específica abaixo também pode avançar para a próxima tabela no clique manual autorizado. Divergências de conteúdo, estrutura, contagens, capacidade e confirmação incerta continuam exigindo revisão. A interface não repete automaticamente ações manuais cujo resultado ficou incerto.
 
 `PAUSA_SOLICITADA` durante a leitura de um lote é uma parada normal: o lote sem confirmação será relido depois de **Retomar**, e a tela mostra a pausa sem o antigo alerta genérico de erro. Execuções pausadas antes desta correção também recebem essa apresentação, sem exigir alteração dos registros já copiados.
+
+### Dispensa autorizada de parte de GEORGE_PROD_GRUPO — 25/12/2026
+
+O usuário autorizou preservar os **2.100 registros já copiados**, dispensar definitivamente os **1.170 restantes** de `GEORGE_PROD_GRUPO` e continuar com `GEORGE_PROD_SERIE`. Os registros dispensados não ficam pendentes para revisão. Esta decisão não transforma nem substitui o valor que provocou `SOURCE_FLOAT_NONFINITE_UNSUPPORTED` e não permite dispensar outras tabelas ou execuções.
+
+A regra se aplica somente à execução `9d6c6c74-0c58-4d28-a478-fb6bbea35575`, contrato `7e46a653b91083e42d395b6c8f182f6ba402a598e0d14d3234798a821eae1571`, no ponto aprovado: fase de cópia, índice 36, offset 2.100, total original 3.270 e erro `SOURCE_FLOAT_NONFINITE_UNSUPPORTED`. Antes de registrar a dispensa, o armazenamento confere a ausência de um trabalhador ativo, as 42 páginas salvas e os 2.100 registros no destino. O registro auditável, o avanço para a próxima tabela e a retomada pertencem à mesma transação. Divergência impede a aplicação.
+
+**Para aplicar: atualize a página e clique em Retomar.** A publicação do código, a abertura da página, as consultas de status e a recuperação automática de conexão não aplicam a dispensa. O administrador autenticado fica associado ao registro da decisão. Os dados, arquivos comprimidos, hashes e checkpoints já salvos permanecem preservados. A origem Firebird continua somente leitura.
+
+O total original da tabela continua **3.270**. A conferência posterior compara todos os **2.100 registros preservados** com a origem e confere que a contagem original permanece 3.270; não lê o restante dispensado. **Verificar novamente** respeita a mesma dispensa. Para o lote atual, a tela distingue **301.337 registros na origem**, **300.167 previstos para cópia** e **1.170 dispensados**. A dispensa não conta como cópia nem como conferência; a conclusão aparece como **conferida com dispensa autorizada**.
 
 Há um teto de 650.000.000 bytes para o tamanho total do banco PostgreSQL, com margem verificada antes e depois de cada lote. Esse limite é uma proteção conservadora para o plano atual, não uma medição do espaço livre físico do serviço. Caso ele seja atingido, a carga para para revisão da capacidade; o código não contrata recursos automaticamente.
 
 ## Significado da conclusão
 
-`concluido` significa que a cópia privada das 44 tabelas foi conferida integralmente. **Não significa que todas as telas já passaram a ler e gravar PostgreSQL.** O estado registra `applicationAdapted: false`.
+`concluido` significa que todos os registros previstos para a cópia privada das 44 tabelas foram conferidos. Se houver a dispensa específica acima, os 1.170 registros dispensados permanecem identificados separadamente e não são apresentados como copiados ou conferidos. **Não significa que todas as telas já passaram a ler e gravar PostgreSQL.** O estado registra `applicationAdapted: false`.
 
 A ativação funcional precisa tratar as colisões com `public.funcionarios` e `public.saidas`, as referências a CARGOS e MATERIASPRIMAS, os fluxos que ainda usam as quatro tabelas excluídas e as regras de negócio implementadas em triggers/procedures. Defaults, generators, triggers e FKs de negócio não são ativados automaticamente por esta etapa. Os clientes já importados não são recarregados.
 

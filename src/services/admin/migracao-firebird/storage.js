@@ -2,6 +2,8 @@
 
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
+const { isDeepStrictEqual } = require('node:util');
+const { AUTHORISED_WAIVER, waiverFor, copyTarget, pendingWaiver } = require('./waiver');
 
 const CONTROL = 'migracao_web_firebird_v1';
 const MARKER = 'aluminio-jr/migracao-web-control/v1';
@@ -103,6 +105,7 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
       }
       if (began) { try { await client.query('ROLLBACK'); } catch (_) {} }
       if (error instanceof StorageError) throw error;
+      if (error?.code === 'DISPENSA_INVALIDA') fail(error.code);
       fail('FALHA_PERSISTENCIA');
     } finally { client?.release?.(committing && began ? true : undefined); }
   }
@@ -173,16 +176,19 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
     if (!raw || raw.target_schema !== job.schema || raw.lease_token !== job.leaseToken || Number(raw.version) !== Number(job.version) || !raw.lease_valid) fail('LEASE_PERDIDO');
     return normalize(raw);
   }
-  function nextPatch(existing, patch) {
+  function nextPatch(existing, patch, authorizingWaiver = false) {
     const state = patch.state === undefined ? existing.state : clone(patch.state);
     const counters = patch.tables === undefined ? existing.tables : clone(patch.tables);
     const status = patch.status === undefined ? existing.status : patch.status;
     if (!state || typeof state !== 'object' || !['preflight','preflight_snapshot','preflight_counts','prepare','copy','verify','final','complete'].includes(state.phase) || !Array.isArray(counters) || counters.length !== tables.length || counters.some((t,i) => t.nome !== tables[i].nome) || !['verificando','executando','pausado','erro','concluido'].includes(status)) fail('ESTADO_INVALIDO');
-    for (const c of counters) {
+    for (const [i, c] of counters.entries()) {
+      const previous = waiverFor(existing, existing.tables[i]);
+      const waived = waiverFor(existing, c);
+      if (!isDeepStrictEqual(previous, waived) && !(authorizingWaiver && !previous && waived)) fail('DISPENSA_IMUTAVEL');
       integer(c.copied); integer(c.verified);
-      if (integer(c.verified)>integer(c.copied) || (c.total!==null&&integer(c.copied)>integer(c.total))) fail('ESTADO_INVALIDO');
+      if (integer(c.verified)>integer(c.copied) || (c.total!==null&&integer(c.copied)>integer(copyTarget(existing,c)))) fail('ESTADO_INVALIDO');
     }
-    if (status==='concluido' && (state.phase!=='complete' || counters.some(c=>c.total===null||integer(c.copied)!==integer(c.total)||integer(c.verified)!==integer(c.total)))) fail('VERIFICACAO_INCOMPLETA');
+    if (status==='concluido' && (state.phase!=='complete' || counters.some(c=>c.total===null||integer(c.copied)!==integer(copyTarget(existing,c))||integer(c.verified)!==integer(copyTarget(existing,c))))) fail('VERIFICACAO_INCOMPLETA');
     if (Buffer.byteLength(JSON.stringify({ state, counters })) > 256 * 1024) fail('ESTADO_INVALIDO');
     return { state, tables: counters, status, error: patch.error === undefined ? existing.error : safeError(patch.error) };
   }
@@ -262,14 +268,39 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
         updated_at=clock_timestamp() WHERE id=$1 RETURNING *`, [job.id])).rows[0]);
     });
   }
-  async function resume() {
+  async function resume(user) {
     return transaction(async c => {
       if (!await control(c)) fail('EXECUCAO_INEXISTENTE');
       const job = await current(c,true);
-      if (!job || !['erro','pausado'].includes(job.status)) fail('RETOMADA_INDISPONIVEL');
+      if (!job) fail('RETOMADA_INDISPONIVEL');
+      const approved = job.tables.find(t => t.nome === AUTHORISED_WAIVER.tableName);
+      // Repeating the request after its response was lost must not move another table.
+      if (!['erro','pausado'].includes(job.status)) {
+        if (approved && waiverFor(job,approved)) return job;
+        fail('RETOMADA_INDISPONIVEL');
+      }
+      const lease = await c.query(`SELECT lease_until>clock_timestamp() AS active FROM ${q(CONTROL)}.jobs WHERE id=$1`,[job.id]);
+      if (lease.rows[0]?.active) fail('EXECUCAO_AINDA_ATIVA');
+      let patch = {state:{...job.state,retryCount:0,retryAfter:0},status:job.state.phase==='copy'?'executando':'verificando',error:null};
+      const rule = AUTHORISED_WAIVER;
+      const applying = job.id === rule.jobId && job.state.phase === 'copy' &&
+        job.tables[job.state.tableIndex]?.nome === rule.tableName && job.error?.code === rule.errorCode &&
+        !Object.hasOwn(approved,'waiver');
+      if (applying) {
+        if (typeof user !== 'string' || !user.trim() || user.length > 200) fail('USUARIO_INVALIDO');
+        if (!pendingWaiver(job)) fail('DISPENSA_CHECKPOINT_DIVERGENTE');
+        const checkpointSha256 = await verifyWaiverPrefix(c,job,tableOf(rule.tableName));
+        const waiver = {ruleId:rule.ruleId,sourceTotal:rule.sourceTotal,retainedRows:rule.retainedRows,
+          skippedRows:rule.skippedRows,sourceError:rule.errorCode,appliedBy:user,
+          appliedAt:new Date().toISOString(),previousVersion:job.version,checkpointSha256};
+        patch = {...patch,state:{...patch.state,tableIndex:rule.tableIndex+1,offset:0},
+          tables:job.tables.map(t => t.nome===rule.tableName?{...t,status:'copiado',waiver}:t)};
+      }
+      const next = nextPatch(job,patch,applying);
       const r = await c.query(`UPDATE ${q(CONTROL)}.jobs SET status=$1,pause_requested=false,error=NULL,owner=NULL,lease_token=NULL,lease_until=NULL,
-        state=$3::jsonb,version=version+1,updated_at=clock_timestamp() WHERE id=$2 AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING *`,
-        [job.state.phase==='copy'?'executando':'verificando',job.id,JSON.stringify({...job.state,retryCount:0,retryAfter:0})]);
+        state=$3::jsonb,tables=$4::jsonb,version=version+1,updated_at=clock_timestamp()
+        WHERE id=$2 AND contract_hash=$5 AND version=$6 AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING *`,
+        [next.status,job.id,JSON.stringify(next.state),JSON.stringify(next.tables),contractHash,job.version]);
       if (!r.rows.length) fail('EXECUCAO_AINDA_ATIVA');
       return normalize(r.rows[0]);
     });
@@ -297,7 +328,7 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
     return transaction(async c => {
       if (!await control(c)) fail('EXECUCAO_INEXISTENTE');
       const job = await current(c,true);
-      if (!job || job.status!=='concluido' || job.tables.some(t => t.total===null || integer(t.copied)!==integer(t.total))) fail('VERIFICACAO_INDISPONIVEL');
+      if (!job || job.status!=='concluido' || job.tables.some(t => t.total===null || integer(t.copied)!==integer(copyTarget(job,t)))) fail('VERIFICACAO_INDISPONIVEL');
       const state = {...job.state,phase:'verify',verifyTableIndex:0,verifyOffset:0};
       const counters = job.tables.map(t => ({...t,verified:0,status:'copiado'}));
       return normalize((await c.query(`UPDATE ${q(CONTROL)}.jobs SET state=$1::jsonb,tables=$2::jsonb,status='verificando',pause_requested=false,error=NULL,
@@ -420,6 +451,20 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
     if(JSON.stringify(actual)!==JSON.stringify(rows))fail('CONTEUDO_DESTINO_DIVERGENTE');
     return rows;
   }
+  function checkpointDigest(pages) {
+    return sha(Buffer.from(JSON.stringify(pages.map(p=>[String(p.page_offset),p.row_count,p.raw_sha256,p.gzip_sha256]))));
+  }
+  async function verifyWaiverPrefix(client,job,t) {
+    await target(client,job,t);
+    const rule=AUTHORISED_WAIVER;
+    const rows=(await client.query(`SELECT count(*)::text AS count,min(__fb_linha)::text AS first,max(__fb_linha)::text AS last
+      FROM ${q(job.schema)}.${q(t.nome)}`)).rows[0];
+    if(integer(rows.count)!==rule.retainedRows||rows.first!=='1'||integer(rows.last)!==rule.retainedRows)fail('DISPENSA_CHECKPOINT_DIVERGENTE');
+    const pages=(await client.query(`SELECT p.* FROM ${q(CONTROL)}.pages p WHERE p.job_id=$1 AND p.table_name=$2 ORDER BY p.page_offset`,[job.id,t.nome])).rows;
+    if(pages.length!==42||pages.some((page,i)=>integer(page.page_offset)!==i*50||page.row_count!==50))fail('DISPENSA_CHECKPOINT_DIVERGENTE');
+    for(const page of pages)await verifyPage(client,job,t,page);
+    return checkpointDigest(pages);
+  }
   async function writePage(job,table,offset,rows) {
     const t=tableOf(table);offset=integer(offset);
     const {normalized,raw}=validateRows(t,rows);
@@ -429,6 +474,8 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
       if(now.pauseRequested)fail('PAUSA_SOLICITADA');
       if(now.state.phase!=='copy'||!now.state.targetReady)fail('FASE_INVALIDA');
       await target(c,now,t);
+      const tableCounter=now.tables.find(v=>v.nome===t.nome);
+      if(waiverFor(now,tableCounter)&&offset+normalized.length>integer(copyTarget(now,tableCounter)))fail('DISPENSA_INTERVALO_ENCERRADO');
       const existing=(await c.query(`SELECT * FROM ${q(CONTROL)}.pages WHERE job_id=$1 AND table_name=$2 AND page_offset=$3`,[now.id,t.nome,offset])).rows[0];
       if(existing){
         if(existing.raw_sha256!==rawHash||existing.row_count!==normalized.length)fail('PAGINA_JA_EXISTENTE_DIVERGENTE');
@@ -436,7 +483,7 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
         return now;
       }
       const index=integer(now.state.tableIndex),counter=now.tables[index];
-      if(!counter||counter.nome!==t.nome||integer(now.state.offset)!==offset||integer(counter.copied)!==offset||counter.total===null||offset+normalized.length>integer(counter.total))fail('CHECKPOINT_DIVERGENTE');
+      if(!counter||counter.nome!==t.nome||integer(now.state.offset)!==offset||integer(counter.copied)!==offset||counter.total===null||offset+normalized.length>integer(copyTarget(now,counter)))fail('CHECKPOINT_DIVERGENTE');
       await size(c,raw.length*4+gzip.length+131072);
       const pgRows=normalized.map(row=>({key:row.key,values:row.values.map((v,i)=>{
         const codec=t.colunas[i].codec;if(v===null||!codec.startsWith('float'))return v;
@@ -477,14 +524,16 @@ function createStore({ pool, contract, limitBytes = 650000000 }) {
       await control(c);const now=await current(c);
       if(!now||now.id!==job.id||now.schema!==job.schema)fail('EXECUCAO_INVALIDA');
       await target(c,now,t);
-      const counter=now.tables.find(x=>x.nome===t.nome),expected=integer(counter.total);
+      const counter=now.tables.find(x=>x.nome===t.nome),waiver=waiverFor(now,counter),expected=integer(copyTarget(now,counter));
       if(integer(counter.copied)!==expected)fail('TABELA_INCOMPLETA');
       const row=(await c.query(`SELECT count(*)::text AS count,min(__fb_linha)::text AS first,max(__fb_linha)::text AS last FROM ${q(now.schema)}.${q(t.nome)}`)).rows[0];
       if(integer(row.count)!==expected||(expected&&(row.first!=='1'||integer(row.last)!==expected)))fail('CONTAGEM_DESTINO_DIVERGENTE');
       // Qualify the numeric column: the text output alias sorts 0,100,50.
-      const pages=(await c.query(`SELECT p.page_offset::text AS page_offset,p.row_count FROM ${q(CONTROL)}.pages p WHERE p.job_id=$1 AND p.table_name=$2 ORDER BY p.page_offset`,[now.id,t.nome])).rows;
+      const pages=(await c.query(`SELECT p.page_offset::text AS page_offset,p.row_count,p.raw_sha256,p.gzip_sha256 FROM ${q(CONTROL)}.pages p WHERE p.job_id=$1 AND p.table_name=$2 ORDER BY p.page_offset`,[now.id,t.nome])).rows;
       let next=0;for(const p of pages){if(integer(p.page_offset)!==next||!Number.isInteger(p.row_count)||p.row_count<1||p.row_count>500)fail('CHECKPOINT_DIVERGENTE');next+=p.row_count;}
       if(next!==expected)fail('CHECKPOINT_DIVERGENTE');
+      if(waiver&&checkpointDigest(pages)!==waiver.checkpointSha256)fail('DISPENSA_CHECKPOINT_DIVERGENTE');
+      if(waiver)return {nome:t.nome,total:integer(counter.total),copied:expected,waived:waiver.skippedRows,pages:pages.length,complete:true};
       return {nome:t.nome,total:expected,copied:expected,pages:pages.length,complete:true};
     },true);
   }
