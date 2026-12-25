@@ -146,6 +146,7 @@ async function notificarEntradaCarrada({ favorecido, numeroPedido, carrada }) {
 }
 
 async function inserirPedido(payload) {
+  if (process.env.PEDIDOS_V2_ESCRITA === '1') return inserirPedidoPostgres(payload);
   require('../postgres-leitura/dispatcher').assertReadOnly('POST', '/api/pedidos-insercao-v2');
   const baseUrl = getBridgeBaseUrl();
 
@@ -214,6 +215,16 @@ async function inserirPedido(payload) {
   return data;
 }
 
+// Ativação somente após integração das leituras e do valor embutido.
+async function inserirPedidoPostgres(payload) {
+  if(payload?.valorEmbutido != null) throw Object.assign(new Error('Valor embutido ainda não integrado à gravação PostgreSQL.'),{pedidoNaoGravado:true});
+  let preparado;
+  try { preparado=await prepararPayloadLegado(payload); } catch(e){e.pedidoNaoGravado=true;throw e;}
+  const resultado=await require('../../pedidos/pedidos-escrita.service').inserir(preparado);
+  const pedido={...resultado.pedido,numero:String(resultado.pedido.numero).padStart(7,'0')};
+  const carradaVinculada=preparado.carrada_codigo==null?null:{sucesso:true,codigo:preparado.carrada_codigo};
+  return {success:true,pedido,carradaVinculada};
+}
 module.exports = {
   inserirPedido
 };
