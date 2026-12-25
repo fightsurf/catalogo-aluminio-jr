@@ -11,8 +11,10 @@ async function consultar(numero){
  const itens=await client.query('SELECT * FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1 ORDER BY sequencia',[n]);
  const pagamentos=await client.query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE numero_pedido=$1 ORDER BY codigo',[n]);
  const carradas=await client.query('SELECT v.*,c.data AS data_carrada FROM erp_operacional.carradas_pedidos_v2 v JOIN erp_operacional.carradas_v2 c ON c.codigo=v.codigo_carrada WHERE v.numero_pedido=$1 ORDER BY v.codigo',[n]);
+ const existe=await client.query("SELECT to_regclass('erp_operacional.pedido_valor_embutido_v2') AS tabela");
+ const valor=existe.rows[0].tabela?await client.query('SELECT valor_embutido FROM erp_operacional.pedido_valor_embutido_v2 WHERE numero_pedido=$1',[n]):{rows:[]};
  await client.query('COMMIT');
- return {pedido:pedido.rows[0],itens:itens.rows,pagamentos:pagamentos.rows,carradas:carradas.rows};
+ return {pedido:pedido.rows[0],itens:itens.rows,pagamentos:pagamentos.rows,carradas:carradas.rows,valorEmbutido:valor.rows[0]?.valor_embutido??null};
  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 // Adaptador de leitura para a interface antiga. Não altera identificadores usados em gravações.
