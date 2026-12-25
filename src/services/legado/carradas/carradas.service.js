@@ -31,6 +31,12 @@ async function request(path, options = {}) {
   if (method === 'POST' && parts.length === 2) return {dado:await reader.buscarDetalheCarrada(await writer.salvar(null,payload))};
   if (method === 'PUT' && parts.length === 3) return {dado:await reader.buscarDetalheCarrada(await writer.salvar(id,payload))};
   if (method === 'POST' && parts.length === 4 && parts[3] === 'pedidos') return {dado:await reader.buscarDetalheCarrada(await writer.adicionar(id,payload))};
+  if (method === 'POST' && parts.length === 5 && parts[3] === 'pedidos' && parts[4] === 'mover') {
+    const moved = await writer.mover(id,payload.codigoDestino,payload.numero);
+    const [origem,destino] = await Promise.all([reader.buscarDetalheCarrada(moved.origem),reader.buscarDetalheCarrada(moved.destino)]);
+    const pedidoMovido = destino?.pedidos?.find(p=>limparTexto(p.numero)===moved.numero) || null;
+    return {dado:{origem,destino,pedidoMovido}};
+  }
   if (method === 'DELETE' && parts.length === 3) return {dado:{codigo:await writer.excluir(id)}};
   const local = await require('../postgres-leitura/dispatcher').dispatch(method,path,payload);
   if (local !== undefined) return local;
