@@ -1,43 +1,14 @@
 const clientesCreditosService = require('../clientes-creditos/clientes-creditos.service');
 const prestacaoContasService = require('../../prestacao_contas/prestacao_contas.service');
 
-function getBridgeBaseUrl() {
-  const baseUrl = String(process.env.LEGADO_BRIDGE_URL || '').trim();
-
-  if (!baseUrl) {
-    throw new Error('LEGADO_BRIDGE_URL não configurada.');
-  }
-
-  return baseUrl.replace(/\/+$/, '');
-}
-
 async function request(path, options = {}) {
-  const local = await require('../postgres-leitura/dispatcher').dispatch(options.method || 'GET', path);
+  const method = options.method || 'GET';
+  const body = typeof options.body === 'string' ? JSON.parse(options.body) : options.body;
+  const local = await require('../postgres-leitura/dispatcher').dispatch(method, path, { body });
   if (local !== undefined) return local;
-  const headers = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    ...(options.headers || {})
-  };
-
-  if (process.env.LEGADO_BRIDGE_API_KEY) {
-    headers['x-api-key'] = process.env.LEGADO_BRIDGE_API_KEY;
-  }
-
-  const response = await fetch(`${getBridgeBaseUrl()}${path}`, {
-    ...options,
-    headers
+  throw Object.assign(new Error('Operação ainda não implementada no PostgreSQL.'), {
+    status: 501, statusCode: 501, code: 'POSTGRES_OPERACAO_NAO_IMPLEMENTADA'
   });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    const error = new Error(data?.detalhe || data?.erro || data?.message || `Falha HTTP ${response.status}`);
-    error.statusCode = response.status;
-    throw error;
-  }
-
-  return data;
 }
 
 function criarErro(message, statusCode = 400) {

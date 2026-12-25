@@ -13,8 +13,8 @@ const INTERVALO_MS = 2500;
 const LIMITE_ESPERA_MS = 9 * 60 * 1000;
 
 function configuracao() {
-  const raw = String(process.env.LEGADO_BRIDGE_URL || '').trim();
-  const apiKey = String(process.env.LEGADO_BRIDGE_API_KEY || '').trim();
+  const raw = String(process.env.REPUBLICADOR_LOCAL_URL || process.env.LEGADO_BRIDGE_URL || '').trim();
+  const apiKey = String(process.env.REPUBLICADOR_LOCAL_API_KEY || process.env.LEGADO_BRIDGE_API_KEY || '').trim();
   if (!raw || !apiKey) throw new Error('Configure LEGADO_BRIDGE_URL e LEGADO_BRIDGE_API_KEY no Render para o download local.');
   let url;
   try { url = new URL(raw); } catch (_) { throw new Error('LEGADO_BRIDGE_URL inválida.'); }
