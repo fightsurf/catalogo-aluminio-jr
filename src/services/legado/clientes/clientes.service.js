@@ -11,6 +11,7 @@ const ERROS = Object.freeze({
     status: 503,
     mensagem: 'Não foi possível consultar os clientes. Tente novamente.'
   }),
+  CLIENTE_DADOS_INVALIDOS: Object.freeze({ status: 400, mensagem: 'Nome do cliente é obrigatório.' }),
   CLIENTE_ID_INVALIDO: Object.freeze({ status: 400, mensagem: 'Favorecido inválido.' })
 });
 
@@ -171,14 +172,65 @@ function criarServico({ pool } = {}) {
     return rows.length ? mapearCliente(rows[0]) : null;
   }
 
-  return {
-    listarClientes,
-    buscarCliente,
-    criarCliente: alteracaoIndisponivel,
-    atualizarCliente: alteracaoIndisponivel,
-    desativarCliente: alteracaoIndisponivel,
-    reativarCliente: alteracaoIndisponivel
-  };
+  const campos = { nome: 'nome', razao: 'razao', codigo: 'codigo', telefonePrincipal: 'telefone_principal', cidade: 'cidade', uf: 'uf' };
+  function dados(payload) {
+    const out = {};
+    for (const [key, col] of Object.entries(campos)) {
+      if (Object.hasOwn(payload, key)) out[col] = limparTexto(payload[key]);
+    }
+    if (Object.hasOwn(out, 'uf')) out.uf = out.uf.toUpperCase().slice(0, 2);
+    if (Object.hasOwn(payload, 'ativo')) {
+      out.ativo = normalizarAtivo(payload.ativo);
+      out.desativado = out.ativo ? 'N' : 'S';
+    }
+    return out;
+  }
+  function validarId(value) {
+    const id = normalizarInteiro(value);
+    if (!id || id > 2147483647) throw new ClientesError('CLIENTE_ID_INVALIDO');
+    return id;
+  }
+  async function criarCliente(payload = {}) {
+    const d = dados(payload);
+    if (!d.nome) throw new ClientesError('CLIENTE_DADOS_INVALIDOS');
+    const executor = pool || require('../../../../db/connection');
+    const client = await executor.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('LOCK TABLE public.clientes IN SHARE ROW EXCLUSIVE MODE');
+      const result = await client.query(`SELECT GREATEST(COALESCE((SELECT max(id) FROM public.clientes),0), COALESCE((SELECT max(favorecido) FROM erp_legado.favorecidos_origem),0)) + 1 AS id`);
+      const id = validarId(result.rows[0].id);
+      const row = { id, ...d, ativo: d.ativo ?? true, desativado: d.desativado ?? 'N', tipofavorecido: 1, geografia_status: 'pendente', geografia_motivo: 'cadastro_nativo' };
+      const cols = Object.keys(row);
+      const saved = await client.query(`INSERT INTO public.clientes AS c (${cols.join(', ')}, datacadastro) VALUES (${cols.map((_,i)=>'
+}
+
+module.exports = { ...criarServico(), criarServico, ClientesError };
++(i+1)).join(', ')}, CURRENT_DATE) RETURNING ${COLUNAS}`, Object.values(row));
+      await client.query('COMMIT');
+      return mapearCliente(saved.rows[0]);
+    } catch (err) {
+      await client.query('ROLLBACK').catch(()=>{});
+      throw err instanceof ClientesError ? err : new ClientesError('CLIENTES_INDISPONIVEIS');
+    } finally { client.release(); }
+  }
+  async function atualizarCliente(value, payload = {}) {
+    const id = validarId(value);
+    const d = dados(payload);
+    if (Object.hasOwn(d,'nome') && !d.nome) throw new ClientesError('CLIENTE_DADOS_INVALIDOS');
+    if (Object.hasOwn(d,'cidade') || Object.hasOwn(d,'uf')) {
+      d.cidade_id = null; d.geografia_status = 'pendente'; d.geografia_motivo = 'cadastro_alterado';
+    }
+    const cols = Object.keys(d);
+    if (!cols.length) return buscarCliente(id);
+    const rows = await consultar(`UPDATE public.clientes c SET ${cols.map((col,i)=>col+' = 
+}
+
+module.exports = { ...criarServico(), criarServico, ClientesError };
++(i+1)).join(', ')} WHERE c.id = ${cols.length+1} AND c.tipofavorecido = 1 RETURNING ${COLUNAS}`, [...Object.values(d),id]);
+    return rows.length ? mapearCliente(rows[0]) : null;
+  }
+  return { listarClientes, buscarCliente, criarCliente, atualizarCliente, desativarCliente: id => atualizarCliente(id,{ativo:false}), reativarCliente: id => atualizarCliente(id,{ativo:true}) };
 }
 
 module.exports = { ...criarServico(), criarServico, ClientesError };
