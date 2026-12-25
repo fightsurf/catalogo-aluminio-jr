@@ -684,6 +684,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
       // Os pedidos e vínculos são testados após a estrutura local, sem chamar a ponte Firebird.
       mapaPedidos
+        .then(() => require('./src/services/pedidos/identificadores-compat.service').preparar())
+        .then(resultado => console.log('[pedidos-v2-identificadores]', JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').prepararSequenciaVinculos())
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloCarradas({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]},1717,20215))
         .then(resultado => console.log('[pedidos-v2-ciclo-carradas]', JSON.stringify(resultado)))
