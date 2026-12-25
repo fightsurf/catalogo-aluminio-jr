@@ -4,6 +4,15 @@ const router = express.Router();
 const { requireAuth } = require('../../../middlewares/adminAuth.middleware');
 const resumoIA = require('../../../services/legado/pedido/resumo-pedido-ia.service');
 const vozResumoIA = require('../../../services/legado/pedido/resumo-pedido-voz-config.service');
+// As operações de escrita não podem ficar públicas quando o PostgreSQL for ativado.
+function exigirOrigemLocal(req,res,next){
+  const origin=req.get('origin');
+  if(origin){
+    try{if(new URL(origin).host!==req.get('host'))return res.status(403).json({success:false,erro:'Origem não autorizada.'});}
+    catch(_){return res.status(403).json({success:false,erro:'Origem inválida.'});}
+  }
+  return next();
+}
 
 // Preferência de voz exclusiva para a apresentação de pedidos, compartilhada entre telas e sessões.
 router.get('/pedidos/resumo-ia/config-voz', requireAuth, async (req, res) => {
@@ -40,13 +49,13 @@ router.post('/pedidos/:idMestre/resumo-ia', requireAuth, async (req, res) => {
 router.get('/pedidos/:idMestre/itens', controller.buscarItensPedido);
 router.get('/pedidos/:idMestre/carradas-disponiveis', controller.listarCarradasDisponiveis);
 router.post('/pedidos/:idMestre/whatsapp/pdf', controller.enviarPdfWhatsappPedido);
-router.post('/pedidos/:idMestre/calcular-volumes', controller.calcularVolumesPedido);
-router.post('/pedidos/:idMestre/copiar', controller.copiarPedido);
+router.post('/pedidos/:idMestre/calcular-volumes', requireAuth, exigirOrigemLocal, controller.calcularVolumesPedido);
+router.post('/pedidos/:idMestre/copiar', requireAuth, exigirOrigemLocal, controller.copiarPedido);
 router.post('/pedidos/:idMestre/particionar', controller.particionarPedido);
-router.post('/pedidos/:idMestre/cancelar', controller.cancelarPedido);
+router.post('/pedidos/:idMestre/cancelar', requireAuth, exigirOrigemLocal, controller.cancelarPedido);
 router.put('/pedidos/:idMestre/carrada', controller.alterarCarradaPedido);
 router.put('/pedidos/:idMestre/cliente', controller.alterarClientePedido);
-router.put('/pedidos/:idMestre', controller.atualizarPedido);
+router.put('/pedidos/:idMestre', requireAuth, exigirOrigemLocal, controller.atualizarPedido);
 
 // Consulta paralela administrativa; não substitui as rotas existentes.
 router.get('/pedidos-v2/:numero', requireAuth, async (req,res) => {
