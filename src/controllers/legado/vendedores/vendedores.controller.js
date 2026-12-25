@@ -12,7 +12,7 @@ async function listarVendedores(req, res) {
   } catch (error) {
     console.error('Erro ao consultar vendedores do legado:', error);
 
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       sucesso: false,
       erro: 'Erro ao consultar vendedores do sistema legado.',
       detalhe: error.message
@@ -38,7 +38,7 @@ async function buscarVendedor(req, res) {
   } catch (error) {
     console.error('Erro ao buscar vendedor do legado:', error);
 
-    return res.status(400).json({
+    return res.status(error.status || 400).json({
       sucesso: false,
       erro: error.message
     });
@@ -56,7 +56,7 @@ async function criarVendedor(req, res) {
   } catch (error) {
     console.error('Erro ao criar vendedor do legado:', error);
 
-    return res.status(400).json({
+    return res.status(error.status || 400).json({
       sucesso: false,
       erro: error.message
     });
@@ -81,7 +81,7 @@ async function atualizarVendedor(req, res) {
   } catch (error) {
     console.error('Erro ao atualizar vendedor do legado:', error);
 
-    return res.status(400).json({
+    return res.status(error.status || 400).json({
       sucesso: false,
       erro: error.message
     });
@@ -107,7 +107,7 @@ async function desativarVendedor(req, res) {
   } catch (error) {
     console.error('Erro ao desativar vendedor do legado:', error);
 
-    return res.status(400).json({
+    return res.status(error.status || 400).json({
       sucesso: false,
       erro: error.message
     });

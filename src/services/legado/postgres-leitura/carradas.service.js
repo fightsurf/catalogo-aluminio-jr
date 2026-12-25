@@ -1,0 +1,641 @@
+'use strict';
+
+// Consultas do contrato legado executadas exclusivamente no PostgreSQL.
+const database = require('./query');
+
+function limparTexto(valor) {
+  if (valor === undefined || valor === null) {
+    return '';
+  }
+
+  return String(valor).trim();
+}
+
+function formatarDataConsulta(valor) {
+  const texto = limparTexto(valor);
+
+  if (!texto) {
+    throw new Error('Informe a data para busca.');
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+    const [ano, mes, dia] = texto.split('-');
+    return `${ano}-${mes}-${dia}`;
+  }
+
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(texto)) {
+    const [dia, mes, ano] = texto.split('/');
+    return `${ano}-${mes}-${dia}`;
+  }
+
+  throw new Error('Data para busca inválida.');
+}
+
+function normalizarInteiro(valor, nomeCampo) {
+  const numero = Number(valor);
+
+  if (!Number.isInteger(numero) || numero <= 0) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+
+  return numero;
+}
+
+function normalizarListaInteiros(valor) {
+  const origem = Array.isArray(valor)
+    ? valor
+    : String(valor || '').split(',');
+
+  return [...new Set(
+    origem
+      .map((item) => Number.parseInt(item, 10))
+      .filter((numero) => Number.isInteger(numero) && numero > 0)
+  )];
+}
+
+function mapPedidoDisponivel(row) {
+  return {
+    saida: row.saida ?? null,
+    numero: limparTexto(row.numero),
+    data: row.data ?? null,
+    total: Number(row.total ?? 0),
+    cliente: {
+      favorecido: row.favorecido ?? null,
+      nome: limparTexto(row.cliente_nome),
+      cidade: limparTexto(row.cliente_cidade),
+      uf: limparTexto(row.cliente_uf)
+    }
+  };
+}
+
+function mapCarrada(row) {
+  return {
+    codigo: row.codigo ?? null,
+    data: row.data ?? null,
+    descricao: limparTexto(row.motorista),
+    analisado: limparTexto(row.analisado)
+  };
+}
+
+async function listarPedidosPorCliente(favorecido) {
+  const favorecidoId = normalizarInteiro(favorecido, 'favorecido');
+
+  const sql = `
+    SELECT
+      S.SAIDA,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.FAVORECIDO,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE_PRINCIPAL,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    WHERE S.FAVORECIDO = ?
+      AND S.TIPOPADRAO = 1
+      AND S.SITUACAO = 'N'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM GEORGE_CARRADA_PEDIDOS GCP
+        WHERE GCP.NUMERO = S.NUMERO
+      )
+    ORDER BY S.DATA DESC NULLS LAST, S.SAIDA DESC NULLS LAST
+  `;
+
+  const rows = await database.query(sql, [favorecidoId]);
+  return rows.map(mapPedidoDisponivel);
+}
+
+async function listarPedidosPorData(data) {
+  const dataConsulta = formatarDataConsulta(data);
+
+  const sql = `
+    SELECT
+      S.SAIDA,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.FAVORECIDO,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    WHERE CAST(S.DATA AS DATE) = CAST(? AS DATE)
+      AND S.EMPRESA = -1
+      AND S.PDV = 0
+      AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+    ORDER BY S.NUMERO NULLS FIRST
+  `;
+
+  const rows = await database.query(sql, [dataConsulta]);
+  return rows.map(mapPedidoDisponivel);
+}
+
+async function listarPedidosPorNumero(numero) {
+  const texto = limparTexto(numero);
+
+  if (!texto) {
+    return [];
+  }
+
+  const sql = `
+    SELECT
+      S.SAIDA,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.FAVORECIDO,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    WHERE S.TIPOPADRAO = 1
+      AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+      AND UPPER(S.NUMERO) LIKE ? ESCAPE ''
+      AND NOT EXISTS (
+        SELECT 1
+        FROM GEORGE_CARRADA_PEDIDOS GCP
+        WHERE GCP.NUMERO = S.NUMERO
+      )
+    ORDER BY S.NUMERO NULLS FIRST
+  `;
+
+  const rows = await database.query(sql, [`${texto.toUpperCase()}%`]);
+  return rows.map(mapPedidoDisponivel);
+}
+
+async function listarCarradasDisponiveis(codigoAtual, dias = 120) {
+  const codigoCarradaAtual = normalizarInteiro(codigoAtual, 'codigoAtual');
+  const diasNumero = Number(dias);
+  const diasLimite = Number.isFinite(diasNumero) && diasNumero > 0 ? Math.trunc(diasNumero) : 120;
+  const dataLimite = new Date();
+  dataLimite.setHours(0, 0, 0, 0);
+  dataLimite.setDate(dataLimite.getDate() - diasLimite);
+
+  const sql = `
+    SELECT
+      GC.CODIGO,
+      GC.DATA,
+      GC.MOTORISTA,
+      GC.ANALISADO
+    FROM GEORGE_CARRADA GC
+    WHERE GC.CODIGO <> ?
+      AND GC.DATA >= ?
+    ORDER BY GC.DATA DESC NULLS LAST, GC.CODIGO DESC NULLS LAST
+  `;
+
+  const rows = await database.query(sql, [codigoCarradaAtual, dataLimite]);
+  return rows.map(mapCarrada);
+}
+
+async function listarCarradas() {
+  const sql = `
+    SELECT
+      GC.CODIGO,
+      GC.DATA,
+      GC.MOTORISTA,
+      GC.ANALISADO
+    FROM GEORGE_CARRADA GC
+    ORDER BY GC.CODIGO DESC NULLS LAST
+  `;
+
+  const rows = await database.query(sql, []);
+  return rows.map((row) => ({
+    ...mapCarrada(row),
+    totalPedidos: 0
+  }));
+}
+
+async function listarCarradasComResumoProducao(opcoes = {}) {
+  const diasNumero = Number(opcoes?.dias);
+  const diasLimite = Number.isFinite(diasNumero) && diasNumero > 0
+    ? Math.trunc(diasNumero)
+    : null;
+  const codigosFiltro = normalizarListaInteiros(opcoes?.codigos);
+  const params = [];
+  const filtros = [];
+
+  if (codigosFiltro.length) {
+    filtros.push(`GC.CODIGO IN (${codigosFiltro.map(() => '?').join(', ')})`);
+    params.push(...codigosFiltro);
+  }
+
+  if (diasLimite) {
+    const dataLimite = new Date();
+    dataLimite.setHours(0, 0, 0, 0);
+    dataLimite.setDate(dataLimite.getDate() - diasLimite);
+    filtros.push('GC.DATA >= ?');
+    params.push(dataLimite);
+  }
+
+  const sql = `
+    SELECT
+      GC.CODIGO,
+      GC.DATA,
+      GC.MOTORISTA,
+      GC.ANALISADO,
+      GCP.CODIGO AS CODIGO_PEDIDO_CARRADA,
+      GCP.NUMERO,
+      GCP.EMPRESA,
+      GCP.SAIDA,
+      GCP.PDV,
+      S.SAIDA AS SAIDA_ATIVA,
+      S.TOTAL,
+      SUM(COALESCE(T.QUANTIDADE, 0)) AS QUANTIDADE_ITENS
+    FROM GEORGE_CARRADA GC
+    LEFT JOIN GEORGE_CARRADA_PEDIDOS GCP
+      ON GCP.CODIGO_CARRADA = GC.CODIGO
+    LEFT JOIN SAIDAS S
+      ON S.EMPRESA = GCP.EMPRESA
+     AND S.SAIDA = GCP.SAIDA
+     AND S.PDV = GCP.PDV
+     AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+    LEFT JOIN SAIDASITENS T
+      ON T.SAIDA = GCP.SAIDA
+     AND S.SAIDA IS NOT NULL
+     AND COALESCE(TRIM(UPPER(T.SITUACAO)), '') <> 'C'
+    ${filtros.length ? `WHERE ${filtros.join(' AND ')}` : ''}
+    GROUP BY
+      GC.CODIGO,
+      GC.DATA,
+      GC.MOTORISTA,
+      GC.ANALISADO,
+      GCP.CODIGO,
+      GCP.NUMERO,
+      GCP.EMPRESA,
+      GCP.SAIDA,
+      GCP.PDV,
+      S.SAIDA,
+      S.TOTAL
+    ORDER BY GC.CODIGO DESC NULLS LAST, GCP.CODIGO NULLS FIRST
+  `;
+
+  const rows = await database.query(sql, params);
+  const mapa = new Map();
+
+  rows.forEach((row) => {
+    const codigo = row.codigo ?? null;
+
+    if (!codigo) {
+      return;
+    }
+
+    if (!mapa.has(codigo)) {
+      mapa.set(codigo, {
+        ...mapCarrada(row),
+        totalPedidos: 0,
+        quantidadeItens: 0,
+        quantidade_itens: 0,
+        valorTotalPedidos: 0,
+        pedidosResumo: []
+      });
+    }
+
+    const carrada = mapa.get(codigo);
+    const saidaAtiva = row.saida_ativa ?? null;
+
+    // O vínculo em GEORGE_CARRADA_PEDIDOS é mantido como histórico,
+    // mas pedidos cancelados (ou órfãos) não participam dos totais da carrada.
+    if (!saidaAtiva) {
+      return;
+    }
+
+    const numero = limparTexto(row.numero);
+    const saida = saidaAtiva;
+
+    if (!numero && !saida) {
+      return;
+    }
+
+    const quantidadeItens = Number(row.quantidade_itens ?? 0);
+    const totalPedido = Number(row.total ?? 0);
+
+    carrada.totalPedidos += 1;
+    carrada.quantidadeItens += quantidadeItens;
+    carrada.quantidade_itens = carrada.quantidadeItens;
+    carrada.valorTotalPedidos += totalPedido;
+
+    carrada.pedidosResumo.push({
+      numero,
+      saida,
+      empresa: row.empresa ?? null,
+      pdv: row.pdv ?? null,
+      total: totalPedido,
+      quantidadeItens,
+      quantidade_itens: quantidadeItens
+    });
+  });
+
+  return Array.from(mapa.values());
+}
+
+async function listarCarradasDetalhesProducao(opcoes = {}) {
+  const codigosFiltro = normalizarListaInteiros(opcoes?.codigos);
+
+  if (!codigosFiltro.length) {
+    return [];
+  }
+
+  const sql = `
+    SELECT
+      GC.CODIGO,
+      GC.DATA,
+      GC.MOTORISTA,
+      GC.ANALISADO,
+      GCP.CODIGO AS CODIGO_PEDIDO_CARRADA,
+      GCP.NUMERO,
+      GCP.QTDE_VOLUME,
+      GCP.CODIGO_CARRADA,
+      GCP.OBSERVACAO,
+      GCP.EMPRESA,
+      GCP.SAIDA,
+      GCP.PDV,
+      GCP.ENTREGA,
+      GCP.OBS_ENTREGA,
+      S.SAIDA AS SAIDA_ATIVA,
+      S.DATA AS PEDIDO_DATA,
+      S.CAMPO01 AS DATA_EXPEDICAO,
+      S.TOTAL,
+      S.FAVORECIDO,
+      TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE_PRINCIPAL,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF,
+      T.ITEM,
+      T.DESCRICAO AS DESCRICAO_SAIDA,
+      TRIM(COALESCE(I.DESCRICAO, '')) AS DESCRICAO_ITEM_ORIGINAL,
+      T.QUANTIDADE,
+      T.PRECO,
+      T.SUBTOTALITEM
+    FROM GEORGE_CARRADA GC
+    LEFT JOIN GEORGE_CARRADA_PEDIDOS GCP
+      ON GCP.CODIGO_CARRADA = GC.CODIGO
+    LEFT JOIN SAIDAS S
+      ON S.EMPRESA = GCP.EMPRESA
+     AND S.SAIDA = GCP.SAIDA
+     AND S.PDV = GCP.PDV
+     AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
+    LEFT JOIN SAIDASITENS T
+      ON T.SAIDA = GCP.SAIDA
+     AND S.SAIDA IS NOT NULL
+     AND COALESCE(TRIM(UPPER(T.SITUACAO)), '') <> 'C'
+    LEFT JOIN ITENS I ON I.ITEM = T.ITEM
+    WHERE GC.CODIGO IN (${codigosFiltro.map(() => '?').join(', ')})
+    ORDER BY GC.CODIGO DESC NULLS LAST, GCP.CODIGO NULLS FIRST, T.SEQUENCIA NULLS FIRST
+  `;
+
+  const rows = await database.query(sql, codigosFiltro);
+  const mapaCarradas = new Map();
+
+  rows.forEach((row) => {
+    const codigoCarrada = row.codigo ?? null;
+
+    if (!codigoCarrada) {
+      return;
+    }
+
+    if (!mapaCarradas.has(codigoCarrada)) {
+      mapaCarradas.set(codigoCarrada, {
+        ...mapCarrada(row),
+        totalPedidos: 0,
+        pedidos: [],
+        _pedidosMap: new Map()
+      });
+    }
+
+    const carrada = mapaCarradas.get(codigoCarrada);
+    const saidaAtiva = row.saida_ativa ?? null;
+
+    // Mantém a carrada no retorno mesmo quando todos os seus pedidos foram
+    // cancelados, porém não devolve os pedidos cancelados para semana/progresso.
+    if (!saidaAtiva) {
+      return;
+    }
+
+    const codigoPedidoCarrada = row.codigo_pedido_carrada ?? null;
+    const numero = limparTexto(row.numero);
+    const saida = saidaAtiva;
+
+    if (!codigoPedidoCarrada && !numero && !saida) {
+      return;
+    }
+
+    const chavePedido = codigoPedidoCarrada || `${numero}|${saida || ''}`;
+
+    if (!carrada._pedidosMap.has(chavePedido)) {
+      const pedido = {
+        codigo: codigoPedidoCarrada,
+        numero,
+        qtdeVolume: row.qtde_volume ?? 0,
+        codigoCarrada: row.codigo_carrada ?? codigoCarrada,
+        observacao: limparTexto(row.observacao),
+        empresa: row.empresa ?? null,
+        saida,
+        pdv: row.pdv ?? null,
+        entrega: limparTexto(row.entrega),
+        observacaoEntrega: limparTexto(row.obs_entrega),
+        data: row.pedido_data ?? null,
+        dataExpedicao: limparTexto(row.data_expedicao),
+        total: Number(row.total ?? 0),
+        vendedor: { nome: limparTexto(row.vendedor_nome) },
+        cliente: {
+          favorecido: row.favorecido ?? null,
+          nome: limparTexto(row.cliente_nome),
+          telefonePrincipal: limparTexto(row.cliente_telefone_principal),
+          cidade: limparTexto(row.cliente_cidade),
+          uf: limparTexto(row.cliente_uf)
+        },
+        itens: []
+      };
+
+      carrada._pedidosMap.set(chavePedido, pedido);
+      carrada.pedidos.push(pedido);
+    }
+
+    const pedido = carrada._pedidosMap.get(chavePedido);
+    const itemCodigo = row.item ?? null;
+    const descricao = limparTexto(row.descricao_saida);
+    const descricaoOriginal = limparTexto(row.descricao_item_original);
+    const quantidade = Number(row.quantidade ?? 0);
+
+    if (itemCodigo || descricao || descricaoOriginal || quantidade) {
+      pedido.itens.push({
+        item: itemCodigo,
+        descricao,
+        descricaoOriginal,
+        quantidade,
+        preco: Number(row.preco ?? 0),
+        subtotal: Number(row.subtotalitem ?? 0)
+      });
+    }
+  });
+
+  return Array.from(mapaCarradas.values()).map((carrada) => {
+    const { _pedidosMap, ...limpa } = carrada;
+    return {
+      ...limpa,
+      totalPedidos: limpa.pedidos.length
+    };
+  });
+}
+
+async function buscarCarrada(codigo, tx = database) {
+  const codigoCarrada = normalizarInteiro(codigo, 'codigo');
+  const rows = await tx.query(
+    `
+      SELECT
+        GC.CODIGO,
+        GC.DATA,
+        GC.MOTORISTA,
+        GC.ANALISADO
+      FROM GEORGE_CARRADA GC
+      WHERE GC.CODIGO = ?
+    `,
+    [codigoCarrada]
+  );
+
+  return rows[0] ? mapCarrada(rows[0]) : null;
+}
+
+async function buscarPedidosDaCarrada(codigoCarrada, tx = database) {
+  const codigo = normalizarInteiro(codigoCarrada, 'codigoCarrada');
+
+  const sql = `
+    SELECT
+      GCP.CODIGO,
+      GCP.NUMERO,
+      GCP.QTDE_VOLUME,
+      GCP.CODIGO_CARRADA,
+      GCP.OBSERVACAO,
+      GCP.EMPRESA,
+      GCP.SAIDA,
+      GCP.PDV,
+      GCP.ENTREGA,
+      GCP.OBS_ENTREGA,
+      S.DATA,
+      S.OBS AS OBS_PEDIDO,
+      S.CAMPO01 AS DATA_EXPEDICAO,
+      S.TOTAL,
+      S.FAVORECIDO,
+      TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE_PRINCIPAL,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF
+    FROM GEORGE_CARRADA_PEDIDOS GCP
+    INNER JOIN SAIDAS S
+      ON S.EMPRESA = GCP.EMPRESA
+     AND S.SAIDA = GCP.SAIDA
+     AND S.PDV = GCP.PDV
+     AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
+    WHERE GCP.CODIGO_CARRADA = ?
+    ORDER BY GCP.CODIGO NULLS FIRST
+  `;
+
+  const rows = await tx.query(sql, [codigo]);
+
+  return rows.map((row) => ({
+    codigo: row.codigo ?? null,
+    numero: limparTexto(row.numero),
+    qtdeVolume: row.qtde_volume ?? 0,
+    codigoCarrada: row.codigo_carrada ?? null,
+    observacao: limparTexto(row.observacao),
+    empresa: row.empresa ?? null,
+    saida: row.saida ?? null,
+    pdv: row.pdv ?? null,
+    entrega: limparTexto(row.entrega),
+    observacaoEntrega: limparTexto(row.obs_entrega),
+    observacaoPedido: limparTexto(row.obs_pedido),
+    data: row.data ?? null,
+    dataExpedicao: limparTexto(row.data_expedicao),
+    total: Number(row.total ?? 0),
+    vendedor: { nome: limparTexto(row.vendedor_nome) },
+    cliente: {
+      favorecido: row.favorecido ?? null,
+      nome: limparTexto(row.cliente_nome),
+      telefonePrincipal: limparTexto(row.cliente_telefone_principal),
+      cidade: limparTexto(row.cliente_cidade),
+      uf: limparTexto(row.cliente_uf)
+    }
+  }));
+}
+
+async function buscarItensDosPedidos(saidas, tx = database) {
+  const ids = [...new Set(saidas.map(saida => normalizarInteiro(saida, 'saida')))];
+  const porSaida = new Map(ids.map(id => [id, []]));
+  if (!ids.length) return porSaida;
+  const sql = `
+    SELECT
+      T.SAIDA,
+      T.ITEM,
+      T.DESCRICAO AS DESCRICAO_SAIDA,
+      TRIM(COALESCE(I.DESCRICAO, '')) AS DESCRICAO_ITEM_ORIGINAL,
+      T.QUANTIDADE,
+      T.PRECO,
+      T.SUBTOTALITEM
+    FROM SAIDASITENS T
+    LEFT JOIN ITENS I ON I.ITEM = T.ITEM
+    WHERE T.SAIDA IN (${ids.map(() => '?').join(', ')})
+      AND COALESCE(TRIM(UPPER(T.SITUACAO)), '') <> 'C'
+    ORDER BY T.SAIDA NULLS FIRST, T.SEQUENCIA NULLS FIRST
+  `;
+
+  const rows = await tx.query(sql, ids);
+  for (const row of rows) {
+    const itens = porSaida.get(Number(row.saida));
+    if (!itens) throw new Error('Itens incompatíveis com os pedidos da carrada.');
+    itens.push({
+      item: row.item ?? null,
+      descricao: limparTexto(row.descricao_saida),
+      descricaoOriginal: limparTexto(row.descricao_item_original),
+      quantidade: Number(row.quantidade ?? 0),
+      preco: Number(row.preco ?? 0),
+      subtotal: Number(row.subtotalitem ?? 0)
+    });
+  }
+  return porSaida;
+}
+
+async function buscarDetalheCarrada(codigo, tx = database) {
+  const carrada = await buscarCarrada(codigo, tx);
+
+  if (!carrada) {
+    return null;
+  }
+
+  const pedidos = await buscarPedidosDaCarrada(codigo, tx);
+
+  // SAIDASITENS ainda não possui índice de negócio na cópia privada.
+  // Ler todos os itens da carrada de uma vez evita uma varredura por pedido.
+  const itensPorSaida = await buscarItensDosPedidos(pedidos.map(pedido => pedido.saida).filter(Boolean), tx);
+  const pedidosComItens = pedidos.map(pedido => ({
+    ...pedido,
+    itens: (itensPorSaida.get(Number(pedido.saida)) || []).map(item => ({ ...item }))
+  }));
+
+  return {
+    ...carrada,
+    totalPedidos: pedidosComItens.length,
+    pedidos: pedidosComItens
+  };
+}
+
+module.exports = {
+  listarPedidosPorCliente,
+  listarPedidosPorData,
+  listarPedidosPorNumero,
+  listarCarradasDisponiveis,
+  listarCarradas,
+  listarCarradasComResumoProducao,
+  listarCarradasDetalhesProducao,
+  buscarDetalheCarrada
+};

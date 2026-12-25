@@ -107,6 +107,7 @@ async function prepararPayloadLegado(payload = {}) {
 }
 
 async function inserirPedido(payload) {
+  require('../postgres-leitura/dispatcher').assertReadOnly('POST', '/api/pedidos-insercao');
   const baseUrl = getBridgeBaseUrl();
 
   if (!baseUrl) {

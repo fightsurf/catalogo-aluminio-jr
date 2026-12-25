@@ -29,6 +29,8 @@ function montarHeaders() {
 }
 
 async function request(method, path, { query = {}, body } = {}) {
+  const local = await require('./postgres-leitura/dispatcher').dispatch(method, path, { query, body });
+  if (local !== undefined) return local;
   const response = await fetch(montarUrl(path, query), {
     method,
     headers: montarHeaders(),

@@ -1,0 +1,258 @@
+'use strict';
+// Leitura PostgreSQL; sem fallback para a ponte da fábrica.
+const db = require('./query');
+
+function limparTexto(valor) {
+  if (valor === undefined || valor === null) return '';
+  return String(valor).trim();
+}
+
+function inteiroOpcional(valor, nomeCampo) {
+  const texto = limparTexto(valor);
+  if (!texto) return null;
+  const numero = Number(texto);
+  if (!Number.isInteger(numero)) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+  return numero;
+}
+
+function numeroOpcional(valor, nomeCampo) {
+  const texto = limparTexto(valor).replace(',', '.');
+  if (!texto) return null;
+  const numero = Number(texto);
+  if (!Number.isFinite(numero)) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+  return numero;
+}
+
+function dataOpcional(valor, nomeCampo) {
+  const texto = limparTexto(valor);
+  if (!texto) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+  const parsed = new Date(`${texto}T00:00:00Z`);
+  if (!Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== texto) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+  return texto;
+}
+
+function mapCheque(row) {
+  return {
+    codigo: row.codigo ?? null,
+    codVenda: row.cod_venda ?? null,
+    condicao: limparTexto(row.condicao),
+    dataVencimento: row.data_vencimento ?? null,
+    pago: limparTexto(row.pago),
+    dataPgto: row.data_pgto ?? null,
+    valor: Number(row.valor ?? 0),
+    titularCheque: limparTexto(row.titular_cheque),
+    numeroCheque: limparTexto(row.numero_cheque),
+    numeroPedido: limparTexto(row.numero),
+    cliente: limparTexto(row.favorecido),
+    vendedor: limparTexto(row.vendedor),
+    fornecedorEncaminhamento: limparTexto(row.fornecedor_encaminhamento),
+    chequeEncaminhaCod: row.cheque_encaminha_cod ?? null,
+    chequeEncaminhadoDescricao: limparTexto(row.cheque_encaminhado_descricao),
+    chequeEncaminhadoData: row.cheque_encaminhado_data ?? null
+  };
+}
+
+async function listarCheques(filtros = {}) {
+  const condicoes = ["UPPER(TRIM(COALESCE(GVP.CONDICAO, ''))) = 'C'"];
+  const parametros = [];
+
+  const codigo = inteiroOpcional(filtros.codigo, 'codigo');
+  const codVenda = inteiroOpcional(filtros.codVenda || filtros.cod_venda, 'codVenda');
+  const chequeEncaminhaCod = inteiroOpcional(
+    filtros.chequeEncaminhaCod || filtros.cheque_encaminha_cod,
+    'chequeEncaminhaCod'
+  );
+  const valorMin = numeroOpcional(filtros.valorMin || filtros.valor_min, 'valorMin');
+  const valorMax = numeroOpcional(filtros.valorMax || filtros.valor_max, 'valorMax');
+  const vencimentoInicial = dataOpcional(
+    filtros.vencimentoInicial || filtros.vencimento_inicial,
+    'vencimentoInicial'
+  );
+  const vencimentoFinal = dataOpcional(
+    filtros.vencimentoFinal || filtros.vencimento_final,
+    'vencimentoFinal'
+  );
+  const pagamentoInicial = dataOpcional(
+    filtros.pagamentoInicial || filtros.pagamento_inicial,
+    'pagamentoInicial'
+  );
+  const pagamentoFinal = dataOpcional(
+    filtros.pagamentoFinal || filtros.pagamento_final,
+    'pagamentoFinal'
+  );
+  const encaminhamentoInicial = dataOpcional(
+    filtros.encaminhamentoInicial || filtros.encaminhamento_inicial,
+    'encaminhamentoInicial'
+  );
+  const encaminhamentoFinal = dataOpcional(
+    filtros.encaminhamentoFinal || filtros.encaminhamento_final,
+    'encaminhamentoFinal'
+  );
+
+  if (vencimentoInicial && vencimentoFinal && vencimentoInicial > vencimentoFinal) {
+    throw new Error('A data inicial de vencimento não pode ser maior que a data final.');
+  }
+  if (pagamentoInicial && pagamentoFinal && pagamentoInicial > pagamentoFinal) {
+    throw new Error('A data inicial de pagamento não pode ser maior que a data final.');
+  }
+  if (encaminhamentoInicial && encaminhamentoFinal && encaminhamentoInicial > encaminhamentoFinal) {
+    throw new Error('A data inicial de encaminhamento não pode ser maior que a data final.');
+  }
+  if (valorMin !== null && valorMax !== null && valorMin > valorMax) {
+    throw new Error('O valor mínimo não pode ser maior que o valor máximo.');
+  }
+
+  if (codigo !== null) {
+    condicoes.push('GVP.CODIGO = ?');
+    parametros.push(codigo);
+  }
+  if (codVenda !== null) {
+    condicoes.push('GVP.COD_VENDA = ?');
+    parametros.push(codVenda);
+  }
+
+  const numeroPedido = limparTexto(filtros.numeroPedido || filtros.numero_pedido);
+  if (numeroPedido) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GV.NUMERO, \'\'))), UPPER(?)) > 0');
+    parametros.push(numeroPedido);
+  }
+
+  const cliente = limparTexto(filtros.cliente || filtros.favorecido);
+  if (cliente) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(F1.NOME, \'\'))), UPPER(?)) > 0');
+    parametros.push(cliente);
+  }
+
+  const vendedor = limparTexto(filtros.vendedor);
+  if (vendedor) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(F2.NOME, \'\'))), UPPER(?)) > 0');
+    parametros.push(vendedor);
+  }
+
+  const titularCheque = limparTexto(filtros.titularCheque || filtros.titular_cheque);
+  if (titularCheque) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GVP.TITULAR_CHEQUE, \'\'))), UPPER(?)) > 0');
+    parametros.push(titularCheque);
+  }
+
+  const numeroCheque = limparTexto(filtros.numeroCheque || filtros.numero_cheque);
+  if (numeroCheque) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GVP.NUMERO_CHEQUE, \'\'))), UPPER(?)) > 0');
+    parametros.push(numeroCheque);
+  }
+
+  const pago = limparTexto(filtros.pago).toUpperCase();
+  if (pago) {
+    if (!['S', 'N'].includes(pago)) {
+      throw new Error('Campo inválido: pago');
+    }
+    condicoes.push("UPPER(TRIM(COALESCE(GVP.PAGO, ''))) = ?");
+    parametros.push(pago);
+  }
+
+  if (vencimentoInicial) {
+    condicoes.push('CAST(GVP.DATA_VENCIMENTO AS DATE) >= CAST(? AS DATE)');
+    parametros.push(vencimentoInicial);
+  }
+  if (vencimentoFinal) {
+    condicoes.push('CAST(GVP.DATA_VENCIMENTO AS DATE) <= CAST(? AS DATE)');
+    parametros.push(vencimentoFinal);
+  }
+  if (pagamentoInicial) {
+    condicoes.push('CAST(GVP.DATA_PGTO AS DATE) >= CAST(? AS DATE)');
+    parametros.push(pagamentoInicial);
+  }
+  if (pagamentoFinal) {
+    condicoes.push('CAST(GVP.DATA_PGTO AS DATE) <= CAST(? AS DATE)');
+    parametros.push(pagamentoFinal);
+  }
+  if (valorMin !== null) {
+    condicoes.push('GVP.VALOR >= ?');
+    parametros.push(valorMin);
+  }
+  if (valorMax !== null) {
+    condicoes.push('GVP.VALOR <= ?');
+    parametros.push(valorMax);
+  }
+
+  const fornecedor = limparTexto(
+    filtros.fornecedorEncaminhamento || filtros.fornecedor_encaminhamento
+  );
+  if (fornecedor) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(F3.NOME, \'\'))), UPPER(?)) > 0');
+    parametros.push(fornecedor);
+  }
+
+  if (chequeEncaminhaCod !== null) {
+    condicoes.push('GCES.CHEQUE_ENCAMINHA_COD = ?');
+    parametros.push(chequeEncaminhaCod);
+  }
+
+  const descricao = limparTexto(
+    filtros.chequeEncaminhadoDescricao || filtros.cheque_encaminhado_descricao
+  );
+  if (descricao) {
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GCEN.DESCRICAO, \'\'))), UPPER(?)) > 0');
+    parametros.push(descricao);
+  }
+
+  if (encaminhamentoInicial) {
+    condicoes.push('CAST(GCEN.DATA AS DATE) >= CAST(? AS DATE)');
+    parametros.push(encaminhamentoInicial);
+  }
+  if (encaminhamentoFinal) {
+    condicoes.push('CAST(GCEN.DATA AS DATE) <= CAST(? AS DATE)');
+    parametros.push(encaminhamentoFinal);
+  }
+
+  const sql = `
+    SELECT
+      GVP.CODIGO,
+      GVP.COD_VENDA,
+      GVP.CONDICAO,
+      GVP.DATA_VENCIMENTO,
+      GVP.PAGO,
+      GVP.DATA_PGTO,
+      GVP.VALOR,
+      GVP.TITULAR_CHEQUE,
+      GVP.NUMERO_CHEQUE,
+      GV.NUMERO,
+      TRIM(COALESCE(F1.NOME, '')) AS FAVORECIDO,
+      TRIM(COALESCE(F2.NOME, '')) AS VENDEDOR,
+      TRIM(COALESCE(F3.NOME, '')) AS FORNECEDOR_ENCAMINHAMENTO,
+      GCES.CHEQUE_ENCAMINHA_COD,
+      TRIM(COALESCE(GCEN.DESCRICAO, '')) AS CHEQUE_ENCAMINHADO_DESCRICAO,
+      GCEN.DATA AS CHEQUE_ENCAMINHADO_DATA
+    FROM GEORGE_VENDAS_PGTO GVP
+    JOIN GEORGE_VENDAS GV
+      ON GVP.COD_VENDA = GV.CODIGO
+    JOIN FAVORECIDOS F1
+      ON GV.FAVORECIDO = F1.FAVORECIDO
+    LEFT JOIN FAVORECIDOS F2
+      ON GV.VENDEDOR = F2.FAVORECIDO
+    LEFT JOIN GEORGE_CHEQUES_ESCOLHA GCES
+      ON GVP.CODIGO = GCES.CARRADA_PEDIDOS_PGTO_COD
+    LEFT JOIN GEORGE_CHEQUES_ENCAMINHA GCEN
+      ON GCEN.CODIGO = GCES.CHEQUE_ENCAMINHA_COD
+    LEFT JOIN FAVORECIDOS F3
+      ON GCEN.FAVORECIDO = F3.FAVORECIDO
+    WHERE ${condicoes.join('\n      AND ')}
+    ORDER BY GVP.DATA_VENCIMENTO DESC NULLS LAST, GVP.CODIGO DESC NULLS LAST
+  `;
+
+  const rows = await db.query(sql, parametros);
+  return rows.map(mapCheque);
+}
+
+module.exports = {
+  listarCheques
+};

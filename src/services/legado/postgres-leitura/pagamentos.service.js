@@ -1,0 +1,530 @@
+'use strict';
+
+// Consultas do contrato legado executadas exclusivamente no PostgreSQL.
+const database = require('./query');
+
+const EMPRESA_PADRAO = -1;
+const PDV_PADRAO = 0;
+const EPSILON_TOTAL = 0.0001;
+
+function limparTexto(valor) {
+  if (valor === undefined || valor === null) {
+    return '';
+  }
+
+  return String(valor).trim();
+}
+
+function normalizarInteiro(valor, nomeCampo) {
+  const numero = Number(valor);
+
+  if (!Number.isInteger(numero)) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+
+  return numero;
+}
+
+function normalizarInteiroPositivo(valor, nomeCampo) {
+  const numero = Number(valor);
+
+  if (!Number.isInteger(numero) || numero <= 0) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+
+  return numero;
+}
+
+function normalizarNumeroTexto(valor) {
+  const texto = limparTexto(valor);
+
+  if (!texto) {
+    return '';
+  }
+
+  return texto;
+}
+
+function normalizarValorFiltro(valor, nomeCampo) {
+  const texto = limparTexto(valor);
+
+  if (!texto) {
+    return null;
+  }
+
+  let numero;
+
+  if (typeof valor === 'number') {
+    numero = valor;
+  } else {
+    const textoOriginal = texto
+      .replace(/\s+/g, '')
+      .replace(/[^0-9,.-]/g, '');
+
+    if (!textoOriginal) {
+      throw new Error(`Campo inválido: ${nomeCampo}`);
+    }
+
+    const ultimaVirgula = textoOriginal.lastIndexOf(',');
+    const ultimoPonto = textoOriginal.lastIndexOf('.');
+    let textoNormalizado = textoOriginal;
+
+    if (ultimaVirgula >= 0 && ultimoPonto >= 0) {
+      const separadorDecimal = ultimaVirgula > ultimoPonto ? ',' : '.';
+      const separadorMilhar = separadorDecimal === ',' ? '.' : ',';
+      textoNormalizado = textoOriginal
+        .split(separadorMilhar).join('')
+        .replace(separadorDecimal, '.');
+    } else if (ultimaVirgula >= 0) {
+      textoNormalizado = textoOriginal.replace(/\./g, '').replace(',', '.');
+    } else if (ultimoPonto >= 0) {
+      const partes = textoOriginal.split('.');
+      const casasFinais = partes[partes.length - 1].length;
+      const pontosComoMilhar = partes.length > 2 || casasFinais === 3;
+      textoNormalizado = pontosComoMilhar ? partes.join('') : textoOriginal;
+    }
+
+    numero = Number(textoNormalizado);
+  }
+
+  if (!Number.isFinite(numero) || numero < 0) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+
+  return Number(numero.toFixed(2));
+}
+
+function formatarDataConsulta(valor) {
+  const texto = limparTexto(valor);
+
+  if (!texto) {
+    throw new Error('Informe a data para busca.');
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+    const [ano, mes, dia] = texto.split('-');
+    return `${ano}-${mes}-${dia}`;
+  }
+
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(texto)) {
+    const [dia, mes, ano] = texto.split('/');
+    return `${ano}-${mes}-${dia}`;
+  }
+
+  throw new Error('Data para busca inválida.');
+}
+
+function normalizarDataISO(valor, nomeCampo) {
+  const texto = limparTexto(valor);
+
+  if (!texto) {
+    return null;
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+
+  return new Date(`${texto}T00:00:00`);
+}
+
+function mapPedido(row) {
+  return {
+    empresa: row.empresa ?? EMPRESA_PADRAO,
+    saida: row.saida ?? null,
+    pdv: row.pdv ?? PDV_PADRAO,
+    numero: limparTexto(row.numero),
+    data: row.data ?? null,
+    total: Number(row.total ?? 0),
+    desconto: Number(row.desconto ?? 0),
+    observacao: limparTexto(row.obs),
+    favorecido: row.favorecido ?? null,
+    vendedor: row.vendedor ?? null,
+    cliente: {
+      favorecido: row.favorecido ?? null,
+      nome: limparTexto(row.cliente_nome),
+      cidade: limparTexto(row.cliente_cidade),
+      uf: limparTexto(row.cliente_uf),
+      telefone1: limparTexto(row.cliente_telefone1 || row.cliente_telefone_principal),
+      telefonePrincipal: limparTexto(row.cliente_telefone1 || row.cliente_telefone_principal)
+    },
+    vendedorInfo: {
+      favorecido: row.vendedor ?? null,
+      nome: limparTexto(row.vendedor_nome)
+    }
+  };
+}
+
+function mapPagamento(row) {
+  const valor = Number(row.valor ?? 0);
+  const condicao = limparTexto(row.condicao).toUpperCase();
+  const pago = limparTexto(row.pago).toUpperCase();
+
+  return {
+    codigo: row.codigo ?? null,
+    codVenda: row.cod_venda ?? null,
+    empresa: row.empresa ?? null,
+    saida: row.saida ?? null,
+    pdv: row.pdv ?? null,
+    condicao,
+    tipoLabel: condicao === 'C' ? 'Cheque' : condicao === 'V' ? 'À vista' : condicao,
+    dataVencimento: row.data_vencimento ?? null,
+    pago,
+    situacaoLabel: pago === 'S' ? 'Pago' : pago === 'N' ? 'Pendente' : pago,
+    dataPgto: row.data_pgto ?? null,
+    valor,
+    titularCheque: limparTexto(row.titular_cheque),
+    observacao: limparTexto(row.observacao),
+    numeroCheque: limparTexto(row.numero_cheque)
+  };
+}
+
+function mapPagamentoRealizado(row) {
+  return {
+    codigo: row.codigo ?? null,
+    dataPagamento: row.data_pgto ?? null,
+    valor: Number(row.valor ?? 0),
+    numeroPedido: limparTexto(row.numero_pedido),
+    nomeCliente: limparTexto(row.nome_cliente),
+    favorecido: row.favorecido ?? null,
+    empresa: row.empresa ?? null,
+    saida: row.saida ?? null,
+    pdv: row.pdv ?? null
+  };
+}
+
+async function listarPagamentosRealizados(filtros = {}) {
+  const dataInicial = normalizarDataISO(filtros.dataInicial || filtros.data_inicial, 'dataInicial');
+  const dataFinal = normalizarDataISO(filtros.dataFinal || filtros.data_final, 'dataFinal');
+  const cliente = limparTexto(filtros.cliente || filtros.nomeCliente || filtros.nome_cliente);
+  const valorInicial = normalizarValorFiltro(
+    filtros.valorInicial ?? filtros.valor_inicial,
+    'valorInicial'
+  );
+  const valorFinal = normalizarValorFiltro(
+    filtros.valorFinal ?? filtros.valor_final,
+    'valorFinal'
+  );
+
+  if (dataInicial && dataFinal && dataInicial > dataFinal) {
+    throw new Error('A data inicial não pode ser maior que a data final.');
+  }
+
+  if (valorInicial !== null && valorFinal !== null && valorInicial > valorFinal) {
+    throw new Error('O valor inicial não pode ser maior que o valor final.');
+  }
+
+  const condicoes = [
+    "UPPER(TRIM(COALESCE(GVP.PAGO, ''))) = 'S'",
+    'GVP.DATA_PGTO IS NOT NULL'
+  ];
+  const parametros = [];
+
+  if (dataInicial) {
+    condicoes.push('CAST(GVP.DATA_PGTO AS DATE) >= CAST(? AS DATE)');
+    parametros.push(dataInicial);
+  }
+
+  if (dataFinal) {
+    condicoes.push('CAST(GVP.DATA_PGTO AS DATE) <= CAST(? AS DATE)');
+    parametros.push(dataFinal);
+  }
+
+  if (cliente) {
+    condicoes.push("UPPER(TRIM(COALESCE(F.NOME, ''))) LIKE ? ESCAPE ''");
+    parametros.push(`%${cliente.toUpperCase()}%`);
+  }
+
+  if (valorInicial !== null) {
+    condicoes.push('GVP.VALOR >= ?');
+    parametros.push(valorInicial);
+  }
+
+  if (valorFinal !== null) {
+    condicoes.push('GVP.VALOR <= ?');
+    parametros.push(valorFinal);
+  }
+
+  const sql = `
+    SELECT
+      GVP.CODIGO,
+      GVP.DATA_PGTO,
+      GVP.VALOR,
+      GVP.EMPRESA,
+      GVP.SAIDA,
+      GVP.PDV,
+      COALESCE(S.NUMERO, GV.NUMERO, '') AS NUMERO_PEDIDO,
+      COALESCE(S.FAVORECIDO, GV.FAVORECIDO) AS FAVORECIDO,
+      TRIM(COALESCE(F.NOME, '')) AS NOME_CLIENTE
+    FROM GEORGE_VENDAS_PGTO GVP
+    LEFT JOIN GEORGE_VENDAS GV
+      ON GV.CODIGO = GVP.COD_VENDA
+    LEFT JOIN SAIDAS S
+      ON S.EMPRESA = GVP.EMPRESA
+     AND S.SAIDA = GVP.SAIDA
+     AND S.PDV = GVP.PDV
+    LEFT JOIN FAVORECIDOS F
+      ON F.FAVORECIDO = COALESCE(S.FAVORECIDO, GV.FAVORECIDO)
+    WHERE ${condicoes.join('\n      AND ')}
+    ORDER BY GVP.DATA_PGTO DESC NULLS LAST, GVP.CODIGO DESC NULLS LAST
+  `;
+
+  const rows = await database.query(sql, parametros);
+  return rows.map(mapPagamentoRealizado);
+}
+
+async function listarPedidosPorCliente(favorecido) {
+  const favorecidoId = normalizarInteiroPositivo(favorecido, 'favorecido');
+
+  const sql = `
+    SELECT
+      S.EMPRESA,
+      S.SAIDA,
+      S.PDV,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.DESCONTO,
+      S.OBS,
+      S.FAVORECIDO,
+      S.VENDEDOR,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE1,
+      TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
+    WHERE S.FAVORECIDO = ?
+      AND S.EMPRESA = ?
+      AND S.PDV = ?
+      AND S.SITUACAO <> 'C'
+    ORDER BY S.DATA DESC NULLS LAST, S.SAIDA DESC NULLS LAST
+  `;
+
+  const rows = await database.query(sql, [favorecidoId, EMPRESA_PADRAO, PDV_PADRAO]);
+  const pedidos = rows.map(mapPedido);
+  return enriquecerPedidosComResumo(pedidos);
+}
+
+async function listarPedidosPorData(data) {
+  const dataConsulta = formatarDataConsulta(data);
+
+  const sql = `
+    SELECT
+      S.EMPRESA,
+      S.SAIDA,
+      S.PDV,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.DESCONTO,
+      S.OBS,
+      S.FAVORECIDO,
+      S.VENDEDOR,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE1,
+      TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
+    WHERE CAST(S.DATA AS DATE) = CAST(? AS DATE)
+      AND S.EMPRESA = ?
+      AND S.PDV = ?
+      AND S.SITUACAO <> 'C'
+    ORDER BY S.NUMERO NULLS FIRST
+  `;
+
+  const rows = await database.query(sql, [dataConsulta, EMPRESA_PADRAO, PDV_PADRAO]);
+  const pedidos = rows.map(mapPedido);
+  return enriquecerPedidosComResumo(pedidos);
+}
+
+async function listarPedidosPorNumero(numero) {
+  const texto = normalizarNumeroTexto(numero);
+
+  if (!texto) {
+    return [];
+  }
+
+  const sql = `
+    SELECT
+      S.EMPRESA,
+      S.SAIDA,
+      S.PDV,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.DESCONTO,
+      S.OBS,
+      S.FAVORECIDO,
+      S.VENDEDOR,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE1,
+      TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
+    WHERE S.EMPRESA = ?
+      AND S.PDV = ?
+      AND S.SITUACAO <> 'C'
+      AND UPPER(S.NUMERO) LIKE ? ESCAPE ''
+    ORDER BY S.NUMERO NULLS FIRST
+  `;
+
+  const rows = await database.query(sql, [EMPRESA_PADRAO, PDV_PADRAO, `${texto.toUpperCase()}%`]);
+  const pedidos = rows.map(mapPedido);
+  return enriquecerPedidosComResumo(pedidos);
+}
+
+async function buscarPedido(empresa, saida, pdv, tx = database) {
+  const empresaId = normalizarInteiro(empresa, 'empresa');
+  const saidaId = normalizarInteiroPositivo(saida, 'saida');
+  const pdvId = normalizarInteiro(pdv, 'pdv');
+
+  const sql = `
+    SELECT
+      S.EMPRESA,
+      S.SAIDA,
+      S.PDV,
+      S.NUMERO,
+      S.DATA,
+      S.TOTAL,
+      S.DESCONTO,
+      S.OBS,
+      S.FAVORECIDO,
+      S.VENDEDOR,
+      TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
+      TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
+      TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF,
+      TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE1,
+      TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME
+    FROM SAIDAS S
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
+    WHERE S.EMPRESA = ?
+      AND S.SAIDA = ?
+      AND S.PDV = ?
+    LIMIT 1
+  `;
+
+  const rows = await tx.query(sql, [empresaId, saidaId, pdvId]);
+  return rows[0] ? mapPedido(rows[0]) : null;
+}
+
+// Consulta o conjunto de pagamentos uma vez para toda a lista. Os dois ramos
+// são disjuntos: chaves completas usam a referência direta; uma chave parcial
+// usa o pareamento histórico. Isso permite hash joins sem índices de negócio.
+async function listarPagamentosEmLote(pedidos, tx = database) {
+  if (!pedidos.length) return [];
+  const referencias = pedidos.map((pedido, indice) => ({
+    indice,
+    empresa: Number(pedido.empresa),
+    saida: Number(pedido.saida),
+    pdv: Number(pedido.pdv),
+    numero: pedido.numero,
+    data: pedido.data,
+    favorecido: Number(pedido.favorecido ?? -9),
+    vendedor: Number(pedido.vendedor ?? -9),
+    total: Number(pedido.total ?? 0)
+  }));
+  const sql = `
+    WITH referencias AS MATERIALIZED (
+      SELECT * FROM jsonb_to_recordset(?::jsonb) AS p(
+        indice integer, empresa integer, saida integer, pdv integer,
+        numero text, data date, favorecido integer, vendedor integer, total numeric
+      )
+    ), correspondencias AS (
+      SELECT r.INDICE, gvp.CODIGO
+      FROM referencias r
+      JOIN GEORGE_VENDAS_PGTO gvp
+        ON gvp.EMPRESA = r.EMPRESA AND gvp.SAIDA = r.SAIDA AND gvp.PDV = r.PDV
+      UNION ALL
+      SELECT r.INDICE, gvp.CODIGO
+      FROM referencias r
+      JOIN GEORGE_VENDAS gv
+        ON gv.NUMERO = r.NUMERO AND gv.DATA = r.DATA
+       AND COALESCE(gv.FAVORECIDO, -9) = r.FAVORECIDO
+       AND COALESCE(gv.VENDEDOR, -9) = r.VENDEDOR
+       AND ABS(COALESCE(gv.TOTAL, 0) - r.TOTAL) < ?
+      JOIN GEORGE_VENDAS_PGTO gvp ON gvp.COD_VENDA = gv.CODIGO
+      WHERE gvp.EMPRESA IS NULL OR gvp.SAIDA IS NULL OR gvp.PDV IS NULL
+    )
+    SELECT r.INDICE AS PEDIDO_INDICE,
+      GVP.CODIGO, GVP.COD_VENDA, GVP.EMPRESA, GVP.SAIDA, GVP.PDV,
+      GVP.CONDICAO, GVP.DATA_VENCIMENTO, GVP.PAGO, GVP.DATA_PGTO,
+      GVP.VALOR, GVP.TITULAR_CHEQUE, GVP.OBSERVACAO, GVP.NUMERO_CHEQUE
+    FROM correspondencias r
+    JOIN GEORGE_VENDAS_PGTO GVP ON GVP.CODIGO = r.CODIGO
+    ORDER BY r.INDICE NULLS FIRST,
+      COALESCE(GVP.DATA_PGTO, GVP.DATA_VENCIMENTO) DESC NULLS LAST,
+      GVP.CODIGO DESC NULLS LAST
+  `;
+  const rows = await tx.query(sql, [JSON.stringify(referencias), EPSILON_TOTAL]);
+  const porPedido = pedidos.map(() => []);
+  for (const row of rows) {
+    const indice = Number(row.pedido_indice);
+    if (!Number.isInteger(indice) || !porPedido[indice]) {
+      throw new Error('Resposta de pagamentos incompatível com os pedidos consultados.');
+    }
+    porPedido[indice].push(mapPagamento(row));
+  }
+  return porPedido;
+}
+
+async function listarPagamentosDoPedido(pedido, tx = database) {
+  return (await listarPagamentosEmLote([pedido], tx))[0];
+}
+
+function montarResumo(pedido, pagamentos) {
+  const totalVenda = Number(pedido.total ?? 0);
+  const totalPago = pagamentos.reduce((acc, pagamento) => acc + Number(pagamento.valor ?? 0), 0);
+  const saldo = Number((totalVenda - totalPago).toFixed(2));
+  const excedente = totalPago > totalVenda ? Number((totalPago - totalVenda).toFixed(2)) : 0;
+
+  return {
+    totalVenda: Number(totalVenda.toFixed(2)),
+    totalPago: Number(totalPago.toFixed(2)),
+    saldoRestante: saldo,
+    excedente,
+    quantidadePagamentos: pagamentos.length
+  };
+}
+
+async function enriquecerPedidosComResumo(pedidos, tx = database) {
+  if (!Array.isArray(pedidos) || !pedidos.length) return [];
+  const pagamentos = await listarPagamentosEmLote(pedidos, tx);
+  return pedidos.map((pedido, indice) => ({
+    ...pedido,
+    ...montarResumo(pedido, pagamentos[indice])
+  }));
+}
+
+async function buscarDetalhePedidoComPagamentos({ empresa = EMPRESA_PADRAO, saida, pdv = PDV_PADRAO }, tx = database) {
+  const pedido = await buscarPedido(empresa, saida, pdv, tx);
+
+  if (!pedido) {
+    return null;
+  }
+
+  const pagamentos = await listarPagamentosDoPedido(pedido, tx);
+
+  return {
+    pedido,
+    pagamentos,
+    resumo: montarResumo(pedido, pagamentos)
+  };
+}
+
+module.exports = {
+  listarPagamentosRealizados,
+  listarPedidosPorCliente,
+  listarPedidosPorData,
+  listarPedidosPorNumero,
+  buscarDetalhePedidoComPagamentos
+};

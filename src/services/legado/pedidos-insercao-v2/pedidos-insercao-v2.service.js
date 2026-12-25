@@ -146,6 +146,7 @@ async function notificarEntradaCarrada({ favorecido, numeroPedido, carrada }) {
 }
 
 async function inserirPedido(payload) {
+  require('../postgres-leitura/dispatcher').assertReadOnly('POST', '/api/pedidos-insercao-v2');
   const baseUrl = getBridgeBaseUrl();
 
   if (!baseUrl) {

@@ -1,0 +1,298 @@
+'use strict';
+
+// Consultas do contrato legado executadas exclusivamente no PostgreSQL.
+const database = require('./query');
+
+function textoOuVazio(valor) {
+  return String(valor || '').trim();
+}
+
+function normalizarInteiroPositivo(valor, nomeCampo) {
+  const numero = Number.parseInt(valor, 10);
+
+  if (!Number.isInteger(numero) || numero <= 0) {
+    throw new Error(`Campo inválido: ${nomeCampo}`);
+  }
+
+  return numero;
+}
+
+function mapPedidoBase(row) {
+  return {
+    idMestre: row.IDMESTRE ?? row.idmestre,
+    saida: row.SAIDA ?? row.saida ?? row.IDMESTRE ?? row.idmestre,
+    numero: row.NUMERO ?? row.numero,
+    data: row.DATA ?? row.data,
+    dataExpedicao: row.DATA_EXPEDICAO ?? row.data_expedicao ?? row.CAMPO01 ?? row.campo01 ?? null,
+    total: Number(row.TOTAL ?? row.total ?? 0),
+    obs: row.OBS ?? row.obs,
+    empresa: row.EMPRESA ?? row.empresa ?? -1,
+    pdv: row.PDV ?? row.pdv ?? 0,
+    situacao: row.SITUACAO ?? row.situacao ?? '',
+    motivoCancelamento: row.MOTIVOCANCELAMENTO ?? row.motivocancelamento ?? '',
+    funcCancelamento: row.FUNCCANCELAMENTO ?? row.funccancelamento ?? null,
+    dataCancelamento: row.DATACANCELAMENTO ?? row.datacancelamento ?? null,
+    volumes: Number(row.VOLUMES ?? row.volumes ?? 0),
+    vendedor: {
+      favorecido: row.VENDEDOR ?? row.vendedor,
+      nome: row.V_NOME ?? row.v_nome
+    },
+    cliente: {
+      favorecido: row.FAVORECIDO ?? row.favorecido ?? null,
+      nome: row.F_NOME ?? row.f_nome,
+      cidade: row.F_CIDADE ?? row.f_cidade,
+      uf: row.F_UF ?? row.f_uf,
+      telefonePrincipal: row.F_TELEFONE_PRINCIPAL ?? row.f_telefone_principal
+    }
+  };
+}
+
+function mapItemPedido(row) {
+  const quantidade = Number(row.QUANTIDADE ?? row.quantidade ?? 0);
+  const preco = Number(row.PRECO ?? row.preco ?? 0);
+  const subtotal = Number(row.SUBTOTALITEM ?? row.subtotalitem ?? quantidade * preco);
+
+  return {
+    saidaItem: row.SAIDAITEM ?? row.saidaitem ?? null,
+    sequencia: row.SEQUENCIA ?? row.sequencia ?? null,
+    item: row.ITEM ?? row.item ?? null,
+    descricao: row.DESCRICAO ?? row.descricao,
+    quantidade,
+    preco,
+    subtotal
+  };
+}
+
+function mapCarradaAtual(row) {
+  if (!row) {
+    return null;
+  }
+
+  const codigo = row.CODIGO ?? row.codigo;
+  if (!codigo) {
+    return null;
+  }
+
+  return {
+    codigo,
+    data: row.DATA ?? row.data ?? null,
+    descricao: textoOuVazio(row.DESCRICAO ?? row.descricao)
+  };
+}
+
+async function buscarCarradaAtualDoPedido(numeroPedido, executor = database) {
+  const numero = textoOuVazio(numeroPedido);
+
+  if (!numero) {
+    return null;
+  }
+
+  const rows = await executor.query(
+    `
+      SELECT
+        G.CODIGO,
+        G.DATA,
+        TRIM(COALESCE(G.MOTORISTA, '')) AS DESCRICAO
+      FROM GEORGE_CARRADA_PEDIDOS GCP
+      INNER JOIN GEORGE_CARRADA G
+        ON G.CODIGO = GCP.CODIGO_CARRADA
+      WHERE GCP.NUMERO = ?
+      ORDER BY G.CODIGO DESC NULLS LAST
+      LIMIT 1
+    `,
+    [numero]
+  );
+
+  return mapCarradaAtual(rows[0]);
+}
+
+async function pesquisarPedidos(filtros = {}) {
+  const numero = textoOuVazio(filtros.numero);
+  const cliente = textoOuVazio(filtros.cliente);
+  const data = textoOuVazio(filtros.data);
+
+  let sql = `
+    SELECT
+      T.SAIDA AS IDMESTRE,
+      T.SAIDA,
+      T.EMPRESA,
+      T.PDV,
+      T.NUMERO,
+      T.DATA,
+      T.CAMPO01 AS DATA_EXPEDICAO,
+      T.TOTAL,
+      T.OBS,
+      T.VENDEDOR,
+      T.FAVORECIDO,
+      T.SITUACAO,
+      T.MOTIVOCANCELAMENTO,
+      T.FUNCCANCELAMENTO,
+      T.DATACANCELAMENTO,
+      T.VOLUMES,
+      F.NOME AS F_NOME,
+      F.RAZAO AS F_RAZAO,
+      F.CIDADE AS F_CIDADE,
+      F.UF AS F_UF,
+      F.FONE1 AS F_TELEFONE_PRINCIPAL,
+      V.NOME AS V_NOME
+    FROM SAIDAS T
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = T.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = T.VENDEDOR
+    WHERE T.TIPOPADRAO = 1
+  `;
+
+  const params = [];
+
+  if (numero) {
+    sql += ` AND UPPER(T.NUMERO) LIKE ? ESCAPE '' `;
+    params.push(`${numero.toUpperCase()}%`);
+  }
+
+  if (cliente) {
+    sql += ` AND (
+      UPPER(F.NOME) LIKE ? ESCAPE ''
+      OR UPPER(COALESCE(F.RAZAO, '')) LIKE ? ESCAPE ''
+    ) `;
+    params.push(`%${cliente.toUpperCase()}%`);
+    params.push(`%${cliente.toUpperCase()}%`);
+  }
+
+  if (data) {
+    sql += ` AND CAST(T.DATA AS DATE) = CAST(? AS DATE) `;
+    params.push(data);
+  }
+
+  sql += ` ORDER BY T.DATA DESC NULLS LAST, T.NUMERO DESC NULLS LAST`;
+
+  return database.query(sql, params);
+}
+
+async function buscarPedidoPorId(idMestre, executor = database) {
+  const id = normalizarInteiroPositivo(idMestre, 'idMestre');
+
+  const sql = `
+    SELECT
+      T.SAIDA AS IDMESTRE,
+      T.SAIDA,
+      T.EMPRESA,
+      T.PDV,
+      T.NUMERO,
+      T.DATA,
+      T.CAMPO01 AS DATA_EXPEDICAO,
+      T.TOTAL,
+      T.OBS,
+      T.VENDEDOR,
+      T.FAVORECIDO,
+      T.SITUACAO,
+      T.MOTIVOCANCELAMENTO,
+      T.FUNCCANCELAMENTO,
+      T.DATACANCELAMENTO,
+      T.VOLUMES,
+      F.NOME AS F_NOME,
+      F.RAZAO AS F_RAZAO,
+      F.CIDADE AS F_CIDADE,
+      F.UF AS F_UF,
+      F.FONE1 AS F_TELEFONE_PRINCIPAL,
+      V.NOME AS V_NOME
+    FROM SAIDAS T
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = T.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = T.VENDEDOR
+    WHERE T.SAIDA = ?
+  `;
+
+  const rows = await executor.query(sql, [id]);
+  return rows[0] || null;
+}
+
+async function buscarItensPedido(idMestre, executor = database) {
+  const id = normalizarInteiroPositivo(idMestre, 'idMestre');
+
+  const sql = `
+    SELECT
+      T.SAIDAITEM,
+      T.SEQUENCIA,
+      T.ITEM,
+      T.DESCRICAO,
+      T.QUANTIDADE,
+      T.PRECO,
+      T.SUBTOTALITEM
+    FROM SAIDASITENS T
+    WHERE T.SAIDA = ?
+    ORDER BY T.SEQUENCIA NULLS FIRST
+  `;
+
+  const rows = await executor.query(sql, [id]);
+  return rows.map(mapItemPedido);
+}
+
+function criarDataLimiteCarradasDisponiveis(diasParaTras = 15) {
+  const data = new Date();
+  data.setHours(0, 0, 0, 0);
+  data.setDate(data.getDate() - diasParaTras);
+  return data;
+}
+
+async function listarCarradasDisponiveisParaPedido(idMestre, executor = database) {
+  const pedidoRow = await buscarPedidoPorId(idMestre, executor);
+
+  if (!pedidoRow) {
+    throw new Error('Pedido não encontrado.');
+  }
+
+  const pedido = mapPedidoBase(pedidoRow);
+  const carradaAtual = await buscarCarradaAtualDoPedido(pedido.numero, executor);
+  const dataLimite = criarDataLimiteCarradasDisponiveis(15);
+
+  const rows = await executor.query(
+    `
+      SELECT
+        G.CODIGO,
+        G.DATA,
+        TRIM(COALESCE(G.MOTORISTA, '')) AS DESCRICAO
+      FROM GEORGE_CARRADA G
+      WHERE G.DATA >= ?
+      ORDER BY G.DATA ASC NULLS FIRST, G.CODIGO ASC NULLS FIRST
+    `,
+    [dataLimite]
+  );
+
+  const carradas = rows
+    .map(mapCarradaAtual)
+    .filter(Boolean);
+
+  if (carradaAtual && !carradas.some((item) => Number(item.codigo) === Number(carradaAtual.codigo))) {
+    carradas.unshift(carradaAtual);
+  }
+
+  return {
+    carradaAtual,
+    carradas
+  };
+}
+
+async function buscarDetalheEdicaoPedido(idMestre, executor = database) {
+  const pedidoRow = await buscarPedidoPorId(idMestre, executor);
+
+  if (!pedidoRow) {
+    return null;
+  }
+
+  const pedido = mapPedidoBase(pedidoRow);
+  const itens = await buscarItensPedido(idMestre, executor);
+  const carradaAtual = await buscarCarradaAtualDoPedido(pedido.numero, executor);
+
+  return {
+    ...pedido,
+    carradaAtual,
+    itens
+  };
+}
+
+module.exports = {
+  pesquisarPedidos,
+  buscarPedidoPorId,
+  buscarDetalheEdicaoPedido,
+  buscarItensPedido,
+  listarCarradasDisponiveisParaPedido,
+  mapPedidoBase
+};

@@ -12,6 +12,8 @@ function ambiente({ vinculado = true, telefone = '84999999999', falhaWhatsApp = 
   const mensagens = [];
   const chamadasBridge = [];
   const dependencias = {
+    // Estes testes isolam o aviso; o bloqueio de escrita tem teste próprio.
+    '../postgres-leitura/dispatcher': { assertReadOnly() {} },
     './mensagem-entrada-carrada': require('../src/services/legado/pedidos-insercao-v2/mensagem-entrada-carrada'),
     '../../produto/produto.service': {
       buscar: async () => ({ item_legado: 10, nome: 'Panela de pressão 4,5 L' })

@@ -99,27 +99,20 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
       return client;
     }
   };
-  const terminal = {
-    async executarConsulta(sql) {
-      chamadas.push({ origem: 'firebird', sql });
-      assert.match(sql, /f\.tipofavorecido\s*=\s*2/i);
-      assert.match(sql, /f\.desativado\s*=\s*'N'\s+OR EXISTS/i);
-      assert.match(sql, /george_cheques_encaminha.*gce\.favorecido\s*=\s*f\.favorecido/i);
-      if (respostaLegada) return respostaLegada;
-      const consultaIndividual = sql.match(/AND f\.favorecido\s*=\s*(\d+)\s*$/i);
-      const limite = consultaIndividual ? 1 : Number(sql.match(/FIRST\s+(\d+)/i)?.[1]);
-      const apos = consultaIndividual ? 0 : Number(sql.match(/f\.favorecido\s*>\s*(\d+)/i)?.[1]);
-      if (!consultaIndividual) {
-        assert.equal(limite, 101, 'consulta precisa da linha extra para detectar próxima página');
-        assert.ok(Number.isInteger(apos));
+  const cadastros = {
+    async listarFornecedores({ apos = 0, codigo = null, limite = null } = {}) {
+      chamadas.push({ origem: 'cadastro-postgres', apos, codigo, limite });
+      if (respostaLegada) {
+        if (respostaLegada.truncado || Number(respostaLegada.quantidade_linhas || 0) > respostaLegada.linhas.length) throw Error('Fonte incompleta');
+        return respostaLegada.linhas.map(row => ({ codigo: row.CODIGO, nome: row.NOME, ativo: row.DESATIVADO === 'N' }));
       }
-      const linhas = legado
+      if (codigo == null) assert.equal(limite, 101, 'consulta precisa da linha extra para detectar próxima página');
+      const rows = legado
         .filter(row => row.tipo === 2 && (row.desativado === 'N' || row.historico) &&
-          (consultaIndividual ? row.codigo === Number(consultaIndividual[1]) : row.codigo > apos))
-        .sort((a, b) => a.codigo - b.codigo)
-        .slice(0, limite)
-        .map(row => ({ CODIGO: row.codigo, NOME: row.nome, DESATIVADO: row.desativado }));
-      return { linhas, quantidade_linhas: linhas.length, truncado: false };
+          (codigo != null ? row.codigo === codigo : row.codigo > apos))
+        .sort((a, b) => a.codigo - b.codigo);
+      return (limite ? rows.slice(0, limite) : rows)
+        .map(row => ({ codigo: row.codigo, nome: String(row.nome || '').trim(), ativo: row.desativado === 'N' }));
     }
   };
 
@@ -130,7 +123,7 @@ function ambiente({ legado = [], existentes = [], respostaLegada = null } = {}) 
   const deps = {
     express: { Router: () => router },
     '../../../db/connection': pool,
-    '../../services/admin/sql-terminal.service': terminal,
+    '../../services/legado/postgres-leitura/cadastros.service': cadastros,
     '../../services/fornecedor/migracaoSchema.service': {
       async criarEstrutura() { chamadas.push({ origem: 'schema' }); }
     }

@@ -1,11 +1,10 @@
 const express = require('express');
 const pool = require('../../../db/connection');
-const terminal = require('../../services/admin/sql-terminal.service');
+const cadastros = require('../../services/legado/postgres-leitura/cadastros.service');
 const { criarEstrutura: schema } = require('../../services/fornecedor/migracaoSchema.service');
 const router = express.Router();
 const valid = n => Number.isInteger(n) && n > 0 && n <= 2147483647;
 const tamanhoLote = 100;
-const filtro = "f.tipofavorecido = 2 AND (f.desativado = 'N' OR EXISTS (SELECT 1 FROM george_cheques_encaminha gce WHERE gce.favorecido = f.favorecido))";
 function registrarErro(operacao, erro) {
   console.error('[fornecedores-migracao]', {
     operacao,
@@ -31,13 +30,8 @@ function mensagemErro(erro) {
   };
   return mensagens[erro.code] || 'Não foi possível gravar o fornecedor. Consulte o registro de erro da migração.';
 }
-async function legacy(sql) {
-  const r = await terminal.executarConsulta(sql);
-  if (!Array.isArray(r?.linhas) || r.truncado || Number(r.quantidade_linhas || 0) > r.linhas.length) throw Error('Consulta legada incompleta');
-  return r.linhas.map(row => { const x = Object.fromEntries(Object.entries(row).map(([k,v])=>[k.toLowerCase(),v])); return {codigo:Number(x.codigo),nome:String(x.nome ?? '').trim(), ativo:String(x.desativado ?? '').trim() === 'N'}; });
-}
 async function paginaLegada(cursor) {
-  const dados = await legacy('SELECT FIRST 101 f.favorecido AS codigo, f.nome, f.desativado FROM favorecidos f WHERE ' + filtro + ' AND f.favorecido > ' + cursor + ' ORDER BY f.favorecido');
+  const dados = await cadastros.listarFornecedores({ apos: cursor, limite: 101 });
   if (dados.length > tamanhoLote + 1 || dados.some((x, i) => !valid(x.codigo) || x.codigo <= cursor || (i && x.codigo <= dados[i - 1].codigo))) {
     throw Error('Códigos inválidos na consulta legada');
   }
@@ -61,7 +55,7 @@ router.post('/',async(req,res)=>{
   if(!valid(codigo)||(id!==null&&!valid(id))) return res.status(400).json({erro:'Código inválido'});
   try {
     await schema();
-    const dados=await legacy('SELECT f.favorecido AS codigo,f.nome,f.desativado FROM favorecidos f WHERE '+filtro+' AND f.favorecido = '+codigo);
+    const dados=await cadastros.listarFornecedores({ codigo });
     if(dados.length!==1||dados[0].codigo!==codigo||!dados[0].nome) return res.status(409).json({erro:'Fornecedor legado inválido'});
     const nome=dados[0].nome;
     const r=id===null?await pool.query('INSERT INTO public.fornecedores(nome,referencia_firebird) VALUES ($1,$2) ON CONFLICT (referencia_firebird) DO NOTHING RETURNING id',[nome,codigo]):await pool.query('UPDATE public.fornecedores SET referencia_firebird=$1 WHERE id=$2 AND (referencia_firebird IS NULL OR referencia_firebird=$1) RETURNING id',[codigo,id]);

@@ -12,6 +12,8 @@ function getBridgeBaseUrl() {
 }
 
 async function request(path, options = {}) {
+  const local = await require('../postgres-leitura/dispatcher').dispatch(options.method || 'GET', path);
+  if (local !== undefined) return local;
   const headers = {
     Accept: 'application/json',
     'Content-Type': 'application/json',
