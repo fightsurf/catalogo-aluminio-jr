@@ -139,6 +139,12 @@ function favorecidosProjection(edits = {}) {
 
 function tableProjection(name, schema, edits = {}) {
   // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
+  if (edits.v2 && name === 'GEORGE_CARRADA') {
+    return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
+  }
+  if (edits.v2 && name === 'GEORGE_CARRADA_PEDIDOS') {
+    return "george_carrada_pedidos AS NOT MATERIALIZED (SELECT v.codigo,COALESCE(m.numero_original,lpad(v.numero_pedido::text,7,'0')) AS numero,v.qtde_volume,v.codigo_carrada,v.observacao,COALESCE(m.empresa_origem,-1) AS empresa,COALESCE(m.saida_origem,v.numero_pedido) AS saida,COALESCE(m.pdv_origem,0) AS pdv,convert_from(v.entrega,'LATIN1') AS entrega,v.obs_entrega FROM erp_operacional.carradas_pedidos_v2 v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido)";
+  }
   if (edits.v2 && ['SAIDAS','SAIDASITENS'].includes(name)) {
     const header=name==='SAIDAS';
     const target=header?'pedidos_v2':'pedidos_itens_v2';
