@@ -662,7 +662,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       // Retoma somente a cópia iniciada pelo administrador, com checkpoints no PostgreSQL.
       require('./src/services/admin/migracao-firebird').startWorker();
       // Auditoria paralela autorizada: não substitui tabelas operacionais.
-      require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar()
+      const mapaPedidos = require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar();
+      mapaPedidos
         .then(resultado => console.log('[mapa-pedidos] auditoria concluída', JSON.stringify(resultado)))
         .then(() => require('./src/services/admin/migracao-firebird/auditoria-pagamentos-origem.service').executar())
         .then(resultado => console.log('[auditoria-firebird-pagamentos]', JSON.stringify(resultado)))
@@ -673,12 +674,6 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
           const adaptado=await require('./src/services/pedidos/pedidos-v2-leitura.service').consultarItensLegado(271974);
           if(!adaptado || adaptado.numero_pedido!==20215 || adaptado.itens.length!==1 || adaptado.itens[0].saidaItem==null) throw new Error('Teste adaptador v2 divergente');
           console.log('[pedidos-v2-adaptador] leitura validada');
-          const teste=await require('./src/services/pedidos/pedidos-escrita.service').inserir({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]},{testeReversao:true});
-          if(!teste.testeReversao) throw new Error('Teste sem reversão');
-          const dbTeste=require('./db/connection');
-          const verificado=await dbTeste.query('SELECT (SELECT count(*) FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1) AS pedidos,(SELECT count(*) FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1) AS carradas',[teste.pedido.numero]);
-          if(Object.values(verificado.rows[0]).some(v=>Number(v)!==0))throw new Error('Teste de reversão divergente');
-          console.log('[pedidos-v2-escrita] transação revertida e ausência de registros confirmada');
           const financeiro=require('./src/services/pedidos/pagamentos-v2-leitura.service');
           const normal=await financeiro.consultar(20210);
           const revisao=await financeiro.consultar(9677);
@@ -687,6 +682,12 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
 
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
+      // Os pedidos e vínculos são testados após a estrutura local, sem chamar a ponte Firebird.
+      mapaPedidos
+        .then(() => require('./src/services/pedidos/pedidos-escrita.service').prepararSequenciaVinculos())
+        .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloCarradas({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]},1717,20215))
+        .then(resultado => console.log('[pedidos-v2-ciclo-carradas]', JSON.stringify(resultado)))
+        .catch(err => console.error('[pedidos-v2-ciclo-carradas] falhou', err.code || 'ERRO', err.message));
       // Teste PostgreSQL independente da ponte Firebird; todas as gravações são revertidas.
       require('./src/services/pedidos/pagamentos-v2-escrita.service').prepararSequencia()
         .then(() => require('./src/services/pedidos/pagamentos-v2-escrita.service').testarCiclo(20215))
