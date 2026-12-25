@@ -684,17 +684,13 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
           const revisao=await financeiro.consultar(9677);
           if(!normal || normal.pagamentos.length!==1 || Number(normal.resumo.total_pago)!==67.25 || !revisao || revisao.pagamentos.length!==2 || Number(revisao.resumo.total_lancado)!==7671 || !revisao.revisaoPendente) throw new Error('Teste financeiro v2 divergente');
           console.log('[pagamentos-v2-teste] leitura e revisão validadas');
-          const escritaFinanceira=require('./src/services/pedidos/pagamentos-v2-escrita.service');
-          for(const condicao of ['V','C']){
-            const testePg=await escritaFinanceira.inserir({numero_pedido:20215,valor:10,condicao,dataPgto:'2026-12-25',dataVencimento:'2026-12-25',numeroCheque:'TESTE',titularCheque:'TESTE'},{testeReversao:true});
-            const pg=testePg.pagamento;
-            if(!testePg.testeReversao || pg.pago!==(condicao==='V'?'S':'N') || Number(pg.valor)!==10)throw new Error('Teste de pagamento divergente');
-            const ausente=await dbTeste.query('SELECT count(*) AS quantidade FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[pg.codigo]);
-            if(Number(ausente.rows[0].quantidade)!==0)throw new Error('Pagamento de teste permaneceu no banco');
-          }
-          console.log('[pagamentos-v2-escrita] vista e cheque revertidos e validados');
+
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
+      // Teste PostgreSQL independente da ponte Firebird; todas as gravações são revertidas.
+      require('./src/services/pedidos/pagamentos-v2-escrita.service').testarCiclo(20215)
+        .then(resultado => console.log('[pagamentos-v2-ciclo]', JSON.stringify(resultado)))
+        .catch(err => console.error('[pagamentos-v2-ciclo] falhou', err.code || 'ERRO', err.message));
     });
   } catch (err) {
     console.error('[AVN] Falha na migração inicial; servidor não iniciado:', err);
