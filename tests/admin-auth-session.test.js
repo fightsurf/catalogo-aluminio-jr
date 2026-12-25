@@ -1,0 +1,48 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const { once } = require('node:events');
+const crypto = require('node:crypto');
+// Credenciais inteiramente sintéticas, válidas apenas no processo de teste.
+process.env.ADMIN_USER = 'admin-teste';
+process.env.ADMIN_PASSWORD = 'senha-sintetica-de-teste';
+process.env.ADMIN_SESSION_SECRET = 'chave-sintetica-apenas-para-testes';
+const { authRoutes, requireAuth } = require('../src/middlewares/adminAuth.middleware');
+
+test('rota administrativa exige sessão, aceita login válido e volta a negar sessão expirada', async (t) => {
+  const app=express();
+  app.use(express.json());
+  app.use(authRoutes);
+  app.get('/api/admin/teste', requireAuth, (req,res)=>res.json({ok:true,usuario:req.adminUser}));
+  app.get('/admin/teste', requireAuth, (_req,res)=>res.send('ok'));
+  const server=app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const base='http://127.0.0.1:'+server.address().port;
+  const req=(path,options={})=>fetch(base+path,{redirect:'manual',...options});
+  let r=await req('/api/admin/teste');
+  assert.equal(r.status,401);
+  assert.equal(r.headers.get('cache-control'),'no-store');
+  r=await req('/admin/teste');
+  assert.equal(r.status,302);
+  assert.match(r.headers.get('location'),/^\/login\?next=/);
+  r=await req('/api/admin/teste',{headers:{cookie:'ajr_admin_session=%E0%A4%A'}});
+  assert.equal(r.status,401);
+  r=await req('/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({usuario:process.env.ADMIN_USER,senha:'incorreta'})});
+  assert.equal(r.status,401);
+  r=await req('/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({usuario:process.env.ADMIN_USER,senha:process.env.ADMIN_PASSWORD,next:'/admin/teste'})});
+  assert.equal(r.status,200);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  assert.match(r.headers.get('set-cookie'),/HttpOnly/i);
+  r=await req('/api/admin/teste',{headers:{cookie}});
+  assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{ok:true,usuario:'admin-teste'});
+  const payload=Buffer.from(JSON.stringify({u:'admin-teste',iat:1,exp:2})).toString('base64url');
+  const signature=crypto.createHmac('sha256',process.env.ADMIN_SESSION_SECRET).update(payload).digest('base64url');
+  r=await req('/api/admin/teste',{headers:{cookie:'ajr_admin_session='+payload+'.'+signature}});
+  assert.equal(r.status,401);
+  r=await req('/auth/status',{headers:{cookie}});
+  assert.equal(r.headers.get('cache-control'),'no-store');
+  assert.equal((await r.json()).autenticado,true);
+});
