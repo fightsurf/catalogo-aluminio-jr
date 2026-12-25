@@ -1,150 +1,92 @@
 const clientesService = require('../../../services/legado/clientes/clientes.service');
 
-async function listarClientes(req, res) {
-  try {
-    const dados = await clientesService.listarClientes(req.query || {});
+const ERROS_PUBLICOS = new Map([
+  ['CLIENTE_ID_INVALIDO', {
+    status: 400,
+    mensagem: 'Favorecido inválido.'
+  }],
+  ['CLIENTES_SOMENTE_LEITURA', {
+    status: 409,
+    mensagem: 'Alterações de clientes estão temporariamente indisponíveis durante a migração. A consulta continua disponível.'
+  }],
+  ['CLIENTES_INDISPONIVEIS', {
+    status: 503,
+    mensagem: 'Não foi possível consultar os clientes. Tente novamente.'
+  }]
+]);
 
-    return res.json({
-      sucesso: true,
-      total: dados.length,
-      dados
-    });
-  } catch (error) {
-    console.error('Erro ao consultar clientes do legado:', error);
+function criarControlador({ service = clientesService, logger = console } = {}) {
+  function responderErro(res, error, operacao) {
+    const conhecido = ERROS_PUBLICOS.get(error?.code);
+    const status = conhecido?.status || 500;
+    const codigo = conhecido ? error.code : 'CLIENTES_ERRO_INTERNO';
+    const mensagem = conhecido?.mensagem || 'Não foi possível concluir a operação de clientes. Tente novamente.';
 
-    return res.status(500).json({
-      sucesso: false,
-      erro: 'Erro ao consultar clientes do sistema legado.',
-      detalhe: error.message
-    });
+    // Exceções do driver podem conter SQL ou valores de cadastro.
+    // O log e a resposta recebem apenas códigos e mensagens definidos aqui.
+    if (status >= 500) logger.error('Falha no serviço de clientes:', { operacao, codigo });
+    return res.status(status).json({ sucesso: false, erro: mensagem, codigo });
   }
-}
 
-async function buscarCliente(req, res) {
-  try {
-    const dado = await clientesService.buscarCliente(req.params.favorecido);
-
-    if (!dado) {
-      return res.status(404).json({
-        sucesso: false,
-        erro: 'Cliente não encontrado.'
-      });
+  async function listarClientes(req, res) {
+    try {
+      const dados = await service.listarClientes(req.query || {});
+      return res.json({ sucesso: true, total: dados.length, dados });
+    } catch (error) {
+      return responderErro(res, error, 'listar');
     }
-
-    return res.json({
-      sucesso: true,
-      dado
-    });
-  } catch (error) {
-    console.error('Erro ao buscar cliente do legado:', error);
-
-    return res.status(400).json({
-      sucesso: false,
-      erro: error.message
-    });
   }
-}
 
-async function criarCliente(req, res) {
-  try {
-    const dado = await clientesService.criarCliente(req.body || {});
-
-    return res.status(201).json({
-      sucesso: true,
-      dado
-    });
-  } catch (error) {
-    console.error('Erro ao criar cliente do legado:', error);
-
-    return res.status(400).json({
-      sucesso: false,
-      erro: error.message
-    });
-  }
-}
-
-async function atualizarCliente(req, res) {
-  try {
-    const dado = await clientesService.atualizarCliente(req.params.favorecido, req.body || {});
-
-    if (!dado) {
-      return res.status(404).json({
-        sucesso: false,
-        erro: 'Cliente não encontrado.'
-      });
+  async function buscarCliente(req, res) {
+    try {
+      const dado = await service.buscarCliente(req.params.favorecido);
+      if (!dado) return res.status(404).json({ sucesso: false, erro: 'Cliente não encontrado.' });
+      return res.json({ sucesso: true, dado });
+    } catch (error) {
+      return responderErro(res, error, 'buscar');
     }
-
-    return res.json({
-      sucesso: true,
-      dado
-    });
-  } catch (error) {
-    console.error('Erro ao atualizar cliente do legado:', error);
-
-    return res.status(400).json({
-      sucesso: false,
-      erro: error.message
-    });
   }
-}
 
-async function desativarCliente(req, res) {
-  try {
-    const dado = await clientesService.desativarCliente(req.params.favorecido);
-
-    if (!dado) {
-      return res.status(404).json({
-        sucesso: false,
-        erro: 'Cliente não encontrado.'
-      });
+  async function criarCliente(req, res) {
+    try {
+      const dado = await service.criarCliente(req.body || {});
+      return res.status(201).json({ sucesso: true, dado });
+    } catch (error) {
+      return responderErro(res, error, 'criar');
     }
-
-    return res.json({
-      sucesso: true,
-      mensagem: 'Cliente desativado com sucesso.',
-      dado
-    });
-  } catch (error) {
-    console.error('Erro ao desativar cliente do legado:', error);
-
-    return res.status(400).json({
-      sucesso: false,
-      erro: error.message
-    });
   }
-}
 
-async function reativarCliente(req, res) {
-  try {
-    const dado = await clientesService.reativarCliente(req.params.favorecido);
-
-    if (!dado) {
-      return res.status(404).json({
-        sucesso: false,
-        erro: 'Cliente não encontrado.'
-      });
+  async function atualizarCliente(req, res) {
+    try {
+      const dado = await service.atualizarCliente(req.params.favorecido, req.body || {});
+      if (!dado) return res.status(404).json({ sucesso: false, erro: 'Cliente não encontrado.' });
+      return res.json({ sucesso: true, dado });
+    } catch (error) {
+      return responderErro(res, error, 'atualizar');
     }
-
-    return res.json({
-      sucesso: true,
-      mensagem: 'Cliente reativado com sucesso.',
-      dado
-    });
-  } catch (error) {
-    console.error('Erro ao reativar cliente do legado:', error);
-
-    return res.status(400).json({
-      sucesso: false,
-      erro: error.message
-    });
   }
+
+  async function desativarCliente(req, res) {
+    try {
+      const dado = await service.desativarCliente(req.params.favorecido);
+      if (!dado) return res.status(404).json({ sucesso: false, erro: 'Cliente não encontrado.' });
+      return res.json({ sucesso: true, mensagem: 'Cliente desativado com sucesso.', dado });
+    } catch (error) {
+      return responderErro(res, error, 'desativar');
+    }
+  }
+
+  async function reativarCliente(req, res) {
+    try {
+      const dado = await service.reativarCliente(req.params.favorecido);
+      if (!dado) return res.status(404).json({ sucesso: false, erro: 'Cliente não encontrado.' });
+      return res.json({ sucesso: true, mensagem: 'Cliente reativado com sucesso.', dado });
+    } catch (error) {
+      return responderErro(res, error, 'reativar');
+    }
+  }
+
+  return { listarClientes, buscarCliente, criarCliente, atualizarCliente, desativarCliente, reativarCliente };
 }
 
-module.exports = {
-  listarClientes,
-  buscarCliente,
-  criarCliente,
-  atualizarCliente,
-  desativarCliente,
-  reativarCliente
-};
+module.exports = { ...criarControlador(), criarControlador };
