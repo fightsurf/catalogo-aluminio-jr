@@ -26,6 +26,13 @@ async function preparar(){
    const indice=await c.query("SELECT to_regclass($1) IS NOT NULL AS existe",['erp_operacional.'+spec.indice]);
    if(!indice.rows[0].existe)await c.query('CREATE UNIQUE INDEX '+spec.indice+' ON erp_operacional.'+spec.tabela+'('+spec.coluna+') WHERE '+spec.coluna+' IS NOT NULL');
   }
+  // A mesma tabela do pedido guarda a chave da operação, sem tabela paralela.
+  for(const [coluna,tipo] of [['requisicao_id','uuid'],['requisicao_hash','text']]){
+   const existe=await c.query("SELECT 1 FROM information_schema.columns WHERE table_schema='erp_operacional' AND table_name='pedidos_v2' AND column_name=$1",[coluna]);
+   if(!existe.rowCount)await c.query('ALTER TABLE erp_operacional.pedidos_v2 ADD COLUMN '+coluna+' '+tipo);
+  }
+  const idx=await c.query("SELECT to_regclass('erp_operacional.pedidos_v2_requisicao_uidx') IS NOT NULL AS existe");
+  if(!idx.rows[0].existe)await c.query('CREATE UNIQUE INDEX pedidos_v2_requisicao_uidx ON erp_operacional.pedidos_v2(requisicao_id) WHERE requisicao_id IS NOT NULL');
   const inconsistencias=await c.query(`SELECT
    EXISTS(SELECT 1 FROM erp_operacional.pedidos_v2 v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido WHERE (m.numero_pedido IS NULL)<>(v.saida_compat IS NOT NULL)) AS pedidos,
    EXISTS(SELECT 1 FROM erp_operacional.pedidos_itens_v2 v LEFT JOIN erp_operacional.mapa_itens_pedido m ON m.numero_pedido=v.numero_pedido AND m.sequencia_nova=v.sequencia WHERE (m.numero_pedido IS NULL)<>(v.saidaitem_compat IS NOT NULL)) AS itens,
