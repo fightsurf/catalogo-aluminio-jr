@@ -341,7 +341,7 @@ async function buscarItensPedido(idMestre) {
   }
   if (pedido.origemPostgresV2 === true) return {
     origemPostgresV2:true, versao:pedido.versao, carradaAtual:normalizarCarrada(pedido.carradaAtual),
-    itens:pedido.itens, valorEmbutido:pedido.valorEmbutido
+    itens:pedido.itens, valorEmbutido:pedido.valorEmbutido, pedido:pedido.pedido
   };
 
   const resultado = {
@@ -490,7 +490,7 @@ async function alterarCarradaPedido(idMestre, codigoCarrada) {
   };
 }
 
-async function calcularESalvarVolumesPedido(idMestre) {
+async function calcularESalvarVolumesPedido(idMestre, payload={}) {
   const pedido = await buscarDetalhePedido(idMestre);
 
   if (!pedido) {
@@ -509,6 +509,13 @@ async function calcularESalvarVolumesPedido(idMestre) {
     }))
   });
 
+  if (mutacoesNativasHabilitadas()) {
+    exigirCamposNativos(payload,['versao']);
+    if (!pedido.origemPostgresV2 || !payload.versao || payload.versao!==pedido.versao) throw new Error('Reabra o pedido antes de calcular volumes.');
+    const r=await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',{versao:payload.versao,volumes:calculo.total_volumes});
+    return {idMestre:r.detalhe.idMestre,saida:r.detalhe.saida,numero:r.detalhe.numero,volumes:r.detalhe.volumes,totalVolumes:r.detalhe.volumes,versao:r.detalhe.versao,itens:calculo.itens};
+  }
+  if (payload.versao !== undefined) throw new Error('Gravação nativa ainda não habilitada. Nenhum dado gravado.');
   const response = await legadoBridgeService.put(
     `/api/legado/pedidos/${idMestre}/volumes`,
     { volumes: calculo.total_volumes }
@@ -577,7 +584,22 @@ function itensIguaisParaRateio(a, b) {
   return JSON.stringify(chaves(a)) === JSON.stringify(chaves(b));
 }
 
+function mutacoesNativasHabilitadas(){
+  return ['PEDIDOS_V2_ESCRITA','PEDIDOS_V2_PROJECAO','PEDIDOS_V2_MUTACOES'].every(k=>process.env[k]==='1');
+}
+function exigirCamposNativos(payload,campos){
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(k=>!campos.includes(k))) {
+    throw Object.assign(new Error('Campos não suportados nesta etapa.'),{pedidoNaoGravado:true,status:400});
+  }
+}
 async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
+  if (mutacoesNativasHabilitadas()) {
+    exigirCamposNativos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo','valorEmbutido']);
+    if (payload.valorEmbutido != null || opcoes.itensEsperados) throw new Error('Valor embutido ainda não integrado à edição nativa.');
+    const {valorEmbutido,...campos}=payload;
+    return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',campos)).detalhe;
+  }
+  if (payload.versao !== undefined) throw new Error('Edição nativa ainda não habilitada. Nenhum dado gravado.');
   const possuiValorEmbutido = Object.prototype.hasOwnProperty.call(payload, 'valorEmbutido');
   const estadoAtual = possuiValorEmbutido
     ? await legadoBridgeService.get(`/api/legado/pedidos/${idMestre}/itens`) : null;
@@ -644,6 +666,11 @@ async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
 
 
 async function cancelarPedido(idMestre, payload = {}) {
+  if (mutacoesNativasHabilitadas()) {
+    exigirCamposNativos(payload,['versao','motivo']);
+    return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'cancelar',payload)).detalhe;
+  }
+  if (payload.versao !== undefined) throw new Error('Cancelamento nativo ainda não habilitado. Nenhum dado gravado.');
   const response = await legadoBridgeService.post(
     `/api/legado/pedidos/${idMestre}/cancelar`,
     { motivo: limparTexto(payload?.motivo) }
@@ -655,6 +682,12 @@ async function cancelarPedido(idMestre, payload = {}) {
 }
 
 async function copiarPedido(idMestre, payload = {}) {
+  if (mutacoesNativasHabilitadas()) {
+    exigirCamposNativos(payload,['versao','codigoCarrada']);
+    const r=await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'copiar',{versao:payload.versao,carrada_codigo:payload.codigoCarrada});
+    return {pedidoNovo:r.detalhe,carradaDestino:r.detalhe.carradaAtual,precosAtualizados:r.precosAtualizados,itensSemPrecoAtual:r.itensSemPrecoAtual};
+  }
+  if (payload.versao !== undefined) throw new Error('Cópia nativa ainda não habilitada. Nenhum dado gravado.');
   // O cadastro do Render é a mesma fonte de preço usada no botão
   // "Atualizar preços" da tela de edição de pedidos.
   const pedidoOrigem = await buscarItensPedido(idMestre);
