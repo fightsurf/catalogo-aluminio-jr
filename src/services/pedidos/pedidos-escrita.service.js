@@ -211,7 +211,7 @@ async function carregarMutavel(c,id,versao){
  const h=r.rows[0],n=h.numero_pedido;
  const hist=await c.query('SELECT 1 FROM erp_operacional.mapa_numero_pedido WHERE numero_pedido=$1 OR saida_origem=$2',[n,id]);
  if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
- if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
+ if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||String(h.campo01??'').trim()||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
  if(typeof versao!=='string'||!h.versao||h.versao!==versao)throw new Error('Versão desatualizada; releia o pedido.');
  const itens=(await c.query('SELECT * FROM '+I+' WHERE numero_pedido=$1 ORDER BY sequencia FOR UPDATE',[n])).rows;
  if(!itens.length||itens.some(i=>i.situacao!=='N'||!i.saidaitem_compat||['qtdfaturada','qtddevolvido','qtdacertado','qtdmontagem','producao','funcproducao'].some(k=>Number(i[k]??0)!==0)))throw new Error('Itens com movimentação ou sem identificação.');
@@ -325,6 +325,17 @@ async function testarCicloMutacoes(payload,saidaHistorica){
   const lido=await require('./pedidos-v2-leitura.service').consultarItensLegadoNaTransacao(c,a.saidaCompat);
   assert.deepEqual(lido.itens,editado.itens);
   assert.equal(Number(lido.carradas[0].qtde_volume),editado.volumes);
+  const detalhe=await require('./pedidos-v2-leitura.service').consultarDetalheNativoNaTransacao(c,a.saidaCompat);
+  assert.equal(detalhe.versao,editado.versao);
+  assert.equal(detalhe.idMestre,a.saidaCompat);
+  assert.equal(detalhe.numero,a.numeroFormatado);
+  assert.equal(detalhe.cliente.favorecido,payload.favorecido);
+  assert.equal(detalhe.vendedor.favorecido,payload.vendedor);
+  assert.equal(detalhe.carradaAtual.codigo,payload.carrada_codigo);
+  assert.equal(detalhe.total,editado.total);
+  assert.equal(detalhe.saldoRestante,editado.total);
+  assert.equal(detalhe.totalPago,0);
+  assert.deepEqual(detalhe.itens,editado.itens);
   await assert.rejects(()=>editarNaTransacao(c,a.saidaCompat,{versao:a.versao,volumes:7}),/Versão desatualizada/);
   await assert.rejects(()=>editarNaTransacao(c,a.saidaCompat,{versao:editado.versao,itens:[{saidaItem:linha.saidaItem,item:linha.item,descricao:linha.descricao,quantidade:1,preco:linha.preco}]}),/Remoção/);
   const copia=await copiarNaTransacao(c,a.saidaCompat,{versao:editado.versao,carrada_codigo:payload.carrada_codigo,data:payload.data});
@@ -342,7 +353,7 @@ async function testarCicloMutacoes(payload,saidaHistorica){
   assert.ok((await c.query('SELECT situacao FROM '+I+' WHERE numero_pedido=$1',[b.numero])).rows.every(i=>i.situacao==='C'));
   await assert.rejects(()=>editarNaTransacao(c,b.saidaCompat,{versao:cancelado.versao,volumes:1}),/cancelado/);
   assert.equal((await c.query('SELECT situacao FROM '+H+' WHERE numero_pedido=$1',[a.numero])).rows[0].situacao,'N');
-  return {edicao:true,copia:true,cancelamento:true,versaoProtegida:true,historicoProtegido:true,vinculoPreservado:true,precoAtual:true,ids:[a.saidaCompat,b.saidaCompat],numeros:[a.numero,b.numero],itens:[...editado.itens,...b.itens].map(i=>i.saidaItem),vinculos:[editado.codigoVinculo,cancelado.codigoVinculo]};
+  return {edicao:true,copia:true,cancelamento:true,versaoProtegida:true,historicoProtegido:true,vinculoPreservado:true,precoAtual:true,detalheNativo:true,ids:[a.saidaCompat,b.saidaCompat],numeros:[a.numero,b.numero],itens:[...editado.itens,...b.itens].map(i=>i.saidaItem),vinculos:[editado.codigoVinculo,cancelado.codigoVinculo]};
  },{testeReversao:true});
  const v=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE saida_compat=ANY($1::integer[])) AS pedidos,(SELECT count(*) FROM '+I+' WHERE saidaitem_compat=ANY($2::integer[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE codigo=ANY($3::integer[])) AS vinculos',[r.ids,r.itens,r.vinculos]);
  assert.ok(Object.values(v.rows[0]).every(x=>Number(x)===0),'Teste deixou registros persistentes');
