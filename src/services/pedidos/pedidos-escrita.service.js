@@ -3,7 +3,7 @@ const pool=require('../../../db/connection');
 const p=String.fromCharCode(36);
 const H='erp_operacional.pedidos_v2', I='erp_operacional.pedidos_itens_v2';
 // Serviço interno: não ativa a migração nem expõe rota até os testes de integração.
-async function inserir(payload){
+async function inserir(payload, {testeReversao=false}={}){
  const data=String(payload.data??'');
  const favorecido=Number(payload.favorecido),vendedor=Number(payload.vendedor);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isInteger(favorecido)||favorecido<=0||!Number.isInteger(vendedor)||vendedor<=0)throw new Error('Dados do pedido inválidos.');
@@ -17,7 +17,8 @@ async function inserir(payload){
  const volumes=Number(payload.volumes??0);
  if(!Number.isFinite(volumes)||volumes<0)throw new Error('Volumes inválidos.');
  if(payload.total!=null&&Math.abs(Number(payload.total)-total)>0.01)throw new Error('Total divergente.');
- if(payload.carrada_codigo!=null)throw new Error('Vinculação transacional ainda não integrada.');
+ const carrada=payload.carrada_codigo==null?null:Number(payload.carrada_codigo);
+ if(carrada!==null&&(!Number.isSafeInteger(carrada)||carrada<=0||!Number.isInteger(volumes)))throw new Error('Carrada ou volumes inválidos.');
  const c=await pool.connect();
  try{
  await c.query('BEGIN');
@@ -42,8 +43,16 @@ async function inserir(payload){
  const cols=['numero_pedido','sequencia','item','descricao','quantidade','preco','subtotalitem','situacao'];
  await c.query('INSERT INTO '+I+' ('+cols.join(',')+') VALUES ('+cols.map((_,k)=>p+(k+1)).join(',')+')',[numero,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.subtotal,'N']);
  }
- await c.query('COMMIT');
- return {pedido:{numero,data,favorecido,vendedor,total,volumes,itens}};
+ if(carrada!==null){
+ await c.query('SELECT pg_advisory_xact_lock(78219403)');
+ const existe=await c.query('SELECT codigo FROM erp_operacional.carradas_v2 WHERE codigo='+p+'1 FOR KEY SHARE',[carrada]);
+ if(existe.rowCount!==1)throw new Error('Carrada inexistente.');
+ await c.query('LOCK TABLE erp_operacional.carradas_pedidos_v2 IN SHARE ROW EXCLUSIVE MODE');
+ const codigo=(await c.query('SELECT COALESCE(max(codigo),0)+1 AS codigo FROM erp_operacional.carradas_pedidos_v2')).rows[0].codigo;
+ await c.query('INSERT INTO erp_operacional.carradas_pedidos_v2 (codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES ('+[1,2,3,4,5].map(k=>p+k).join(',')+')',[codigo,carrada,numero,volumes,'direto']);
+ }
+ await c.query(testeReversao?'ROLLBACK':'COMMIT');
+ return {testeReversao,pedido:{numero,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
 module.exports={inserir};
