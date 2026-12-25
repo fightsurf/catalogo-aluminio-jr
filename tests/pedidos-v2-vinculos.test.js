@@ -170,8 +170,9 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const Module=require('node:module'),express=require('express'),{once}=require('node:events');
  const legacyPath=require.resolve('../src/services/legado/pedido/pedidosLegado.service');
  const routePath=require.resolve('../src/routes/legado/pedido/pedidosLegado.routes');
+ const insercaoPath=require.resolve('../src/routes/legado/pedidos-insercao-v2/pedidos-insercao-v2.routes');
  const antigoLoad=Module._load;
- let router,legado;
+ let router,legado,routerInsercao;
  const mocked={
   '../../whatsapp/envio-whatsapp.service':{},'./pedidoPdf.service':{},
   '../../prestacao_contas/prestacao_contas.service':{},'../clientes-creditos/clientes-creditos.service':{},
@@ -182,9 +183,10 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   Module._load=function(request,parent,isMain){
    if(parent?.filename===legacyPath&&Object.hasOwn(mocked,request))return mocked[request];
    if(parent?.filename===routePath&&/resumo-pedido-(ia|voz-config)\.service/.test(request))return {};
+   if(parent?.filename===insercaoPath&&request.includes('pedidos-insercao-v2.controller'))return {inserirPedido:(_req,res)=>res.status(201).json({teste:true})};
    return antigoLoad.call(this,request,parent,isMain);
   };
-  legado=require(legacyPath);router=require(routePath);
+  legado=require(legacyPath);router=require(routePath);routerInsercao=require(insercaoPath);
  }finally{Module._load=antigoLoad;}
  const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',PEDIDOS_V2_MUTACOES:'0'};
  const ambiente=Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
@@ -193,7 +195,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const apiPedido=(await service.inserir(payload)).pedido,id=apiPedido.saidaCompat;
  await assert.rejects(()=>legado.atualizarPedido(id,{versao:apiPedido.versao,obs:'NÃO GRAVAR'}),/ainda não habilitada/);
  process.env.PEDIDOS_V2_MUTACOES='1';
- const app=express();app.use(express.json());app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);app.use('/api/legado',router);
+ const app=express();app.use(express.json());app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);app.use('/api/legado',router);app.use('/api/legado/pedidos-insercao-v2',routerInsercao);
  const servidor=app.listen(0,'127.0.0.1');await once(servidor,'listening');
  t.after(()=>{servidor.closeAllConnections();servidor.close();});
  const base='http://127.0.0.1:'+servidor.address().port;
@@ -207,6 +209,9 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  res=await req(path,'PUT',{versao:apiPedido.versao,obs:'NÃO GRAVAR'},{cookie,origin:'https://outro.dominio'});
  assert.equal(res.status,403);
  const auth={cookie,origin:base};
+ res=await req('/api/legado/pedidos-insercao-v2','POST',{});assert.equal(res.status,401);
+ res=await req('/api/legado/pedidos-insercao-v2','POST',{},{cookie,origin:'https://outro.dominio'});assert.equal(res.status,403);
+ res=await req('/api/legado/pedidos-insercao-v2','POST',{},auth);assert.equal(res.status,201);
  res=await req(path+'/itens');
  assert.equal(res.status,200);
  const consulta=(await res.json()).data;
@@ -229,8 +234,20 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.equal(vol.volumes,5);
  assert.notEqual(vol.versao,editadoApi.versao);
  res=await req(path+'/copiar','POST',{versao:vol.versao,codigoCarrada:1717},auth);
+ assert.equal(res.status,400);
+ const copiaPayload={versao:vol.versao,codigoCarrada:1717,requisicaoId:require('node:crypto').randomUUID()};
+ res=await req(path+'/copiar','POST',copiaPayload,auth);
  assert.equal(res.status,200);
  const copiadoApi=(await res.json()).data.pedidoNovo;
+ const contagemAntes=(await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n;
+ res=await req(path+'/copiar','POST',copiaPayload,auth);
+ assert.equal(res.status,200);
+ const repetido=(await res.json()).data;
+ assert.equal(repetido.reutilizada,true);
+ assert.equal(repetido.pedidoNovo.idMestre,copiadoApi.idMestre);
+ assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n,contagemAntes);
+ res=await req(path+'/copiar','POST',{...copiaPayload,codigoCarrada:1718},auth);
+ assert.equal(res.status,400);
  assert.notEqual(copiadoApi.idMestre,id);
  assert.equal(copiadoApi.carradaAtual.codigo,1717);
  assert.equal(copiadoApi.volumes,0);
