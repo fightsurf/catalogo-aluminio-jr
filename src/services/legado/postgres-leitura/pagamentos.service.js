@@ -512,7 +512,23 @@ async function buscarDetalhePedidoComPagamentos({ empresa = EMPRESA_PADRAO, said
     return null;
   }
 
-  const pagamentos = await listarPagamentosDoPedido(pedido, tx);
+  let pagamentos = await listarPagamentosDoPedido(pedido, tx);
+  if(process.env.PAGAMENTOS_V2_AUDITORIA==='1' && tx===database){
+    try{
+      const pool=require('../../../../db/connection');
+      const mapa=await pool.query('SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE empresa_origem=$1 AND saida_origem=$2 AND pdv_origem=$3',[pedido.empresa,pedido.saida,pedido.pdv]);
+      if(mapa.rowCount===1){
+        const novo=await require('../../pedidos/pagamentos-v2-leitura.service').consultar(mapa.rows[0].numero_pedido);
+        const chave=lista=>lista.map(p=>JSON.stringify([Number(p.codigo),Math.round(Number(p.valor)*100),limparTexto(p.pago),limparTexto(p.condicao)])).sort().join('|');
+        const igual=Boolean(novo && chave(novo.pagamentos)===chave(pagamentos));
+        console.log('[pagamentos-v2-comparacao]',igual?'igual':'divergente');
+        if(igual && !novo.revisaoPendente && process.env.PAGAMENTOS_V2_LEITURA==='1'){
+          const porCodigo=new Map(novo.pagamentos.map(p=>[p.codigo,p]));
+          pagamentos=pagamentos.map(p=>({...p,valor:Number(porCodigo.get(p.codigo).valor)}));
+        }
+      }
+    }catch(_){console.warn('[pagamentos-v2-comparacao] falha');}
+  }
 
   return {
     pedido,
