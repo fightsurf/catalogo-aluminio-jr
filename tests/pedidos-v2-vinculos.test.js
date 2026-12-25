@@ -166,4 +166,81 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  // Duas chaves de origem idênticas continuam ambíguas: não escolher um pedido arbitrário.
  await query("INSERT INTO erp_operacional.mapa_numero_pedido VALUES(99999,20216,7,8,'HIST')");
  assert.equal(await leitor.consultarItensLegado(20216),null);
+ // Contrato HTTP real, com banco PGlite e apenas integrações externas substituídas.
+ const Module=require('node:module'),express=require('express'),{once}=require('node:events');
+ const legacyPath=require.resolve('../src/services/legado/pedido/pedidosLegado.service');
+ const routePath=require.resolve('../src/routes/legado/pedido/pedidosLegado.routes');
+ const antigoLoad=Module._load;
+ let router,legado;
+ const mocked={
+  '../../whatsapp/envio-whatsapp.service':{},'./pedidoPdf.service':{},
+  '../../prestacao_contas/prestacao_contas.service':{},'../clientes-creditos/clientes-creditos.service':{},
+  '../../volume/volume.service':{calcular:async()=>({total_volumes:5,itens:[]})},
+  './valor-embutido.service':{}
+ };
+ try{
+  Module._load=function(request,parent,isMain){
+   if(parent?.filename===legacyPath&&Object.hasOwn(mocked,request))return mocked[request];
+   if(parent?.filename===routePath&&/resumo-pedido-(ia|voz-config)\.service/.test(request))return {};
+   return antigoLoad.call(this,request,parent,isMain);
+  };
+  legado=require(legacyPath);router=require(routePath);
+ }finally{Module._load=antigoLoad;}
+ const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',PEDIDOS_V2_MUTACOES:'0'};
+ const ambiente=Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
+ Object.assign(process.env,vars);
+ t.after(()=>{for(const [k,v] of Object.entries(ambiente)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
+ const apiPedido=(await service.inserir(payload)).pedido,id=apiPedido.saidaCompat;
+ await assert.rejects(()=>legado.atualizarPedido(id,{versao:apiPedido.versao,obs:'NÃO GRAVAR'}),/ainda não habilitada/);
+ process.env.PEDIDOS_V2_MUTACOES='1';
+ const app=express();app.use(express.json());app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);app.use('/api/legado',router);
+ const servidor=app.listen(0,'127.0.0.1');await once(servidor,'listening');
+ t.after(()=>{servidor.closeAllConnections();servidor.close();});
+ const base='http://127.0.0.1:'+servidor.address().port;
+ const path='/api/legado/pedidos/'+id;
+ const req=(path,method='GET',body,headers={})=>fetch(base+path,{method,headers:{'Content-Type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ let res=await req(path,'PUT',{versao:apiPedido.versao,obs:'NÃO GRAVAR'});
+ assert.equal(res.status,401);
+ res=await req('/auth/login','POST',{usuario:vars.ADMIN_USER,senha:vars.ADMIN_PASSWORD});
+ assert.equal(res.status,200);
+ const cookie=res.headers.get('set-cookie').split(';')[0];
+ res=await req(path,'PUT',{versao:apiPedido.versao,obs:'NÃO GRAVAR'},{cookie,origin:'https://outro.dominio'});
+ assert.equal(res.status,403);
+ const auth={cookie,origin:base};
+ res=await req(path+'/itens');
+ assert.equal(res.status,200);
+ const consulta=(await res.json()).data;
+ assert.equal(consulta.pedido.idMestre,id);
+ assert.equal(consulta.versao,apiPedido.versao);
+ await query("INSERT INTO public.vendedores VALUES (42743,true,'OUTRO VENDEDOR')");
+ res=await req(path,'PUT',{versao:consulta.versao,obs:'EDIÇÃO HTTP',data:'2026-12-26',vendedor:42743,carrada_codigo:1717,valorEmbutido:null,itens:consulta.itens.map(({saidaItem,item,descricao,quantidade,preco})=>({saidaItem,item,descricao,quantidade,preco}))},auth);
+ assert.equal(res.status,200);
+ const editadoApi=(await res.json()).data;
+ assert.equal(editadoApi.carradaAtual.codigo,1717);
+ assert.equal(editadoApi.vendedor.favorecido,42743);
+ assert.match(String(editadoApi.data),/^2026-12-26/);
+ assert.equal(editadoApi.itens[0].saidaItem,apiPedido.itens[0].saidaItem);
+ assert.notEqual(editadoApi.versao,consulta.versao);
+ res=await req(path,'PUT',{versao:consulta.versao,obs:'NÃO GRAVAR'},auth);
+ assert.equal(res.status,400);
+ res=await req(path+'/calcular-volumes','POST',{versao:editadoApi.versao},auth);
+ assert.equal(res.status,200);
+ const vol=(await res.json()).data;
+ assert.equal(vol.volumes,5);
+ assert.notEqual(vol.versao,editadoApi.versao);
+ res=await req(path+'/copiar','POST',{versao:vol.versao,codigoCarrada:1717},auth);
+ assert.equal(res.status,200);
+ const copiadoApi=(await res.json()).data.pedidoNovo;
+ assert.notEqual(copiadoApi.idMestre,id);
+ assert.equal(copiadoApi.carradaAtual.codigo,1717);
+ assert.equal(copiadoApi.volumes,0);
+ assert.equal(copiadoApi.itens[0].preco,36);
+ res=await req('/api/legado/pedidos/'+copiadoApi.idMestre+'/cancelar','POST',{versao:copiadoApi.versao,motivo:'TESTE HTTP'},auth);
+ assert.equal(res.status,200);
+ const canceladoApi=(await res.json()).data;
+ assert.equal(canceladoApi.situacao,'C');
+ assert.equal(canceladoApi.motivoCancelamento,'TESTE HTTP');
+ res=await req('/api/legado/pedidos/20216/cancelar','POST',{versao:'hist',motivo:'NÃO CANCELAR'},auth);
+ assert.equal(res.status,400);
+ assert.equal((await query('SELECT situacao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=20215')).rows[0].situacao,'N');
 });
