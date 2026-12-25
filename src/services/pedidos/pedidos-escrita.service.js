@@ -3,6 +3,7 @@ const pool=require('../../../db/connection');
 const identificadores=require('./identificadores-compat.service');
 const p=String.fromCharCode(36);
 const H='erp_operacional.pedidos_v2', I='erp_operacional.pedidos_itens_v2';
+const VERSAO_NOVA="greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond')";
 // Serviço interno: não ativa a migração nem expõe rota até os testes de integração.
 // Vínculos de carrada têm sequência própria e não reutilizam códigos de operações revertidas.
 async function limiteVinculo(c){
@@ -61,6 +62,7 @@ async function moverNaTransacao(c,numero,carrada){
  if(origem.rowCount)throw new Error('Vínculo histórico: movimentação não integrada.');
  if(atual.codigo_carrada!==carrada){
   await c.query('UPDATE erp_operacional.carradas_pedidos_v2 SET codigo_carrada='+p+'2 WHERE codigo='+p+'1',[atual.codigo,carrada]);
+  await c.query('UPDATE '+H+' SET dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido='+p+'1',[numero]);
  }
  return {sucesso:true,codigo:carrada,codigoVinculo:atual.codigo,carradaAnterior:atual.codigo_carrada,volumes:atual.qtde_volume,data:destino.data,descricao:descricaoCarrada(destino)};
 }
@@ -69,6 +71,7 @@ async function transacao(operacao,{testeReversao=false}={}){
  try{
   await c.query('BEGIN');
   await c.query("SET LOCAL lock_timeout = '5s'");
+  await c.query("SET LOCAL statement_timeout = '30s'");
   await c.query('SELECT pg_advisory_xact_lock(78219404)');
   const resultado=await operacao(c);
   await c.query(testeReversao?'ROLLBACK':'COMMIT');
@@ -80,15 +83,17 @@ async function inserirNaTransacao(c,payload,{valorEmbutido=null}={}){
  const favorecido=Number(payload.favorecido),vendedor=Number(payload.vendedor);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isInteger(favorecido)||favorecido<=0||!Number.isInteger(vendedor)||vendedor<=0)throw new Error('Dados do pedido inválidos.');
  if(!Array.isArray(payload.itens)||!payload.itens.length)throw new Error('Informe itens.');
- const itens=payload.itens.map((i,index)=>{
- const item=Number(i.item),quantidade=Number(i.quantidade),preco=Number(i.preco),descricao=String(i.descricao??'').trim();
- if(!Number.isInteger(item)||item<=0||!Number.isFinite(quantidade)||quantidade<=0||!Number.isFinite(preco)||preco<0||!descricao)throw new Error('Item inválido.');
- return {item,quantidade,preco,descricao,sequencia:index+1,subtotal:Math.round(quantidade*preco*100)/100};
- });
- const total=Math.round(itens.reduce((s,i)=>s+i.subtotal,0)*100)/100;
+ const itens=[];
+ let totalCentavos=0;
+ for(const item of payload.itens){
+  const i=await normalizarLinha(c,item);
+  totalCentavos+=i.centavos;
+  itens.push({item:i.item,quantidade:i.quantidade,preco:i.preco,descricao:i.descricao,sequencia:itens.length+1,subtotal:i.centavos/100});
+ }
+ const total=totalValido(totalCentavos);
  const volumes=Number(payload.volumes??0);
- if(!Number.isFinite(volumes)||volumes<0)throw new Error('Volumes inválidos.');
- if(payload.total!=null&&Math.abs(Number(payload.total)-total)>0.01)throw new Error('Total divergente.');
+ if(!Number.isSafeInteger(volumes)||volumes<0||volumes>2147483647)throw new Error('Volumes inválidos.');
+ if(payload.total!=null&&(!Number.isFinite(Number(payload.total))||Math.abs(Number(payload.total)-total)>0.01))throw new Error('Total divergente.');
  const carrada=payload.carrada_codigo==null?null:Number(payload.carrada_codigo);
  if(carrada!==null&&(!Number.isSafeInteger(carrada)||carrada<=0||!Number.isInteger(volumes)))throw new Error('Carrada ou volumes inválidos.');
  const valorNormalizado=valorEmbutido==null?null:require('../legado/pedido/valor-embutido.service').normalizarValorEmbutido(valorEmbutido,itens);
@@ -107,7 +112,7 @@ async function inserirNaTransacao(c,payload,{valorEmbutido=null}={}){
  if(duplicado.rowCount)throw new Error('Número de pedido já existente; revisar sequência.');
  const compat=await identificadores.alocar(c,itens.length);
  const cols=['numero_pedido','numero','data','favorecido','vendedor','obs','volumes','total','totalitens','totalprodutos','situacao','tipopadrao','saida_compat'];
- await c.query('INSERT INTO '+H+' ('+cols.join(',')+') VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+')',[numero,numeroFormatado,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1,compat.saida]);
+ const versao=(await c.query('INSERT INTO '+H+' ('+cols.join(',')+',dtmodificacao) VALUES ('+cols.map((_,i)=>p+(i+1)).join(',')+',clock_timestamp()::timestamp) RETURNING dtmodificacao::text AS versao',[numero,numeroFormatado,data,favorecido,vendedor,String(payload.obs??''),volumes,total,total,total,'N',1,compat.saida])).rows[0].versao;
  for(const i of itens){
  const existe=await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."ITENS" WHERE "ITEM"='+p+'1',[i.item]);
  if(existe.rowCount!==1)throw new Error('Produto inexistente.');
@@ -121,7 +126,7 @@ async function inserirNaTransacao(c,payload,{valorEmbutido=null}={}){
  await c.query('CREATE TABLE IF NOT EXISTS erp_operacional.pedido_valor_embutido_v2 (numero_pedido integer PRIMARY KEY REFERENCES erp_operacional.pedidos_v2(numero_pedido), valor_embutido jsonb NOT NULL, atualizado_em timestamptz NOT NULL DEFAULT now())');
  await c.query('INSERT INTO erp_operacional.pedido_valor_embutido_v2(numero_pedido,valor_embutido) VALUES ('+p+'1,'+p+'2::jsonb)',[numero,JSON.stringify(valorNormalizado)]);
  }
- return {carradaVinculada,valorEmbutido:valorNormalizado,pedido:{numero,numeroFormatado,saidaCompat:compat.saida,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
+ return {carradaVinculada,valorEmbutido:valorNormalizado,pedido:{numero,numeroFormatado,saidaCompat:compat.saida,versao,data,favorecido,vendedor,total,volumes,itens,carrada_codigo:carrada}};
 }
 async function inserir(payload,{testeReversao=false,valorEmbutido=null}={}){
  return transacao(c=>inserirNaTransacao(c,payload,{valorEmbutido}),{testeReversao});
@@ -174,4 +179,174 @@ async function testarCicloCarradas(payload,destino,numeroHistorico){
  assert.ok(Object.values(verificado.rows[0]).every(v=>Number(v)===0),'Teste deixou registros persistentes');
  return {...r,codigoAposRollback:repetido.carradaVinculada.codigoVinculo,saidaAposRollback:repetido.pedido.saidaCompat,itensAposRollback:repetido.pedido.itens.map(i=>i.saidaItem),sequenciaSemReuso:true};
 }
-module.exports={inserir,moverCarrada,prepararSequenciaVinculos,testarCicloCarradas};
+
+// Mutações nativas, deliberadamente restritas a pedidos novos, sem efeitos externos.
+// A versão exata do banco impede gravar por cima de uma edição ou movimentação concorrente.
+// O bloqueio de dependências preserva créditos, pagamentos, expedição e auditoria.
+const DEPENDENCIAS=[
+ ['erp_operacional.pagamentos_v2','numero_pedido=$1'],
+ ['erp_operacional.pedido_valor_embutido_v2','numero_pedido=$1'],
+ ['public.cliente_credito_lancamentos','origem_saida=$2 OR trim(numero_pedido) IN ($3,$4)'],
+ ['public.prestacao_pagamentos','origem_saida=$2'],
+ ['public.prestacao_pagamento_origens','origem_saida=$2'],
+ ['public.carradas_pedidos_fases','saida=$2 OR trim(numero_pedido) IN ($3,$4)'],
+ ['public.carradas_pedidos_etiquetas_volumes','saida=$2 OR trim(numero_pedido) IN ($3,$4)'],
+ ['public.carradas_pedidos_local_entrega','saida=$2 OR trim(numero_pedido) IN ($3,$4)'],
+ ['public.carradas_pedidos_fases_notificacoes','trim(numero_pedido) IN ($3,$4)'],
+ ['public.pedido_promocoes_posvenda','pedido_ref=$2 OR trim(pedido_numero) IN ($3,$4)'],
+ ['public.pedido_valor_embutido_operacoes','pedido_ref=$2 OR trim(pedido_numero) IN ($3,$4)']
+];
+function validarCampos(obj,campos){
+ if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!campos.includes(k)))throw new Error('Campos não suportados nesta etapa.');
+}
+async function carregarMutavel(c,id,versao){
+ if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new Error('Identificador técnico inválido.');
+ await c.query('SELECT pg_advisory_xact_lock(78219406)');
+ const r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE saida_compat=$1 FOR UPDATE',[id]);
+ if(r.rowCount!==1){
+  const hist=await c.query('SELECT 1 FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1 UNION ALL SELECT 1 FROM fbw_9d6c6c740c584d28."SAIDAS" WHERE "SAIDA"=$1',[id]);
+  if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
+  throw new Error('Pedido nativo inexistente.');
+ }
+ const h=r.rows[0],n=h.numero_pedido;
+ const hist=await c.query('SELECT 1 FROM erp_operacional.mapa_numero_pedido WHERE numero_pedido=$1 OR saida_origem=$2',[n,id]);
+ if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
+ if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
+ if(typeof versao!=='string'||!h.versao||h.versao!==versao)throw new Error('Versão desatualizada; releia o pedido.');
+ const itens=(await c.query('SELECT * FROM '+I+' WHERE numero_pedido=$1 ORDER BY sequencia FOR UPDATE',[n])).rows;
+ if(!itens.length||itens.some(i=>i.situacao!=='N'||!i.saidaitem_compat||['qtdfaturada','qtddevolvido','qtdacertado','qtdmontagem','producao','funcproducao'].some(k=>Number(i[k]??0)!==0)))throw new Error('Itens com movimentação ou sem identificação.');
+ await c.query('SELECT pg_advisory_xact_lock(78219403)');
+ await c.query('LOCK TABLE erp_operacional.carradas_pedidos_v2,'+DEPENDENCIAS.map(x=>x[0]).join(',')+' IN SHARE ROW EXCLUSIVE MODE');
+ const links=(await c.query('SELECT * FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1 FOR UPDATE',[n])).rows;
+ if(links.length>1||links.some(l=>l.classificacao!=='direto'||l.entrega!=null||String(l.obs_entrega??'').trim()||String(l.observacao??'').trim()))throw new Error('Vínculo de carrada em revisão ou com informação de entrega.');
+ if(links.length&&(await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" WHERE "CODIGO"=$1',[links[0].codigo])).rowCount)throw new Error('Vínculo histórico.');
+ const dependencias=await c.query('SELECT EXISTS('+DEPENDENCIAS.map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
+ if(dependencias.rows[0].bloqueado)throw new Error('Pedido com dependências financeiras, fiscais, comerciais ou de expedição.');
+ return {h,itens,link:links[0]??null};
+}
+function totalValido(centavos){
+ // numeric(19,6): 13 dígitos inteiros; acumulador inteiro, sem arredondamento binário.
+ if(!Number.isSafeInteger(centavos)||centavos<0||centavos>=1000000000000000)throw new Error('Total inválido.');
+ return centavos/100;
+}
+async function normalizarLinha(c,i){
+ const valores=[i.item,i.quantidade,i.preco];
+ if(valores.some(v=>!['number','string'].includes(typeof v)||String(v).trim()===''))throw new Error('Item inválido.');
+ const item=Number(i.item),quantidade=Number(i.quantidade),preco=Number(i.preco),descricao=String(i.descricao??'').trim();
+ if(!Number.isSafeInteger(item)||item<=0||item>2147483647||!Number.isFinite(quantidade)||quantidade<=0||quantidade>=1e13||!Number.isFinite(preco)||preco<0||preco>=1e14||!descricao)throw new Error('Item inválido.');
+ // Usa o decimal do PostgreSQL para o mesmo arredondamento no inserir, editar e copiar.
+ // Rejeita precisão não representável para não gravar quantidade/preço arredondados.
+ const r=await c.query('SELECT $1::numeric=round($1::numeric,6) AND $2::numeric=round($2::numeric,5) AS escala,round($1::numeric*$2::numeric,2)*100 AS centavos',[String(quantidade),String(preco)]);
+ const centavos=Number(r.rows[0].centavos);
+ if(!r.rows[0].escala)throw new Error('Precisão de quantidade ou preço não suportada.');
+ totalValido(centavos);
+ return {item,quantidade,preco,descricao,centavos,saidaItem:i.saidaItem==null?null:Number(i.saidaItem)};
+}
+async function editarNaTransacao(c,id,payload){
+ validarCampos(payload,['versao','obs','volumes','itens']);
+ const {h,itens,link}=await carregarMutavel(c,id,payload.versao);
+ const n=h.numero_pedido;
+ const volumes=payload.volumes===undefined?Number(h.volumes):Number(payload.volumes);
+ if(!Number.isSafeInteger(volumes)||volumes<0||volumes>2147483647||payload.volumes===null)throw new Error('Volumes inválidos.');
+ const obs=payload.obs===undefined?h.obs:String(payload.obs??'');
+ if(payload.itens!==undefined&&(!Array.isArray(payload.itens)||!payload.itens.length))throw new Error('Informe todos os itens.');
+ const lista=[];
+ for(const i of payload.itens??itens.map(i=>({saidaItem:i.saidaitem_compat,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco}))){
+  validarCampos(i,['saidaItem','item','descricao','quantidade','preco']);
+  lista.push(await normalizarLinha(c,i));
+ }
+ const anteriores=new Map(itens.map(i=>[i.saidaitem_compat,i]));
+ const vistos=new Set(),novos=[];
+ for(const i of lista){
+  if(i.saidaItem===null){novos.push(i);continue;}
+  const anterior=anteriores.get(i.saidaItem);
+  if(!anterior||vistos.has(i.saidaItem)||anterior.item!==i.item)throw new Error('Identificador de item inválido, repetido ou produto alterado.');
+  vistos.add(i.saidaItem);
+  i.sequencia=anterior.sequencia;
+ }
+ if(vistos.size!==anteriores.size)throw new Error('Remoção de item ainda não integrada; mantenha todos os itens existentes.');
+ const totalCentavos=lista.reduce((acc,i)=>acc+i.centavos,0);
+ const total=totalValido(totalCentavos);
+ for(const i of novos){
+  if((await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."ITENS" WHERE "ITEM"=$1',[i.item])).rowCount!==1)throw new Error('Produto inexistente.');
+ }
+ const ids=novos.length?await identificadores.alocarItens(c,novos.length):[];
+ let seq=Math.max(...itens.map(i=>i.sequencia));
+ for(const i of lista){
+  if(i.saidaItem!==null){
+   await c.query('UPDATE '+I+' SET descricao=$3,quantidade=$4,preco=$5,subtotalitem=$6 WHERE numero_pedido=$1 AND saidaitem_compat=$2',[n,i.saidaItem,i.descricao,i.quantidade,i.preco,i.centavos/100]);
+  }else{
+   i.sequencia=++seq;
+   i.saidaItem=ids.shift();
+   await c.query('INSERT INTO '+I+' (numero_pedido,sequencia,item,descricao,quantidade,preco,subtotalitem,situacao,saidaitem_compat) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',[n,i.sequencia,i.item,i.descricao,i.quantidade,i.preco,i.centavos/100,'N',i.saidaItem]);
+  }
+ }
+ if(link)await c.query('UPDATE erp_operacional.carradas_pedidos_v2 SET qtde_volume=$2 WHERE codigo=$1',[link.codigo,volumes]);
+ const versao=(await c.query('UPDATE '+H+' SET obs=$2,volumes=$3,total=$4,totalitens=$4,totalprodutos=$4,dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao',[n,obs,volumes,total])).rows[0].versao;
+ return {sucesso:true,numero:n,saidaCompat:id,versao,total,volumes,codigoVinculo:link?.codigo??null,itens:lista.map(i=>({saidaItem:i.saidaItem,sequencia:i.sequencia,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco,subtotal:i.centavos/100})).sort((a,b)=>a.sequencia-b.sequencia)};
+}
+async function copiarNaTransacao(c,id,payload){
+ validarCampos(payload,['versao','carrada_codigo','data']);
+ const {h,itens}=await carregarMutavel(c,id,payload.versao);
+ const carrada=Number(payload.carrada_codigo);
+ if(!Number.isSafeInteger(carrada)||carrada<1)throw new Error('Informe a carrada de destino.');
+ const data=payload.data??(await c.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS data")).rows[0].data;
+ const lista=[];
+ for(const item of itens){
+  const r=await c.query('SELECT preco FROM public.produtos WHERE ativo=true AND item_legado=$1 FOR SHARE',[item.item]);
+  if(r.rowCount!==1||r.rows[0].preco==null||!Number.isFinite(Number(r.rows[0].preco))||Number(r.rows[0].preco)<0)throw new Error('Produto sem preço ativo único.');
+  lista.push({item:item.item,descricao:item.descricao,quantidade:Number(item.quantidade),preco:Number(r.rows[0].preco)});
+ }
+ return inserirNaTransacao(c,{data,favorecido:h.favorecido,vendedor:h.vendedor,obs:h.obs,volumes:0,carrada_codigo:carrada,itens:lista});
+}
+async function cancelarNaTransacao(c,id,payload){
+ validarCampos(payload,['versao','motivo']);
+ const motivo=String(payload.motivo??'').trim();
+ if(!motivo||motivo.length>500)throw new Error('Informe o motivo do cancelamento (até 500 caracteres).');
+ const {h,link}=await carregarMutavel(c,id,payload.versao);
+ const r=await c.query("UPDATE "+H+" SET situacao='C',datacancelamento=(now() AT TIME ZONE 'America/Sao_Paulo')::date,motivocancelamento=$2,dtmodificacao="+VERSAO_NOVA+" WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[h.numero_pedido,motivo]);
+ await c.query("UPDATE "+I+" SET situacao='C' WHERE numero_pedido=$1",[h.numero_pedido]);
+ return {sucesso:true,numero:h.numero_pedido,saidaCompat:id,versao:r.rows[0].versao,codigoVinculo:link?.codigo??null,situacao:'C'};
+}
+async function editar(id,payload,{testeReversao=false}={}){return transacao(c=>editarNaTransacao(c,Number(id),payload),{testeReversao});}
+async function copiar(id,payload,{testeReversao=false}={}){return transacao(c=>copiarNaTransacao(c,Number(id),payload),{testeReversao});}
+async function cancelar(id,payload,{testeReversao=false}={}){return transacao(c=>cancelarNaTransacao(c,Number(id),payload),{testeReversao});}
+async function testarCicloMutacoes(payload,saidaHistorica){
+ const assert=require('node:assert/strict');
+ const r=await transacao(async c=>{
+  await assert.rejects(()=>carregarMutavel(c,saidaHistorica,'historico'),/histórico/);
+  const original=await inserirNaTransacao(c,payload);
+  const a=original.pedido, linha=a.itens[0];
+  const editado=await editarNaTransacao(c,a.saidaCompat,{versao:a.versao,volumes:a.volumes+1,obs:'TESTE REVERSÍVEL',itens:[{saidaItem:linha.saidaItem,item:linha.item,descricao:linha.descricao,quantidade:linha.quantidade+1,preco:linha.preco},{item:linha.item,descricao:linha.descricao,quantidade:1,preco:linha.preco}]});
+  assert.notEqual(editado.versao,a.versao);
+  assert.equal(editado.itens[0].saidaItem,linha.saidaItem);
+  assert.ok(editado.itens[1].saidaItem>linha.saidaItem);
+  assert.equal(editado.codigoVinculo,original.carradaVinculada.codigoVinculo);
+  const lido=await require('./pedidos-v2-leitura.service').consultarItensLegadoNaTransacao(c,a.saidaCompat);
+  assert.deepEqual(lido.itens,editado.itens);
+  assert.equal(Number(lido.carradas[0].qtde_volume),editado.volumes);
+  await assert.rejects(()=>editarNaTransacao(c,a.saidaCompat,{versao:a.versao,volumes:7}),/Versão desatualizada/);
+  await assert.rejects(()=>editarNaTransacao(c,a.saidaCompat,{versao:editado.versao,itens:[{saidaItem:linha.saidaItem,item:linha.item,descricao:linha.descricao,quantidade:1,preco:linha.preco}]}),/Remoção/);
+  const copia=await copiarNaTransacao(c,a.saidaCompat,{versao:editado.versao,carrada_codigo:payload.carrada_codigo,data:payload.data});
+  const b=copia.pedido;
+  assert.notEqual(a.saidaCompat,b.saidaCompat);
+  assert.equal(b.volumes,0);
+  assert.equal(b.carrada_codigo,payload.carrada_codigo);
+  assert.ok(b.itens.every(i=>!editado.itens.some(j=>i.saidaItem===j.saidaItem)));
+  const preco=(await c.query('SELECT preco FROM public.produtos WHERE ativo AND item_legado=$1',[linha.item])).rows[0].preco;
+  assert.ok(b.itens.every(i=>i.preco===Number(preco)));
+  const cancelado=await cancelarNaTransacao(c,b.saidaCompat,{versao:b.versao,motivo:'TESTE REVERSÍVEL'});
+  assert.equal(cancelado.codigoVinculo,copia.carradaVinculada.codigoVinculo);
+  const estado=await c.query('SELECT situacao,motivocancelamento FROM '+H+' WHERE numero_pedido=$1',[b.numero]);
+  assert.deepEqual(estado.rows,[{situacao:'C',motivocancelamento:'TESTE REVERSÍVEL'}]);
+  assert.ok((await c.query('SELECT situacao FROM '+I+' WHERE numero_pedido=$1',[b.numero])).rows.every(i=>i.situacao==='C'));
+  await assert.rejects(()=>editarNaTransacao(c,b.saidaCompat,{versao:cancelado.versao,volumes:1}),/cancelado/);
+  assert.equal((await c.query('SELECT situacao FROM '+H+' WHERE numero_pedido=$1',[a.numero])).rows[0].situacao,'N');
+  return {edicao:true,copia:true,cancelamento:true,versaoProtegida:true,historicoProtegido:true,vinculoPreservado:true,precoAtual:true,ids:[a.saidaCompat,b.saidaCompat],numeros:[a.numero,b.numero],itens:[...editado.itens,...b.itens].map(i=>i.saidaItem),vinculos:[editado.codigoVinculo,cancelado.codigoVinculo]};
+ },{testeReversao:true});
+ const v=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE saida_compat=ANY($1::integer[])) AS pedidos,(SELECT count(*) FROM '+I+' WHERE saidaitem_compat=ANY($2::integer[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE codigo=ANY($3::integer[])) AS vinculos',[r.ids,r.itens,r.vinculos]);
+ assert.ok(Object.values(v.rows[0]).every(x=>Number(x)===0),'Teste deixou registros persistentes');
+ return {...r,semPersistencia:true};
+}
+
+module.exports={inserir,moverCarrada,editar,copiar,cancelar,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes};
