@@ -664,6 +664,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       // Auditoria paralela autorizada: não substitui tabelas operacionais.
       require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar()
         .then(resultado => console.log('[mapa-pedidos] auditoria concluída', JSON.stringify(resultado)))
+        .then(() => require('./src/services/admin/migracao-firebird/auditoria-pagamentos-origem.service').executar())
+        .then(resultado => console.log('[auditoria-firebird-pagamentos]', JSON.stringify(resultado)))
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
     });
   } catch (err) {
