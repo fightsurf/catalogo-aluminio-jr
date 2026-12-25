@@ -683,9 +683,10 @@ async function cancelarPedido(idMestre, payload = {}) {
 
 async function copiarPedido(idMestre, payload = {}) {
   if (mutacoesNativasHabilitadas()) {
-    exigirCamposNativos(payload,['versao','codigoCarrada']);
-    const r=await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'copiar',{versao:payload.versao,carrada_codigo:payload.codigoCarrada});
-    return {pedidoNovo:r.detalhe,carradaDestino:r.detalhe.carradaAtual,precosAtualizados:r.precosAtualizados,itensSemPrecoAtual:r.itensSemPrecoAtual};
+    exigirCamposNativos(payload,['versao','codigoCarrada','requisicaoId']);
+    if(typeof payload.requisicaoId!=='string'||!payload.requisicaoId)throw new Error('Identificador de requisição obrigatório. Atualize a tela.');
+    const r=await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'copiar',{versao:payload.versao,carrada_codigo:payload.codigoCarrada,requisicaoId:payload.requisicaoId});
+    return {pedidoNovo:r.detalhe,carradaDestino:r.detalhe.carradaAtual,precosAtualizados:r.precosAtualizados,itensSemPrecoAtual:r.itensSemPrecoAtual,reutilizada:r.reutilizada===true};
   }
   if (payload.versao !== undefined) throw new Error('Cópia nativa ainda não habilitada. Nenhum dado gravado.');
   // O cadastro do Render é a mesma fonte de preço usada no botão
