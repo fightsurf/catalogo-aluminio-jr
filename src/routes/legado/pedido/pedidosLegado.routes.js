@@ -48,4 +48,14 @@ router.put('/pedidos/:idMestre/carrada', controller.alterarCarradaPedido);
 router.put('/pedidos/:idMestre/cliente', controller.alterarClientePedido);
 router.put('/pedidos/:idMestre', controller.atualizarPedido);
 
+// Consulta paralela administrativa; não substitui as rotas existentes.
+router.get('/pedidos-v2/:numero', requireAuth, async (req,res) => {
+  try {
+    const data=await require('../../../services/pedidos/pedidos-v2-leitura.service').consultar(req.params.numero);
+    if(!data) return res.status(404).json({success:false,erro:'Pedido não encontrado.'});
+    return res.json({success:true,data});
+  } catch(error) {
+    return res.status(error.status || 500).json({success:false,erro:error.status===400?error.message:'Falha na consulta do pedido.'});
+  }
+});
 module.exports = router;
