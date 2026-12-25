@@ -30,9 +30,8 @@ async function salvar(codigo,payload){
  else{const r=await c.query('UPDATE '+C+' SET data='+p+'1::date,motorista='+p+'2 WHERE codigo='+p+'3',[data,descricao,id]);if(!r.rowCount)throw new Error('Carrada não encontrada.');}
  if(Array.isArray(payload.pedidos)){
  const numeros=[...new Set(payload.pedidos.map(x=>String(x.numero??'').trim()))];if(numeros.some(x=>!x))throw new Error('Pedido inválido.');
- // Não remover vínculos existentes automaticamente até validar as regras de exclusão.
- const existentes=await c.query('SELECT numero FROM '+V+' WHERE codigo_carrada='+p+'1',[id]);
- if(existentes.rows.some(x=>!numeros.includes(String(x.numero??'').trim())))throw new Error('Remoção de pedidos ainda não habilitada.');
+ // A lista enviada pela edição representa os vínculos desejados.
+ await c.query('DELETE FROM '+V+' WHERE codigo_carrada='+p+'1 AND NOT (COALESCE(trim(numero),\'\') = ANY('+p+'2::text[]))',[id,numeros]);
  for(const n of numeros)await vincular(c,id,n);
  }
  return id;
