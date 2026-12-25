@@ -666,6 +666,11 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(resultado => console.log('[mapa-pedidos] auditoria concluída', JSON.stringify(resultado)))
         .then(() => require('./src/services/admin/migracao-firebird/auditoria-pagamentos-origem.service').executar())
         .then(resultado => console.log('[auditoria-firebird-pagamentos]', JSON.stringify(resultado)))
+        .then(async () => {
+          const resultado=await require('./src/services/pedidos/pedidos-v2-leitura.service').consultar(20215);
+          if(!resultado || resultado.pedido.numero_pedido!==20215 || resultado.itens.length!==1 || resultado.carradas.length!==1) throw new Error('Teste de leitura v2 divergente');
+          console.log('[pedidos-v2-teste] leitura validada');
+        })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
     });
   } catch (err) {
