@@ -158,7 +158,18 @@ function tableProjection(name, schema, edits = {}) {
       const special={EMPRESA:'COALESCE(m.empresa_origem,-1)',PDV:'COALESCE(m.pdv_origem,0)',SAIDA:'COALESCE(m.saida_origem,'+mestre+'.saida_compat)',NUMERO:'COALESCE(m.numero_original,'+mestre+'.numero)',SAIDAITEM:'COALESCE(i.saidaitem_origem,v.saidaitem_compat)',SEQUENCIA:'CASE WHEN i.linha_origem IS NULL THEN v.sequencia ELSE i.sequencia_original END'};
       return (special[n]||('v.'+quote(n.toLowerCase())))+' AS '+quote(n.toLowerCase());
     });
-    return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'})`;
+    const normal=`SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'}`;
+    if(header)return `${name.toLowerCase()} AS NOT MATERIALIZED (${normal})`;
+    // Itens sem cabeçalho mapeado fazem parte da cópia de origem.
+    // Mantém SAIDA/EMPRESA/PDV e demais campos originais sem inventar associação.
+    if(!/^fbw_[0-9a-f]{16}$/.test(schema||''))throw unavailable('SCHEMA_LEITURA_INVALIDO');
+    const orfaos=TABLES.get(name).colunas.map(col=>{
+      const campo='src.'+quote(col.nome);
+      const decoded=col.codec==='bytes'?`convert_from(${campo}, 'LATIN1')`:campo;
+      const value=col.codec==='bytes'&&col.tipo===14?`CAST(${decoded} AS char(${col.comprimento_caracteres||col.comprimento_bytes}))`:decoded;
+      return `${value} AS ${quote(col.nome.toLowerCase())}`;
+    });
+    return `${name.toLowerCase()} AS NOT MATERIALIZED (${normal} UNION ALL SELECT ${orfaos.join(', ')} FROM ${quote(schema)}."SAIDASITENS" src JOIN erp_operacional.mapa_itens_pedido mi ON mi.saidaitem_origem=src."SAIDAITEM" WHERE mi.numero_pedido IS NULL)`;
   }
   // Compatibilidade temporária das consultas antigas: os campos não existem na tabela operacional.
   if (edits.pedidos && ['SAIDAS','SAIDASITENS'].includes(name)) {
