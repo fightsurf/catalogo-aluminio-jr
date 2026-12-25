@@ -131,24 +131,26 @@ function favorecidosProjection() {
     FULL JOIN public.clientes c ON c.favorecido_firebird = o.favorecido)`;
 }
 
-function tableProjection(name, schema) {
+function tableProjection(name, schema, edits = {}) {
   if (!ALLOWED.has(name) || !/^fbw_[0-9a-f]{16}$/.test(schema || '')) throw unavailable('SCHEMA_LEITURA_INVALIDO');
   const columns = TABLES.get(name).colunas.map(column => {
-    const source = quote(column.nome);
+    const source = 'src.' + quote(column.nome);
     // A API substituída decodificava os bytes NONE como latin1. CHAR mantém
     // a comparação com espaços finais que existia no Firebird.
     const decoded = column.codec === 'bytes' ? `convert_from(${source}, 'LATIN1')` : source;
     const value = column.codec === 'bytes' && column.tipo === 14
       ? `CAST(${decoded} AS char(${column.comprimento_caracteres || column.comprimento_bytes}))` : decoded;
-    return `${value} AS ${quote(column.nome.toLowerCase())}`;
+    const effective = name === 'ITENS' && edits.itens && column.nome === 'DESCRICAO' ? `COALESCE(e.descricao, ${value})` : name === 'PRODUTOSPRECO' && edits.precos && column.nome === 'PRECO' ? `COALESCE(e.preco, ${value})` : value;
+    return `${effective} AS ${quote(column.nome.toLowerCase())}`;
   });
-  return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM ${quote(schema)}.${quote(name)})`;
+  const join = name === 'ITENS' && edits.itens ? ' LEFT JOIN erp_operacional.item_edicoes e ON e.item = src."ITEM"' : name === 'PRODUTOSPRECO' && edits.precos ? ' LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco = src."PRODUTOPRECO"' : '';
+  return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM ${quote(schema)}.${quote(name)} src${join})`;
 }
 
-function prepare(sql, params, schema) {
+function prepare(sql, params, schema, edits = {}) {
   const inspected = inspect(sql, params);
   const ctes = inspected.tables.map(name => name === 'FAVORECIDOS'
-    ? favorecidosProjection() : tableProjection(name, schema));
+    ? favorecidosProjection() : tableProjection(name, schema, edits));
   const original = inspected.sql.trim();
   const text = /^WITH\b/i.test(original)
     ? `WITH ${ctes.join(', ')}, ${original.replace(/^WITH\s+/i, '')}`
@@ -184,7 +186,12 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       await client.query("SET LOCAL DateStyle = 'ISO, YMD'");
       await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
       const schema = await metadata(client, inspected.tables);
-      const prepared = prepare(sql, params, schema);
+      let edits = {};
+      if (inspected.tables.some(name => ['ITENS','PRODUTOSPRECO'].includes(name))) {
+        const result = await client.query("SELECT to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos");
+        edits = result.rows[0] || {};
+      }
+      const prepared = prepare(sql, params, schema, edits);
       const result = await client.query(prepared.text, prepared.values);
       await client.query('COMMIT');
       // O driver Firebird retornava decimais como number; preserve os DTOs.
