@@ -162,6 +162,7 @@ function mapPagamento(row) {
 
   return {
     codigo: row.codigo ?? null,
+    versaoOperacao: row.versao_operacao ?? null,
     codVenda: row.cod_venda ?? null,
     empresa: row.empresa ?? null,
     saida: row.saida ?? null,
@@ -458,7 +459,7 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
     SELECT r.INDICE AS PEDIDO_INDICE,
       GVP.CODIGO, GVP.COD_VENDA, GVP.EMPRESA, GVP.SAIDA, GVP.PDV,
       GVP.CONDICAO, GVP.DATA_VENCIMENTO, GVP.PAGO, GVP.DATA_PGTO,
-      GVP.VALOR, GVP.TITULAR_CHEQUE, GVP.OBSERVACAO, GVP.NUMERO_CHEQUE
+      GVP.VALOR, GVP.TITULAR_CHEQUE, GVP.OBSERVACAO, GVP.NUMERO_CHEQUE, GVP.VERSAO_OPERACAO
     FROM correspondencias r
     JOIN GEORGE_VENDAS_PGTO GVP ON GVP.CODIGO = r.CODIGO
     ORDER BY r.INDICE NULLS FIRST,
