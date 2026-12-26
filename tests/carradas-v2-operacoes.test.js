@@ -89,6 +89,24 @@ test('carradas V2: identidade exata, vínculo estável, bloqueios e edição at�
  const attach=await s.alterarPorSaida(600,11);
  assert.equal(attach.carradaAtual.codigo,11);
  await assert.rejects(()=>s.alterarPorSaida(99999,11),/inexistente/);
+ // Exercita o executor real compartilhado, sem rota publica nem notificacao.
+ await db.exec(`ALTER TABLE public.carradas_pedidos_fases ADD COLUMN fase_codigo text, ADD COLUMN valor_boolean boolean, ADD COLUMN updated_at timestamp DEFAULT now(), ADD UNIQUE(codigo_carrada,numero_pedido,fase_codigo);
+ ALTER TABLE public.carradas_pedidos_etiquetas_volumes ADD COLUMN confirmado_boolean boolean, ADD COLUMN enviado_em timestamp;`);
+ const versao=(await query("SELECT dtmodificacao::text AS versao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=3")).rows[0].versao;
+ const pv={codigoCarrada:11,numeroPedido:'03',saida:600,empresa:-1,pdv:0,quantidade:7,concluido:true,versao};
+ const antesVol=await snapshots();
+ assert.equal((await s.salvarVolumes(pv,{testeReversao:true})).alterado,true);
+ assert.deepEqual(await snapshots(),antesVol);
+ assert.equal((await query('SELECT count(*)::int AS n FROM public.carradas_pedidos_fases')).rows[0].n,0);
+ assert.equal((await query('SELECT volumes FROM erp_operacional.pedidos_v2 WHERE numero_pedido=3')).rows[0].volumes,'4');
+ delete process.env.CARRADAS_V2_ESCRITA;
+ await assert.rejects(()=>s.salvarVolumes(pv),/não liberada/);
+ process.env.CARRADAS_V2_ESCRITA='1';
+ await assert.rejects(()=>s.salvarVolumes({...pv,versao:'antiga'}),/desatualizada/);
+ assert.equal((await s.salvarVolumes(pv)).alterado,true);
+ assert.equal((await query('SELECT volumes FROM erp_operacional.pedidos_v2 WHERE numero_pedido=3')).rows[0].volumes,'7');
+ assert.equal((await query('SELECT qtde_volume FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=3')).rows[0].qtde_volume,7);
+ assert.equal((await query("SELECT valor_boolean FROM public.carradas_pedidos_fases WHERE fase_codigo='QTDE_VOLUMES'")).rows[0].valor_boolean,true);
  await db.exec("INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,situacao,tipopadrao,saida_compat) VALUES(7,'07','N',1,500)");
  await assert.rejects(()=>s.alterarPorSaida(500,11),/ambíguo/);
  assert.equal((await query("SELECT to_regclass('erp_operacional.carradas_operacionais') AS tabela")).rows[0].tabela,null);
