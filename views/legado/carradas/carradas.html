@@ -473,31 +473,454 @@
 
     function setModoBusca(modo) {
       estado.modoBusca = modo;
-      el.btnGerarResumoSelecionado.addEventListener('click', abrirResumoCarradasSelecionadas);
+      document.querySelectorAll('[data-modo]').forEach((botao) => {
+        botao.classList.toggle('active', botao.dataset.modo === modo);
+      });
+      el.areaBuscaCliente.style.display = modo === 'cliente' ? 'block' : 'none';
+      el.areaBuscaData.style.display = modo === 'data' ? 'block' : 'none';
+      el.areaBuscaNumero.style.display = modo === 'numero' ? 'block' : 'none';
+      el.listaClientes.innerHTML = '';
+      estado.clientesCarregados = [];
+      limparBuscaClienteSelecionado();
+      renderPedidosDisponiveis([]);
+    }
 
+    function renderClienteSelecionado() {
+      if (!estado.clienteSelecionado) {
+        el.clienteSelecionadoBox.innerHTML = '';
+        return;
+      }
+
+      el.clienteSelecionadoBox.innerHTML = `
+        <div class="cliente-topo">
+          <div class="card card-cliente compact-card">
+            <div class="card-main">
+              <div class="card-title">${escapeHtml(estado.clienteSelecionado.nome || '-')}</div>
+              <div class="card-meta">${escapeHtml(estado.clienteSelecionado.cidade || '-')} / ${escapeHtml(estado.clienteSelecionado.uf || '-')}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderClientes(clientes) {
+      estado.clientesCarregados = Array.isArray(clientes) ? clientes : [];
+      renderClienteSelecionado();
+
+      const clientesParaExibir = estado.clienteSelecionado
+        ? estado.clientesCarregados.filter((cliente) => Number(cliente.favorecido) === Number(estado.clienteSelecionado.favorecido))
+        : estado.clientesCarregados;
+
+      if (estado.clienteSelecionado) {
+        el.listaClientes.innerHTML = '';
+        return;
+      }
+
+      if (!clientesParaExibir.length) {
+        el.listaClientes.innerHTML = '<div class="empty">Nenhum cliente encontrado.</div>';
+        return;
+      }
+
+      el.listaClientes.innerHTML = clientesParaExibir.map((cliente) => `
+        <div class="card card-cliente compact-card">
+          <div class="card-main">
+            <div class="card-title">${escapeHtml(cliente.nome)}</div>
+            <div class="card-meta">${escapeHtml(cliente.cidade || '-')} / ${escapeHtml(cliente.uf || '-')}</div>
+          </div>
+          <div class="card-actions">
+            <button class="btn-primary" data-favorecido="${cliente.favorecido}">Ver pedidos</button>
+          </div>
+        </div>
+      `).join('');
+
+      el.listaClientes.querySelectorAll('[data-favorecido]').forEach((botao) => {
+        botao.addEventListener('click', () => {
+          const cliente = estado.clientesCarregados.find((item) => Number(item.favorecido) === Number(botao.dataset.favorecido));
+          estado.clienteSelecionado = cliente || null;
+          renderClientes(estado.clientesCarregados);
+          carregarPedidosPorCliente(botao.dataset.favorecido);
+        });
+      });
+    }
+
+    function pedidoSelecionado(numero) {
+      return estado.pedidosSelecionados.some((pedido) => pedido.numero === numero);
+    }
+
+    function renderPedidosDisponiveis(pedidos) {
+      estado.pedidosDisponiveis = pedidos;
+
+      if (!pedidos.length) {
+        el.listaPedidosDisponiveis.innerHTML = '<div class="empty">Nenhum pedido disponível.</div>';
+        return;
+      }
+
+      el.listaPedidosDisponiveis.innerHTML = pedidos.map((pedido) => `
+        <div class="card card-pedido compact-card">
+          <div class="card-main">
+            <div class="card-title">Pedido ${escapeHtml(pedido.numero)}</div>
+            <div class="card-meta">
+              Cliente: ${escapeHtml(pedido.cliente?.nome || '-')}<br>
+              Data: ${escapeHtml(formatarData(pedido.data))}<br>
+              Valor: ${escapeHtml(formatarMoeda(pedido.total))}
+            </div>
+          </div>
+          <div class="card-actions">
+            <button class="btn-primary" data-numero="${escapeHtml(pedido.numero)}" ${pedidoSelecionado(pedido.numero) ? 'disabled' : ''}>Adicionar</button>
+          </div>
+        </div>
+      `).join('');
+
+      el.listaPedidosDisponiveis.querySelectorAll('[data-numero]').forEach((botao) => {
+        botao.addEventListener('click', () => adicionarPedido(botao.dataset.numero));
+      });
+    }
+
+    function renderPedidosSelecionados() {
+      el.contadorSelecionados.textContent = `${estado.pedidosSelecionados.length} pedido(s) selecionado(s)`;
+
+      if (!estado.pedidosSelecionados.length) {
+        el.listaPedidosSelecionados.innerHTML = '<div class="empty">Adicione pedidos do lado esquerdo.</div>';
+        return;
+      }
+
+      el.listaPedidosSelecionados.innerHTML = estado.pedidosSelecionados.map((pedido) => `
+        <div class="card card-selecionado compact-card">
+          <div class="card-main">
+            <div class="card-title">Pedido ${escapeHtml(pedido.numero)}</div>
+            <div class="card-meta">
+              Cliente: ${escapeHtml(pedido.cliente?.nome || '-')}<br>
+              Data: ${escapeHtml(formatarData(pedido.data))}<br>
+              Valor: ${escapeHtml(formatarMoeda(pedido.total))}
+            </div>
+          </div>
+          <div class="card-actions">
+            <button class="btn-danger" data-remover="${escapeHtml(pedido.numero)}">Remover</button>
+          </div>
+        </div>
+      `).join('');
+
+      el.listaPedidosSelecionados.querySelectorAll('[data-remover]').forEach((botao) => {
+        botao.addEventListener('click', () => removerPedido(botao.dataset.remover));
+      });
+    }
+
+    function atualizarSelecaoResumoUI() {
+      const total = estado.carradasResumoSelecionadas.size;
+      el.contadorCarradasResumo.textContent = `${total} carrada(s) selecionada(s)`;
+      el.btnLimparSelecaoResumo.disabled = total === 0;
+      el.btnGerarResumoSelecionado.disabled = total === 0;
+
+      const checkboxes = Array.from(el.tabelaCarradas.querySelectorAll('[data-selecionar-resumo]'));
+      const selecionadosVisiveis = checkboxes.filter((checkbox) => estado.carradasResumoSelecionadas.has(String(checkbox.dataset.selecionarResumo)));
+
+      checkboxes.forEach((checkbox) => {
+        const selecionado = estado.carradasResumoSelecionadas.has(String(checkbox.dataset.selecionarResumo));
+        checkbox.checked = selecionado;
+        checkbox.closest('tr')?.classList.toggle('carrada-selecionada-resumo', selecionado);
+      });
+
+      if (el.checkTodasCarradasResumo) {
+        el.checkTodasCarradasResumo.checked = checkboxes.length > 0 && selecionadosVisiveis.length === checkboxes.length;
+        el.checkTodasCarradasResumo.indeterminate = selecionadosVisiveis.length > 0 && selecionadosVisiveis.length < checkboxes.length;
+      }
+    }
+
+    function abrirResumoCarradasSelecionadas() {
+      const codigos = Array.from(estado.carradasResumoSelecionadas)
+        .map((codigo) => Number.parseInt(codigo, 10))
+        .filter((codigo) => Number.isInteger(codigo) && codigo > 0)
+        .sort((a, b) => a - b);
+
+      if (!codigos.length) {
+        alert('Selecione pelo menos uma carrada.');
+        return;
+      }
+
+      window.location.href = `/legado/carradas/resumo-selecionado?codigos=${encodeURIComponent(codigos.join(','))}`;
+    }
+
+    function renderCarradas(carradas) {
+      if (!carradas.length) {
+        el.tabelaCarradas.innerHTML = '<tr><td colspan="8" class="muted">Nenhuma carrada encontrada.</td></tr>';
+        atualizarSelecaoResumoUI();
+        return;
+      }
+
+      el.tabelaCarradas.innerHTML = carradas.map((carrada) => `
+        <tr data-codigo-row="${carrada.codigo}" class="${obterClassesLinhaCarrada(carrada)}${estado.carradasResumoSelecionadas.has(String(carrada.codigo)) ? ' carrada-selecionada-resumo' : ''}">
+          <td class="col-selecao-resumo">
+            <input type="checkbox" data-selecionar-resumo="${carrada.codigo}" ${estado.carradasResumoSelecionadas.has(String(carrada.codigo)) ? 'checked' : ''} title="Selecionar esta carrada para o resumo" />
+          </td>
+          <td>${carrada.codigo}</td>
+          <td>${escapeHtml(formatarData(carrada.data))}</td>
+          <td>
+            ${escapeHtml(carrada.descricao || '')}
+            <button
+              type="button"
+              class="bloqueio-vendas${carrada.vendasBloqueadas ? ' ativo' : ''}"
+              data-bloqueio-vendas="${carrada.codigo}"
+              data-bloqueado="${carrada.vendasBloqueadas ? 'true' : 'false'}"
+              title="${carrada.vendasBloqueadas ? 'Dia fechado para novas vendas. Clique para liberar.' : 'Clique para fechar este dia para novas vendas.'}"
+              aria-label="${carrada.vendasBloqueadas ? 'Liberar novas vendas nesta carrada' : 'Fechar esta carrada para novas vendas'}"
+            >❌</button>
+          </td>
+          <td>${escapeHtml(formatarQuantidade(carrada.quantidadeItens ?? carrada.quantidade_itens))}</td>
+          <td>${escapeHtml(formatarQuantidade(carrada.quantidadeItensProntos ?? carrada.quantidade_itens_prontos))}</td>
+          <td>${escapeHtml(formatarQuantidade(carrada.quantidadeItensAProduzir ?? carrada.quantidade_itens_a_produzir))}</td>
+          <td class="actions-cell">
+            <button class="btn-secondary" data-visualizar="${carrada.codigo}">Abrir</button>
+            <button class="btn-secondary" data-progresso="${carrada.codigo}">Progresso</button>
+          </td>
+        </tr>
+      `).join('');
+
+      el.tabelaCarradas.querySelectorAll('[data-selecionar-resumo]').forEach((checkbox) => {
+        checkbox.addEventListener('change', () => {
+          const codigo = String(checkbox.dataset.selecionarResumo || '');
+          if (!codigo) return;
+
+          if (checkbox.checked) {
+            estado.carradasResumoSelecionadas.add(codigo);
+          } else {
+            estado.carradasResumoSelecionadas.delete(codigo);
+          }
+
+          atualizarSelecaoResumoUI();
+        });
+      });
+
+      atualizarSelecaoResumoUI();
+
+      el.tabelaCarradas.querySelectorAll('[data-bloqueio-vendas]').forEach((botao) => {
+        botao.addEventListener('click', async () => {
+          const codigo = botao.dataset.bloqueioVendas;
+          const bloqueadoAtual = botao.dataset.bloqueado === 'true';
+          botao.disabled = true;
+
+          try {
+            await request(`/api/legado/carradas/${encodeURIComponent(codigo)}/bloqueio-vendas`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ bloqueado: !bloqueadoAtual })
+            });
+            await carregarCarradas();
+          } catch (error) {
+            botao.disabled = false;
+            alert(error.message);
+          }
+        });
+      });
+
+      el.tabelaCarradas.querySelectorAll('[data-visualizar]').forEach((botao) => {
+        botao.addEventListener('click', () => {
+          window.location.href = `/legado/carradas/detalhe?codigo=${botao.dataset.visualizar}`;
+        });
+      });
+
+      el.tabelaCarradas.querySelectorAll('[data-progresso]').forEach((botao) => {
+        botao.addEventListener('click', () => {
+          window.location.href = `/legado/carradas/progresso?codigo=${botao.dataset.progresso}`;
+        });
+      });
+    }
+
+    function adicionarPedido(numero) {
+      const pedido = estado.pedidosDisponiveis.find((item) => item.numero === numero);
+      if (!pedido || pedidoSelecionado(numero)) return;
+      estado.pedidosSelecionados.push(pedido);
+      renderPedidosSelecionados();
+      renderPedidosDisponiveis(estado.pedidosDisponiveis);
+    }
+
+    function removerPedido(numero) {
+      estado.pedidosSelecionados = estado.pedidosSelecionados.filter((pedido) => pedido.numero !== numero);
+      renderPedidosSelecionados();
+      renderPedidosDisponiveis(estado.pedidosDisponiveis);
+    }
+
+    function limparFormulario() {
+      estado.codigoCarradaAtual = null;
+      estado.pedidosSelecionados = [];
+      estado.pedidosDisponiveis = [];
+      estado.clientesCarregados = [];
+      limparBuscaClienteSelecionado();
+      el.dataCarrada.value = '';
+      el.descricaoCarrada.value = '';
+      el.tituloMontagem.textContent = 'Carrada em montagem';
+      el.btnSalvar.textContent = 'Salvar carrada';
+      renderPedidosSelecionados();
+      renderPedidosDisponiveis([]);
+      el.listaClientes.innerHTML = '';
+    }
+
+    async function carregarPedidosPorCliente(favorecido) {
+      try {
+        const pedidos = await request(`/api/legado/carradas/pedidos/por-cliente/${favorecido}`);
+        renderPedidosDisponiveis(pedidos);
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    async function buscarClientes() {
+      const nome = el.buscaCliente.value.trim();
+      if (!nome) {
+        alert('Digite o nome do cliente.');
+        return;
+      }
+
+      try {
+        limparBuscaClienteSelecionado();
+        renderPedidosDisponiveis([]);
+        const clientes = await request(`/api/legado/carradas/clientes?nome=${encodeURIComponent(nome)}`);
+        renderClientes(clientes);
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    async function buscarPorData() {
+      if (!el.buscaData.value) {
+        alert('Informe a data do pedido.');
+        return;
+      }
+
+      try {
+        const pedidos = await request(`/api/legado/carradas/pedidos/por-data?data=${encodeURIComponent(el.buscaData.value)}`);
+        renderPedidosDisponiveis(pedidos);
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    async function buscarPorNumero() {
+      const numero = el.buscaNumero.value.trim();
+      if (!numero) {
+        alert('Informe o número do pedido.');
+        return;
+      }
+
+      try {
+        const pedidos = await request(`/api/legado/carradas/pedidos/por-numero?numero=${encodeURIComponent(numero)}`);
+        renderPedidosDisponiveis(pedidos);
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    async function carregarCarradas() {
+      try {
+        const carradas = await request('/api/legado/carradas?dias=90');
+        const limiteNoventaDias = obterLimiteNoventaDias();
+
+        const carradasOrdenadas = (Array.isArray(carradas) ? carradas : [])
+          .filter((carrada) => obterTimestampOrdenacaoData(carrada.data) >= limiteNoventaDias)
+          .slice()
+          .sort((a, b) => {
+            const dataB = obterTimestampOrdenacaoData(b.data);
+            const dataA = obterTimestampOrdenacaoData(a.data);
+
+            if (dataB !== dataA) {
+              return dataB - dataA;
+            }
+
+            return Number(b.codigo || 0) - Number(a.codigo || 0);
+          });
+
+        renderCarradas(carradasOrdenadas);
+      } catch (error) {
+        el.tabelaCarradas.innerHTML = `<tr><td colspan="7" class="muted">${escapeHtml(error.message)}</td></tr>`;
+      }
+    }
+
+    async function carregarCarrada(codigo) {
+      try {
+        const carrada = await request(`/api/legado/carradas/${codigo}`);
+        estado.codigoCarradaAtual = carrada.codigo;
+        el.dataCarrada.value = carrada.data ? new Date(carrada.data).toISOString().slice(0, 10) : '';
+        el.descricaoCarrada.value = carrada.descricao || '';
+        estado.pedidosSelecionados = Array.isArray(carrada.pedidos) ? carrada.pedidos.map((pedido) => ({
+          numero: pedido.numero,
+          data: pedido.data,
+          total: pedido.total,
+          cliente: pedido.cliente || {}
+        })) : [];
+        el.tituloMontagem.textContent = `Editando carrada ${carrada.codigo}`;
+        el.btnSalvar.textContent = 'Atualizar carrada';
+        renderPedidosSelecionados();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    async function salvarCarrada() {
+      if (!estado.codigoCarradaAtual) {
+        alert('A criação manual de carrada foi desativada. Crie a próxima semana no módulo de Semanas para gerar as carradas automaticamente.');
+        window.location.href = '/legado/semanas';
+        return;
+      }
+
+      if (!el.dataCarrada.value) {
+        alert('Informe a data da carrada.');
+        return;
+      }
+
+      const payload = {
+        data: el.dataCarrada.value,
+        descricao: el.descricaoCarrada.value,
+        pedidos: estado.pedidosSelecionados.map((pedido) => ({ numero: pedido.numero }))
+      };
+
+      try {
+        const url = estado.codigoCarradaAtual
+          ? `/api/legado/carradas/${estado.codigoCarradaAtual}`
+          : '/api/legado/carradas';
+        const method = estado.codigoCarradaAtual ? 'PUT' : 'POST';
+
+        const carrada = await request(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        window.location.href = `/legado/carradas/detalhe?codigo=${carrada.codigo}`;
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    async function excluirCarrada(codigo) {
+      if (!confirm(`Deseja excluir a carrada ${codigo}?`)) {
+        return;
+      }
+
+      try {
+        await request(`/api/legado/carradas/${codigo}`, { method: 'DELETE' });
+        if (estado.codigoCarradaAtual && Number(estado.codigoCarradaAtual) === Number(codigo)) {
+          limparFormulario();
+        }
+        await carregarCarradas();
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+
+    el.btnGerarResumoSelecionado.addEventListener('click', abrirResumoCarradasSelecionadas);
     el.btnLimparSelecaoResumo.addEventListener('click', () => {
       estado.carradasResumoSelecionadas.clear();
       atualizarSelecaoResumoUI();
     });
-
     el.checkTodasCarradasResumo.addEventListener('change', () => {
-      const checkboxes = Array.from(el.tabelaCarradas.querySelectorAll('[data-selecionar-resumo]'));
-
-      checkboxes.forEach((checkbox) => {
+      el.tabelaCarradas.querySelectorAll('[data-selecionar-resumo]').forEach((checkbox) => {
         const codigo = String(checkbox.dataset.selecionarResumo || '');
         if (!codigo) return;
-
-        if (el.checkTodasCarradasResumo.checked) {
-          estado.carradasResumoSelecionadas.add(codigo);
-        } else {
-          estado.carradasResumoSelecionadas.delete(codigo);
-        }
+        if (el.checkTodasCarradasResumo.checked) estado.carradasResumoSelecionadas.add(codigo);
+        else estado.carradasResumoSelecionadas.delete(codigo);
       });
-
       atualizarSelecaoResumoUI();
     });
-
     carregarCarradas();
-  </script>
-</body>
+  </script></body>
 </html>
