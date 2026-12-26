@@ -31,6 +31,7 @@ function numeric(value, name) {
   return Number(value);
 }
 
+const escritaHabilitada=()=>process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PAGAMENTOS_V2_ESCRITA==='1';
 function failure(res, error) {
   console.error('Erro na consulta de encaminhamentos no PostgreSQL:', error);
   return res.status(502).json({ success: false, message: 'Não foi possível consultar os encaminhamentos no PostgreSQL. Tente atualizar os dados.' });
@@ -53,9 +54,11 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
     const rows = await select(`
       SELECT gce.codigo AS codigo, f.nome AS fornecedor,
         gce.descricao AS descricao, gce.data AS data_encaminhamento,
-        COUNT(gvp.codigo) AS quantidade, COALESCE(SUM(gvp.valor::text::double precision), 0) AS valor_total
+        gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,
+        COALESCE(gce.quantidade_original,COUNT(gvp.codigo)) AS quantidade,
+        COALESCE(gce.valor_original,SUM(ROUND(gvp.valor::numeric,2)),0) AS valor_total
       FROM (
-        SELECT codigo, favorecido, descricao, data
+        SELECT codigo, favorecido, descricao, data, requisicao_encaminhamento,estornado_em,motivo_estorno,quantidade_original,valor_original
         FROM george_cheques_encaminha
         ${where}
         ORDER BY codigo DESC LIMIT ${PAGE_SIZE + 1}
@@ -63,7 +66,7 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
       LEFT JOIN george_cheques_escolha gces ON gce.codigo = gces.cheque_encaminha_cod
       LEFT JOIN george_vendas_pgto gvp ON gces.carrada_pedidos_pgto_cod = gvp.codigo
       LEFT JOIN favorecidos f ON gce.favorecido = f.favorecido
-      GROUP BY gce.codigo, f.nome, gce.descricao, gce.data
+      GROUP BY gce.codigo, f.nome, gce.descricao, gce.data,gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,gce.quantidade_original,gce.valor_original
       ORDER BY gce.codigo DESC
     `);
     console.info('[cheques] Encaminhamentos: SQL do PostgreSQL respondeu em ' + (Date.now() - startedAt) + ' ms; grupos=' + rows.length);
@@ -73,12 +76,14 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
       supplier: r.fornecedor ?? '',
       description: r.descricao ?? '',
       count: numeric(r.quantidade, 'quantidade'),
-      total: numeric(r.valortotal, 'valor_total')
+      total: numeric(r.valortotal, 'valor_total'),
+      nativo:Boolean(r.requisicaoencaminhamento),encaminhamentoId:r.requisicaoencaminhamento??null,
+      estornadoEm:r.estornadoem??null,motivoEstorno:r.motivoestorno??null
     }));
     if (dados.some((g, i) => !integer(g.id, {min:1}) || (i > 0 && Number(g.id) >= Number(dados[i - 1].id)) || (cursor !== null && Number(g.id) >= cursor))) {
       throw new Error('Ordenação ou código inválido na lista de encaminhamentos.');
     }
-    return res.json({ success: true, dados, nextCursor: rows.length > PAGE_SIZE ? dados[dados.length - 1].id : null });
+    return res.json({ success: true, dados, nextCursor: rows.length > PAGE_SIZE ? dados[dados.length - 1].id : null, escritaHabilitada:escritaHabilitada() });
   } catch (error) {
     return failure(res, error);
   }
@@ -89,29 +94,35 @@ router.get('/encaminhamentos/fornecedores', requireAuth, async (req, res) => {
   try {
     const fornecedores = await cadastros.listarFornecedoresEncaminhamento();
     const dados = fornecedores.map(f => ({id: integer(String(f.id), {min:1}), nome: String(f.nome || '').trim()})).filter(f => f.id !== null && f.nome);
-    return res.json({success:true, dados, escritaHabilitada:process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PAGAMENTOS_V2_ESCRITA==='1'});
+    return res.json({success:true, dados, escritaHabilitada:escritaHabilitada()});
   } catch (error) {
     console.error('[cheques] Cadastro PostgreSQL de fornecedores indisponível:', error.message);
     return res.status(503).json({success:false,message:'Não foi possível consultar os fornecedores no PostgreSQL.'});
   }
 });
 
-router.post('/encaminhamentos', requireAuth, async (req, res) => {
-  if (!req.is('application/json')) return res.status(415).json({success:false,message:'Envie JSON.'});
+function mutacao(operar,comCodigo=false){
+ return async(req,res)=>{
+  if(!req.is('application/json'))return res.status(415).json({success:false,message:'Envie JSON.'});
   const origin=req.get('origin');
   if(origin){try{if(new URL(origin).host!==req.get('host'))return res.status(403).json({success:false,message:'Origem não autorizada.'});}
     catch(_){return res.status(403).json({success:false,message:'Origem inválida.'});}}
-  if(process.env.PEDIDOS_V2_PROJECAO!=='1'||process.env.PAGAMENTOS_V2_ESCRITA!=='1')
-    return res.status(409).json({success:false,codigoErro:'CHEQUES_V2_DESABILITADO',message:'Gravações suspensas durante a migração para PostgreSQL.'});
-  try {
-    const dados=await financeiro.encaminharCheques(req.body);
-    return res.status(dados.reutilizada?200:201).json({success:true,dados});
-  } catch(error) {
-    if(error.status===400||error.status===409)return res.status(error.status).json({success:false,codigoErro:error.code,message:error.message,gravacaoNaoEfetuada:error.pagamentoNaoGravado===true});
-    console.error('[cheques] gravação não confirmada:', error.code||'ERRO');
-    return res.status(502).json({success:false,message:'Gravação não confirmada. Reenvie a mesma requisição para conferir o resultado.'});
+  if(!escritaHabilitada())return res.status(409).json({success:false,codigoErro:'CHEQUES_V2_DESABILITADO',message:'Gravações suspensas durante a migração para PostgreSQL.'});
+  const codigo=comCodigo?integer(req.params.codigo,{min:1}):null;
+  if(comCodigo&&codigo===null)return res.status(400).json({success:false,message:'Código inválido.',gravacaoNaoEfetuada:true});
+  try{
+   const dados=await operar(codigo,req.body);
+   return res.status(dados.reutilizada?200:201).json({success:true,dados});
+  }catch(error){
+   if(error.status===400||error.status===409)return res.status(error.status).json({success:false,codigoErro:error.code,message:error.message,gravacaoNaoEfetuada:error.pagamentoNaoGravado===true});
+   console.error('[cheques] gravação não confirmada:',error.code||'ERRO');
+   return res.status(502).json({success:false,message:'Gravação não confirmada. Reenvie a mesma requisição para conferir o resultado.'});
   }
-});
+ };
+}
+router.post('/encaminhamentos',requireAuth,mutacao((_,p)=>financeiro.encaminharCheques(p)));
+router.post('/encaminhamentos/:codigo/estornar',requireAuth,mutacao((codigo,p)=>financeiro.estornarEncaminhamento(codigo,p),true));
+router.post('/:codigo/liquidar',requireAuth,mutacao((codigo,p)=>financeiro.liquidarCheque(codigo,p),true));
 
 router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
   const codigo = integer(req.params.codigo, { min: 1 });
@@ -120,11 +131,18 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
     return res.status(400).json({ success: false, message: 'Código ou página de encaminhamento inválido.' });
   }
   try {
+    const cab=await select('SELECT codigo,requisicao_encaminhamento,estornado_em,quantidade_original FROM george_cheques_encaminha WHERE codigo='+codigo);
+    if(cab.length>1)throw Error('Encaminhamento ambíguo.');
+    if(cab[0]?.estornadoem){
+      const originais=await financeiro.consultarItensEstornados(codigo);
+      if(originais.length!==Number(cab[0].quantidadeoriginal))throw Error('Histórico de estorno incompleto.');
+      return res.json({success:true,dados:originais.slice(offset,offset+DETAIL_SIZE),nextOffset:originais.length>offset+DETAIL_SIZE?offset+DETAIL_SIZE:null,estornado:true,escritaHabilitada:false});
+    }
     const rows = await select(`
       SELECT
         gc.codigo AS codigo_escolha, gvp.codigo AS codigo,
         gvp.numero_cheque AS numero_cheque, gvp.titular_cheque AS titular_cheque,
-        gvp.data_vencimento AS data_vencimento, f.nome AS cliente, gvp.valor AS valor
+        gvp.data_vencimento AS data_vencimento, f.nome AS cliente, gvp.valor AS valor,gvp.pago,gvp.data_pgto,gvp.versao_operacao
       FROM george_cheques_escolha gc
       JOIN george_vendas_pgto gvp ON gc.carrada_pedidos_pgto_cod = gvp.codigo
       LEFT JOIN george_vendas gv ON gvp.cod_venda = gv.codigo
@@ -139,13 +157,14 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
       titularCheque: r.titularcheque ?? '',
       dataVencimento: r.datavencimento ?? '',
       cliente: r.cliente ?? '',
-      valor: numeric(r.valor, 'valor')
+      valor: numeric(r.valor, 'valor'),pago:String(r.pago??'').trim(),dataPgto:r.datapgto??null,versaoOperacao:r.versaooperacao??null
     }));
-    return res.json({ success: true, dados, nextOffset: rows.length > DETAIL_SIZE ? offset + DETAIL_SIZE : null });
+    return res.json({ success: true, dados, nextOffset: rows.length > DETAIL_SIZE ? offset + DETAIL_SIZE : null,estornado:false,escritaHabilitada:escritaHabilitada()&&Boolean(cab[0]?.requisicaoencaminhamento) });
   } catch (error) {
     return failure(res, error);
   }
 });
 
 module.exports = router;
+
 
