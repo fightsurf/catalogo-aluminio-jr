@@ -1,7 +1,7 @@
 name: Migracao PostgreSQL - teste isolado
 on:
   push:
-    branches: [migracao-ci-isolado-20261226]
+    branches: ['migracao-ci-isolado-*']
 permissions:
   contents: read
 jobs:
@@ -28,9 +28,12 @@ jobs:
           node --check src/controllers/legado/semanas/semanas.controller.js
           node --check src/routes/legado/semanas/semanas.routes.js
           node --check tests/carradas-v2-cabecalho.test.js
+          node --check tests/carradas-v2-operacoes.test.js
+          node --check src/routes/legado/carradas/carradas.routes.js
+          node --check src/controllers/legado/carradas/carradas.controller.js
           node -e 'const fs=require("fs");const h=fs.readFileSync("views/legado/semanas/semanas.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/semanas-ui.js",s[1])'
           node --check "$RUNNER_TEMP/semanas-ui.js"
       - name: Regressao sem banco externo
         run: |
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
-          node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js tests/pedidos-v2-vinculos.test.js tests/carradas-v2-cabecalho.test.js
+          node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js tests/pedidos-v2-vinculos.test.js tests/carradas-v2-cabecalho.test.js tests/carradas-v2-operacoes.test.js
