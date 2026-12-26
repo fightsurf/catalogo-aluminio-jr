@@ -61,7 +61,7 @@ function mapCheque(row) {
   };
 }
 
-async function listarCheques(filtros = {}) {
+async function listarCheques(filtros = {},tx=db) {
   const condicoes = ["UPPER(TRIM(COALESCE(GVP.CONDICAO, ''))) = 'C'"];
   const parametros = [];
 
@@ -122,7 +122,7 @@ async function listarCheques(filtros = {}) {
 
   const numeroPedido = limparTexto(filtros.numeroPedido || filtros.numero_pedido);
   if (numeroPedido) {
-    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GV.NUMERO, \'\'))), UPPER(?)) > 0');
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GV.NUMERO, S.NUMERO, \'\'))), UPPER(?)) > 0');
     parametros.push(numeroPedido);
   }
 
@@ -225,7 +225,7 @@ async function listarCheques(filtros = {}) {
       GVP.VALOR,
       GVP.TITULAR_CHEQUE,
       GVP.NUMERO_CHEQUE,
-      GV.NUMERO,
+      COALESCE(GV.NUMERO,S.NUMERO) AS NUMERO,
       TRIM(COALESCE(F1.NOME, '')) AS FAVORECIDO,
       TRIM(COALESCE(F2.NOME, '')) AS VENDEDOR,
       TRIM(COALESCE(F3.NOME, '')) AS FORNECEDOR_ENCAMINHAMENTO,
@@ -233,12 +233,14 @@ async function listarCheques(filtros = {}) {
       TRIM(COALESCE(GCEN.DESCRICAO, '')) AS CHEQUE_ENCAMINHADO_DESCRICAO,
       GCEN.DATA AS CHEQUE_ENCAMINHADO_DATA
     FROM GEORGE_VENDAS_PGTO GVP
-    JOIN GEORGE_VENDAS GV
+    LEFT JOIN GEORGE_VENDAS GV
       ON GVP.COD_VENDA = GV.CODIGO
+    LEFT JOIN SAIDAS S ON GVP.COD_VENDA IS NULL AND GVP.VERSAO_OPERACAO IS NOT NULL
+      AND S.EMPRESA=GVP.EMPRESA AND S.SAIDA=GVP.SAIDA AND S.PDV=GVP.PDV
     JOIN FAVORECIDOS F1
-      ON GV.FAVORECIDO = F1.FAVORECIDO
+      ON COALESCE(GV.FAVORECIDO,S.FAVORECIDO) = F1.FAVORECIDO
     LEFT JOIN FAVORECIDOS F2
-      ON GV.VENDEDOR = F2.FAVORECIDO
+      ON COALESCE(GV.VENDEDOR,S.VENDEDOR) = F2.FAVORECIDO
     LEFT JOIN GEORGE_CHEQUES_ESCOLHA GCES
       ON GVP.CODIGO = GCES.CARRADA_PEDIDOS_PGTO_COD
     LEFT JOIN GEORGE_CHEQUES_ENCAMINHA GCEN
@@ -249,7 +251,7 @@ async function listarCheques(filtros = {}) {
     ORDER BY GVP.DATA_VENCIMENTO DESC NULLS LAST, GVP.CODIGO DESC NULLS LAST
   `;
 
-  const rows = await db.query(sql, parametros);
+  const rows = await tx.query(sql, parametros);
   return rows.map(mapCheque);
 }
 
