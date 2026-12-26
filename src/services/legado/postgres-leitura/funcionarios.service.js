@@ -4,8 +4,8 @@
 const db = require('./query');
 
 function normalizarId(valor) {
-  const id = Number.parseInt(valor, 10);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = Number(valor);
+  if (!/^\d+$/.test(String(valor)) || !Number.isInteger(id) || id <= 0) {
     throw new Error('Código de funcionário inválido.');
   }
   return id;
@@ -22,19 +22,20 @@ function normalizarAtivo(valor, padrao = true) {
   throw new Error('Status ativo inválido.');
 }
 
-function mapearFuncionario(row) {
+function mapearFuncionario(row, incluirVersao = false) {
   if (!row) return null;
   return {
     funcionario: Number(row.funcionario),
     codigo: row.codigo == null ? null : String(row.codigo).trim(),
     nome: row.nome == null ? '' : String(row.nome).trim(),
-    ativo: Number(row.ativo) !== 0
+    ativo: Number(row.ativo) !== 0,
+    ...(incluirVersao ? { versao: row.versao_operacao ?? null } : {})
   };
 }
 
-async function listar({ nome, ativo } = {}) {
+async function listar({ nome, ativo, incluirVersao = false } = {}) {
   let sql = `
-    SELECT FUNCIONARIO, CODIGO, NOME, ATIVO
+    SELECT FUNCIONARIO, CODIGO, NOME, ATIVO, VERSAO_OPERACAO
     FROM FUNCIONARIOS
     WHERE 1 = 1
   `;
@@ -53,18 +54,18 @@ async function listar({ nome, ativo } = {}) {
 
   sql += ' ORDER BY NOME ASC NULLS FIRST';
   const rows = await db.query(sql, params);
-  return rows.map(mapearFuncionario);
+  return rows.map(row => mapearFuncionario(row,incluirVersao));
 }
 
-async function buscarPorId(valorId) {
+async function buscarPorId(valorId, incluirVersao = false) {
   const id = normalizarId(valorId);
   const rows = await db.query(
-    `SELECT FUNCIONARIO, CODIGO, NOME, ATIVO
+    `SELECT FUNCIONARIO, CODIGO, NOME, ATIVO, VERSAO_OPERACAO
        FROM FUNCIONARIOS
       WHERE FUNCIONARIO = ?`,
     [id]
   );
-  return mapearFuncionario(rows[0]);
+  return mapearFuncionario(rows[0],incluirVersao);
 }
 
 module.exports = { listar, buscarPorId };
