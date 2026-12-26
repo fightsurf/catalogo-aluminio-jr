@@ -233,6 +233,9 @@ function respostaPostgres(resultado){
   return {success:true,pedido,carradaVinculada:resultado.carradaVinculada,reutilizada:resultado.reutilizada===true};
 }
 async function inserirPedidoPostgres(payload) {
+  if(process.env.PEDIDOS_V2_PROJECAO!=='1')throw Object.assign(new Error('A projeção V2 de pedidos ainda não está habilitada. Nenhum pedido gravado.'),{isValidation:true});
+  const carrada=payload?.carrada_codigo??payload?.carradaCodigo;
+  if(carrada!=null&&String(carrada).trim()!==''&&process.env.CARRADAS_V2_ESCRITA!=='1')throw Object.assign(new Error('Escrita de carradas ainda não habilitada. Nenhum pedido gravado.'),{isValidation:true});
   const resultado=await require('../../pedidos/pedidos-escrita.service').inserirComRequisicao(payload,prepararPayloadPostgres);
   const resposta=respostaPostgres(resultado),{pedido,carradaVinculada}=resposta;
   if(payload?.aviso_whatsapp_carrada===true){
