@@ -175,16 +175,20 @@ class PrestacaoContasService {
     const client=await pool.connect();
     try{
       await client.query('BEGIN');
-      await this._assertAberta(id,client);
-      const result=await executar(client);
+      const previa=await this._assertAberta(id,client);
+      const result=await executar(client,previa);
       await client.query('COMMIT');
       return result;
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
 
   async atualizar(id, data) {
-    return this._transacaoPrestacaoAberta(id,async client=>{
+    return this._transacaoPrestacaoAberta(id,async (client,previa)=>{
       const { titulo, data_referencia, fornecedor_id } = data;
+      if(Number(previa.fornecedor_id)!==Number(fornecedor_id)){
+        const r=await client.query("SELECT 1 FROM prestacao_pagamentos WHERE prestacao_id=$1 AND origem_sistema='PEDIDO_LEGADO_CHEQUE' LIMIT 1",[id]);
+        if(r.rowCount){const e=new Error('Prestação vinculada a encaminhamento de cheques; mudança de fornecedor bloqueada.');e.statusCode=409;throw e;}
+      }
       const result=await client.query(`
         UPDATE prestacoes SET titulo=$1,data_referencia=$2,fornecedor_id=$3 WHERE id=$4 RETURNING *
       `,[titulo,this._parseDate(data_referencia),fornecedor_id,id]);
@@ -899,6 +903,7 @@ class PrestacaoContasService {
         throw err;
       }
 
+      if(vinculo.origem_sistema==='PEDIDO_LEGADO_CHEQUE'){const e=new Error('Altere o encaminhamento integral no controle de cheques.');e.statusCode=409;throw e;}
       await this._assertAberta(vinculo.prestacao_id, client);
 
       if (vinculo.origem_mapeamento_id) {
@@ -977,6 +982,7 @@ class PrestacaoContasService {
         return null;
       }
 
+      if(vinculo.origem_sistema==='PEDIDO_LEGADO_CHEQUE'){const e=new Error('Altere o encaminhamento integral no controle de cheques.');e.statusCode=409;throw e;}
       await this._assertAberta(vinculo.prestacao_id, client);
 
       if (vinculo.origem_mapeamento_id) {
@@ -1047,6 +1053,7 @@ class PrestacaoContasService {
           origem_pdv = $4,
           atualizado_em = NOW()
       WHERE origem_pagamento_codigo = $5
+        AND NOT EXISTS(SELECT 1 FROM prestacao_pagamentos pg WHERE pg.id=prestacao_pagamento_origens.prestacao_pagamento_id AND pg.origem_sistema='PEDIDO_LEGADO_CHEQUE')
       RETURNING *
     `, [
       novoCodigo,
@@ -1135,6 +1142,7 @@ class PrestacaoContasService {
                      origem_pdv = $3,
                      atualizado_em = NOW()
                WHERE origem_pagamento_codigo = $4
+                 AND NOT EXISTS(SELECT 1 FROM prestacao_pagamentos pg WHERE pg.id=prestacao_pagamento_origens.prestacao_pagamento_id AND pg.origem_sistema='PEDIDO_LEGADO_CHEQUE')
               RETURNING prestacao_pagamento_id
             )
             SELECT pg.prestacao_id
@@ -1171,7 +1179,7 @@ class PrestacaoContasService {
         // Se o pagamento já fazia parte de uma distribuição, apenas acrescenta
         // a nova origem técnica. O valor do comprovante na prestação não muda.
         const mapaAtualRes = await client.query(`
-          SELECT o.*, pg.prestacao_id
+          SELECT o.*, pg.prestacao_id,pg.origem_sistema
           FROM prestacao_pagamento_origens o
           INNER JOIN prestacao_pagamentos pg ON pg.id = o.prestacao_pagamento_id
           WHERE o.origem_pagamento_codigo = $1
@@ -1180,6 +1188,7 @@ class PrestacaoContasService {
         const mapaAtual = mapaAtualRes.rows[0] || null;
 
         if (mapaAtual) {
+          if(mapaAtual.origem_sistema==='PEDIDO_LEGADO_CHEQUE'){const e=new Error('Cheque vinculado a encaminhamento não pode ser dividido.');e.statusCode=409;throw e;}
           await client.query(`
             UPDATE prestacao_pagamento_origens
             SET origem_empresa = $1,
@@ -1829,3 +1838,4 @@ class PrestacaoContasService {
 }
 
 module.exports = new PrestacaoContasService();
+
