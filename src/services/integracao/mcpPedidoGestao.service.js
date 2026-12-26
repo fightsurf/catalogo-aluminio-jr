@@ -42,7 +42,8 @@ function resumoPedido(p) {
 function assinatura(p) {
   return crypto.createHash('sha256').update(JSON.stringify({
     ...resumoPedido(p), total_pago: Number(p.totalPago || 0),
-    data_expedicao: p.dataExpedicao, data_cancelamento: p.dataCancelamento
+    data_expedicao: p.dataExpedicao, data_cancelamento: p.dataCancelamento,
+    ...(p.origemPostgresV2 ? {versao:p.versao,ids_itens:(p.itens||[]).map(i=>i.saidaItem)}:{})
   })).digest('hex');
 }
 function avisoSeguro(aviso) {
@@ -128,6 +129,12 @@ async function prepararAlteracao(args = {}) {
     itens: (p.itens || []).map(i => ({ item: Number(i.item), descricao: texto(i.descricao),
       quantidade: Number(i.quantidade), preco: Number(i.preco) }))
   };
+  if (p.origemPostgresV2) {
+    if (!p.versao || p.itens.some(i=>!Number.isSafeInteger(Number(i.saidaItem))||Number(i.saidaItem)<=0)) falhar('Identidade ou versão do pedido não disponível. Reabra o pedido.');
+    if (p.valorEmbutido) falhar('Pedido com valor embutido: use a edição da tela para conferir o rateio.');
+    gravar.versao=p.versao;
+    gravar.itens=gravar.itens.map((i,k)=>({...i,saidaItem:Number(p.itens[k].saidaItem)}));
+  }
   if (args.data !== undefined) gravar.data = dataCivil(args.data);
   if (args.vendedor !== undefined) {
     const id = inteiro(args.vendedor, 'vendedor');
@@ -144,6 +151,13 @@ async function prepararAlteracao(args = {}) {
   if (args.itens !== undefined) {
     const novo = await montarItens(args.itens);
     gravar.itens = novo.itens;
+    if (p.origemPostgresV2) {
+      gravar.itens=novo.itens.map(i=>{
+        const anteriores=p.itens.filter(a=>Number(a.item)===i.item);
+        if(anteriores.length>1)falhar('Produto com mais de uma linha existente. Edite pela tela para preservar a identidade de cada item.');
+        return {...i,saidaItem:anteriores.length?Number(anteriores[0].saidaItem):null};
+      });
+    }
     payload.referencias = novo.referencias;
   }
   if (!gravar.itens.length || gravar.itens.some(i => !Number.isSafeInteger(i.item) || i.item < 1 ||
@@ -214,9 +228,9 @@ async function prepararCancelamento(args = {}) {
       efeito: 'Cancelar este pedido usando a mesma rotina do sistema. Os bloqueios do legado continuam aplicados.' } };
 }
 async function executarCancelamento(payload, { registrarProgresso }) {
-  await revalidar(payload);
+  const atual=await revalidar(payload);
   await registrarProgresso({ etapa: 'cancelar_pedido', estado: 'iniciando' });
-  const p = await pedidos.cancelarPedido(payload.id_mestre, { motivo: payload.motivo });
+  const p = await pedidos.cancelarPedido(payload.id_mestre, { motivo: payload.motivo,...(atual.origemPostgresV2?{versao:atual.versao}:{}) });
   if (!p || Number(p.idMestre) !== payload.id_mestre ||
       !['C', 'CANCELADO', 'CANCELADA'].includes(texto(p.situacao).toUpperCase())) throw new Error('Cancelamento sem estado final confirmado.');
   await registrarProgresso({ etapa: 'cancelar_pedido', estado: 'confirmado', numero: p.numero });

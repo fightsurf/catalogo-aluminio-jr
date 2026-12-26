@@ -549,6 +549,11 @@ async function verificarLancamentosCreditoPedido(pedido) {
 }
 
 async function alterarClientePedido(idMestre, payload = {}) {
+  if (mutacoesNativasHabilitadas()) {
+    exigirCamposNativos(payload,['versao','novoFavorecido','favorecidoAtual']);
+    return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'trocar_cliente',payload)).detalhe;
+  }
+  if (payload.versao !== undefined) throw new Error('Troca de cliente nativa ainda não habilitada. Nenhum dado gravado.');
   const pedido = await buscarDetalhePedido(idMestre);
   if (!pedido) throw new Error('Pedido não encontrado.');
   const favorecidoAtual = Number(pedido.cliente?.favorecido);
@@ -589,9 +594,8 @@ function exigirCamposNativos(payload,campos){
 async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
   if (mutacoesNativasHabilitadas()) {
     exigirCamposNativos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo','valorEmbutido']);
-    if (payload.valorEmbutido != null || opcoes.itensEsperados) throw new Error('Valor embutido ainda não integrado à edição nativa.');
-    const {valorEmbutido,...campos}=payload;
-    return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',campos)).detalhe;
+    if (opcoes.itensEsperados) throw new Error('Rateio em lote ainda não integrado à edição nativa.');
+    return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',payload)).detalhe;
   }
   if (payload.versao !== undefined) throw new Error('Edição nativa ainda não habilitada. Nenhum dado gravado.');
   const possuiValorEmbutido = Object.prototype.hasOwnProperty.call(payload, 'valorEmbutido');

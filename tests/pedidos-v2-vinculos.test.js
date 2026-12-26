@@ -18,7 +18,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE TABLE public.vendedores(id integer PRIMARY KEY, ativo boolean, nome text);
  CREATE TABLE public.produtos(id integer PRIMARY KEY,nome text,item_legado integer, preco numeric, ativo boolean);
  INSERT INTO public.produtos VALUES(1,'PRODUTO',104635,36,true);
- CREATE TABLE erp_operacional.pedido_valor_embutido_v2(numero_pedido integer,valor_embutido jsonb);
+ CREATE TABLE erp_operacional.pedido_valor_embutido_v2(numero_pedido integer PRIMARY KEY,valor_embutido jsonb NOT NULL,atualizado_em timestamptz NOT NULL DEFAULT now());
  CREATE TABLE public.cliente_credito_lancamentos(origem_saida bigint,numero_pedido varchar);
  CREATE TABLE public.prestacao_pagamentos(origem_saida bigint);
  CREATE TABLE public.prestacao_pagamento_origens(origem_saida bigint);
@@ -41,7 +41,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE TABLE erp_operacional.carradas_v2(codigo integer PRIMARY KEY,data timestamp,motorista bytea);
  CREATE TABLE public.carradas_status_resumo(codigo_carrada int PRIMARY KEY,vendas_bloqueadas boolean);
  CREATE TABLE erp_operacional.carradas_pedidos_v2(codigo integer PRIMARY KEY,codigo_carrada integer REFERENCES erp_operacional.carradas_v2,numero_pedido integer REFERENCES erp_operacional.pedidos_v2,qtde_volume integer,classificacao text,observacao text,entrega bytea,obs_entrega text);
- INSERT INTO public.clientes VALUES (257436,true,'CLIENTE TESTE','CIDADE','PB','');
+ INSERT INTO public.clientes VALUES (257436,true,'CLIENTE TESTE','CIDADE','PB',''),(257437,true,'OUTRO CLIENTE','CIDADE','PB',''),(257438,false,'INATIVO','CIDADE','PB','');
  INSERT INTO public.vendedores VALUES (42742,true,'VENDEDOR TESTE');
  INSERT INTO fbw_9d6c6c740c584d28."ITENS" VALUES (104635);
  INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,situacao) VALUES (20215,'0020215','N');
@@ -100,7 +100,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.equal(impreciso.pedido.total,1.01);
  await assert.rejects(()=>service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:0.0000001,preco:35}]},{testeReversao:true}),/Precisão/);
  const mutacoes=await service.testarCicloMutacoes(payload,20216);
- assert.ok(mutacoes.edicao && mutacoes.copia && mutacoes.cancelamento && mutacoes.semPersistencia && mutacoes.versaoProtegida);
+ assert.ok(mutacoes.edicao && mutacoes.remocao && mutacoes.trocaCliente && mutacoes.valorEmbutido && mutacoes.copia && mutacoes.cancelamento && mutacoes.semPersistencia && mutacoes.versaoProtegida);
  assert.equal((await query('SELECT count(*) AS total FROM erp_operacional.pedidos_v2')).rows[0].total,1);
  await ids.preparar(); // Não reinicia os identificadores.
  await service.prepararSequenciaVinculos(); // Não reinicia o contador.
@@ -284,9 +284,25 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.match(String(editadoApi.data),/^2026-12-26/);
  assert.equal(editadoApi.itens[0].saidaItem,apiPedido.itens[0].saidaItem);
  assert.notEqual(editadoApi.versao,consulta.versao);
+ const trocaPayload={versao:editadoApi.versao,favorecidoAtual:257436,novoFavorecido:257437};
+ res=await req(path+'/cliente','PUT',trocaPayload);assert.equal(res.status,401);
+ res=await req(path+'/cliente','PUT',trocaPayload,{cookie,origin:'https://outro.dominio'});assert.equal(res.status,403);
+ res=await req(path+'/cliente','PUT',{...trocaPayload,novoFavorecido:257438},auth);assert.equal(res.status,400);
+ res=await req(path+'/cliente','PUT',trocaPayload,auth);assert.equal(res.status,200);
+ const trocadoApi=(await res.json()).data;assert.equal(trocadoApi.cliente.favorecido,257437);
+ res=await req(path+'/cliente','PUT',trocaPayload,auth);assert.equal(res.status,400);
+ const atual=await leitor.consultarDetalheNativo(id);
+ assert.equal(atual.cliente.favorecido,257437);assert.equal(atual.itens[0].saidaItem,editadoApi.itens[0].saidaItem);
+ const comMais=await service.mutarComDetalhe(id,'editar',{versao:trocadoApi.versao,itens:[...atual.itens.map(({saidaItem,item,descricao,quantidade,preco})=>({saidaItem,item,descricao,quantidade,preco})),{item:104635,descricao:'ITEM EXTRA',quantidade:1,preco:2}]});
+ const excluirId=comMais.detalhe.itens[1].saidaItem;
+ res=await req(path,'PUT',{versao:comMais.versao,itens:[]},auth);assert.equal(res.status,400);
+ res=await req(path,'PUT',{versao:comMais.versao,itens:comMais.detalhe.itens.slice(0,1).map(({saidaItem,item,descricao,quantidade,preco})=>({saidaItem,item,descricao,quantidade,preco}))},auth);
+ assert.equal(res.status,200);const removidoApi=(await res.json()).data;
+ assert.equal(removidoApi.itens.length,1);assert.equal(removidoApi.total,atual.total);
+ assert.equal(Number((await query('SELECT count(*) AS n FROM erp_operacional.pedido_itens_excluidos_v2 WHERE saidaitem=$1',[excluirId])).rows[0].n),1);
  res=await req(path,'PUT',{versao:consulta.versao,obs:'NÃO GRAVAR'},auth);
  assert.equal(res.status,400);
- res=await req(path+'/calcular-volumes','POST',{versao:editadoApi.versao},auth);
+ res=await req(path+'/calcular-volumes','POST',{versao:removidoApi.versao},auth);
  assert.equal(res.status,200);
  const vol=(await res.json()).data;
  assert.equal(vol.volumes,5);

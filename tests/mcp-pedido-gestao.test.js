@@ -430,3 +430,25 @@ test('baixa para crédito bloqueia edição e cancelamento inclusive se surgir a
   }
 });
 
+
+test('MCP edição V2 preserva a identidade e rejeita versão concorrente', async()=>{
+ const p={...pedidoBase(),origemPostgresV2:true,versao:'v1',itens:[{...pedidoBase().itens[0],saidaItem:12345}]};
+ const {service,estado,contexto,efeitos}=carregarServico({pedido:p});
+ const r=await service.prepararAlteracao({id_mestre:102,observacao:'Nova'});
+ assert.equal(r.payload.gravar.versao,'v1');
+ assert.equal(r.payload.gravar.itens[0].saidaItem,12345);
+ estado.pedido.versao='v2';
+ await assert.rejects(()=>service.executarAlteracao(r.payload,contexto),/mudou/);
+ assert.equal(efeitos().length,0);
+ const novo=await service.prepararAlteracao({id_mestre:102,itens:[{produto_id:7,quantidade:2,preco:12}]});
+ assert.equal(novo.payload.gravar.itens[0].saidaItem,null);
+ await service.executarAlteracao(novo.payload,contexto);
+ assert.equal(efeitos()[0][2].versao,'v2');
+});
+test('MCP cancelamento V2 envia versão confirmada ao escritor',async()=>{
+ const p={...pedidoBase(),origemPostgresV2:true,versao:'v1',itens:[{...pedidoBase().itens[0],saidaItem:12345}]};
+ const {service,contexto,efeitos}=carregarServico({pedido:p});
+ const r=await service.prepararCancelamento({id_mestre:102,motivo:'Teste'});
+ await service.executarCancelamento(r.payload,contexto);
+ assert.deepEqual(efeitos(),[['cancelar',102,{motivo:'Teste',versao:'v1'}]]);
+});

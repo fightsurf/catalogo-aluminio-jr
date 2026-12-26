@@ -3321,9 +3321,13 @@
       try {
         const json = await fetchJson(`/api/legado/pedidos/${idMestre}/cliente`, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ novoFavorecido, favorecidoAtual: clienteAnterior })
+          body: JSON.stringify({ novoFavorecido, favorecidoAtual: clienteAnterior, ...(pedidoCarregado.origemPostgresV2 ? {versao:pedidoCarregado.versao} : {}) })
         });
         if (!json?.data?.cliente?.favorecido) throw new Error('A API não confirmou o cliente atualizado.');
+        if (pedidoCarregado.origemPostgresV2 && (!json.data.versao || Number(json.data.idMestre)!==Number(idMestre) || Number(json.data.cliente.favorecido)!==novoFavorecido)) {
+          throw new Error('Não foi possível confirmar a troca de cliente. Reabra o pedido.');
+        }
+        if (pedidoCarregado.origemPostgresV2) pedidoCarregado.versao = json.data.versao;
         const clienteAtualizado = json.data.cliente;
         pedidoCarregado.cliente = clienteAtualizado;
         pedidosEncontrados = pedidosEncontrados.map((item) => String(item.idMestre) === String(idMestre)

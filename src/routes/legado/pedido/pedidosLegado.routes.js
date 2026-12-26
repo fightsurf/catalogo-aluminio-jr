@@ -51,10 +51,10 @@ router.get('/pedidos/:idMestre/carradas-disponiveis', controller.listarCarradasD
 router.post('/pedidos/:idMestre/whatsapp/pdf', controller.enviarPdfWhatsappPedido);
 router.post('/pedidos/:idMestre/calcular-volumes', requireAuth, exigirOrigemLocal, controller.calcularVolumesPedido);
 router.post('/pedidos/:idMestre/copiar', requireAuth, exigirOrigemLocal, controller.copiarPedido);
-router.post('/pedidos/:idMestre/particionar', controller.particionarPedido);
+router.post('/pedidos/:idMestre/particionar', requireAuth, exigirOrigemLocal, controller.particionarPedido);
 router.post('/pedidos/:idMestre/cancelar', requireAuth, exigirOrigemLocal, controller.cancelarPedido);
 router.put('/pedidos/:idMestre/carrada', requireAuth, exigirOrigemLocal, controller.alterarCarradaPedido);
-router.put('/pedidos/:idMestre/cliente', controller.alterarClientePedido);
+router.put('/pedidos/:idMestre/cliente', requireAuth, exigirOrigemLocal, controller.alterarClientePedido);
 router.put('/pedidos/:idMestre', requireAuth, exigirOrigemLocal, controller.atualizarPedido);
 
 // Consulta paralela administrativa; não substitui as rotas existentes.
