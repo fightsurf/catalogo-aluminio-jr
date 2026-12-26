@@ -26,10 +26,15 @@ async function prepararSequenciaVinculos(){
   await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
-async function buscarCarrada(c,codigo){
+async function buscarCarrada(c,codigo,{exigirDisponivel=false}={}){
  if(!Number.isSafeInteger(codigo)||codigo<=0||codigo>2147483647)throw new Error('Carrada inválida.');
  const r=await c.query("SELECT codigo,data,motorista FROM erp_operacional.carradas_v2 WHERE codigo="+p+"1 FOR KEY SHARE",[codigo]);
  if(r.rowCount!==1)throw new Error('Carrada inexistente.');
+ if(exigirDisponivel){
+  await c.query('LOCK TABLE public.carradas_status_resumo IN SHARE MODE');
+  const bloqueio=await c.query('SELECT vendas_bloqueadas FROM public.carradas_status_resumo WHERE codigo_carrada=$1',[codigo]);
+  if(bloqueio.rows.some(x=>x.vendas_bloqueadas===true))throw new Error('Carrada de destino bloqueada para vendas.');
+ }
  return r.rows[0];
 }
 function descricaoCarrada(carrada){
@@ -38,7 +43,7 @@ function descricaoCarrada(carrada){
 }
 async function vincularNaTransacao(c,numero,carrada,volumes){
  await c.query('SELECT pg_advisory_xact_lock(78219403)');
- const destino=await buscarCarrada(c,carrada);
+ const destino=await buscarCarrada(c,carrada,{exigirDisponivel:true});
  await c.query('LOCK TABLE erp_operacional.carradas_pedidos_v2 IN SHARE ROW EXCLUSIVE MODE');
  const limite=await limiteVinculo(c);
  const codigo=Number((await c.query("SELECT nextval('erp_operacional.carradas_pedidos_v2_codigo_seq') AS codigo")).rows[0].codigo);
@@ -61,6 +66,7 @@ async function moverNaTransacao(c,numero,carrada){
  const origem=await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" WHERE "CODIGO"='+p+'1',[atual.codigo]);
  if(origem.rowCount)throw new Error('Vínculo histórico: movimentação não integrada.');
  if(atual.codigo_carrada!==carrada){
+  await buscarCarrada(c,carrada,{exigirDisponivel:true});
   await c.query('UPDATE erp_operacional.carradas_pedidos_v2 SET codigo_carrada='+p+'2 WHERE codigo='+p+'1',[atual.codigo,carrada]);
   await c.query('UPDATE '+H+' SET dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido='+p+'1',[numero]);
  }
@@ -335,7 +341,7 @@ async function editarNaTransacao(c,id,payload){
  const carrada=payload.carrada_codigo===undefined?undefined:Number(payload.carrada_codigo);
  if(carrada!==undefined){
   if(!Number.isSafeInteger(carrada)||carrada<1||carrada>2147483647)throw new Error('Retirar vínculo de carrada ainda não integrado.');
-  await buscarCarrada(c,carrada);
+  await buscarCarrada(c,carrada,{exigirDisponivel:link?.codigo_carrada!==carrada});
  }
  const volumes=payload.volumes===undefined?Number(h.volumes):Number(payload.volumes);
  if(!Number.isSafeInteger(volumes)||volumes<0||volumes>2147483647||payload.volumes===null)throw new Error('Volumes inválidos.');
