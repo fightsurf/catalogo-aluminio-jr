@@ -63,7 +63,7 @@ function criarAmbiente(opcoes = {}) {
   };
   const vendedores = { buscarVendedor: async id => id === 9 ? { favorecido: 9, nome: 'Vendedor JR' } : null, listarVendedores: async () => [{ favorecido: 9, nome: 'Vendedor JR' }] };
   const produtos = { listar: async () => [produto()], buscar: async id => id === 10 ? produto() : null };
-  const pedidos = { inserirPedido: async payload => {
+  const pedidos = { consultarPedidoPorRequisicao: async payload => opcoes.recibo && payload.requisicaoId === payloads[0]?.requisicaoId ? opcoes.recibo : null, inserirPedido: async payload => {
     gravacoes++;
     payloads.push(JSON.parse(JSON.stringify(payload)));
     // O contrato da Inserção V2 só envia quando esta flag é explicitamente true.
@@ -287,3 +287,22 @@ test('confirmação é escrita aditiva com escopo OAuth e confirmação obrigat�
   assert.match(confirmar, /confirmacao: \{ type: 'string', enum: \['CONFIRMO'\] \}/);
 });
 
+
+test('recupera o recibo PostgreSQL de rascunho incerto sem repetir gravação nem alterar estado pela consulta', async () => {
+  const anterior=process.env.PEDIDOS_V2_ESCRITA;
+  process.env.PEDIDOS_V2_ESCRITA='1';
+  try{
+    const t=criarAmbiente({erroGravacao:'resposta perdida',recibo:{pedido:{numero:'12345',idMestre:270707},reutilizada:true}});
+    const draft=await t.service.prepararPedido(dadosBase());
+    const r=await t.service.confirmarPedido(confirmacao(draft));
+    assert.equal(r.status,'revisao_necessaria');
+    assert.equal(t.getPayloads()[0].requisicaoId,draft.rascunho_id);
+    const c=await t.service.consultarRascunho({rascunho_id:draft.rascunho_id});
+    assert.equal(c.status,'confirmado');
+    assert.equal(c.pedido_resultado.pedido.numero,'12345');
+    assert.equal(c.erro,null);
+    assert.equal(t.getGravacoes(),1);
+    assert.equal(t.getEnvios(),0);
+    assert.equal(t.getRascunho(draft.rascunho_id).status,'revisao_necessaria');
+  }finally{if(anterior===undefined)delete process.env.PEDIDOS_V2_ESCRITA;else process.env.PEDIDOS_V2_ESCRITA=anterior;}
+});
