@@ -145,5 +145,19 @@ async function criarSemana(payload, {testeReversao = false, proximaSemHistorico 
   },testeReversao);
 }
 
-// Interno: ainda não conectado a rotas ou inicialização de produção.
-module.exports = {preparar,criar,criarSemana};
+// Testa a criação conjunta no PostgreSQL real, sem gravar carradas ou semanas
+// comerciais e sem enviar notificações. Os códigos reservados não são reusados.
+async function testarCicloSemana() {
+  const inicio=new Date('2099-01-01T00:00:00Z');
+  inicio.setUTCDate(inicio.getUTCDate()+((8-inicio.getUTCDay())%7));
+  const dias=Array.from({length:7},(_,i)=>({data:new Date(inicio.getTime()+i*86400000).toISOString().slice(0,10),descricao:'Teste reversível V2'}));
+  const requisicaoId=randomUUID();
+  const r=await criarSemana({dataInicial:dias[0].data,dataFinal:dias[6].data,descricao:'Teste reversível V2',dias,requisicaoId},{testeReversao:true});
+  const c=await pool.connect();
+  try{
+    const ver=await c.query('SELECT (SELECT count(*) FROM '+C+' WHERE codigo=ANY($1::int[])) AS carradas,(SELECT count(*) FROM public.semanas WHERE requisicao_id=$2::uuid) AS semanas,(SELECT count(*) FROM public.semana_carradas WHERE semana_id=$3) AS vinculos',[r.codigos,requisicaoId,r.id]);
+    if(r.codigos.length!==7||new Set(r.codigos).size!==7||Object.values(ver.rows[0]).some(n=>Number(n)!==0))throw new Error('Teste reversível de semana divergente.');
+    return {semana:true,carradas:7,vinculos:7,reversao:true,semPersistencia:true};
+  }finally{c.release();}
+}
+module.exports = {preparar,criar,criarSemana,testarCicloSemana};
