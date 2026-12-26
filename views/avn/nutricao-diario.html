@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AVN — Diário alimentar</title><link rel="stylesheet" href="/css/avn-nutricao.css?v=20261201-energia1"><script src="/js/avn-nutricao.js?v=20261217-inclusao-limpa1" defer></script><script src="/js/avn-nutricao-perfis-diario.js?v=20261217-inclusao-limpa1" defer></script></head>
+<title>AVN — Diário alimentar</title><link rel="stylesheet" href="/css/avn-nutricao.css?v=20261201-energia1"><script src="/js/avn-nutricao.js?v=20261226-diario-ia1" defer></script><script src="/js/avn-nutricao-perfis-diario.js?v=20261217-inclusao-limpa1" defer></script><script src="/js/avn-diario-ia.js?v=20261226-diario-ia1" defer></script></head>
 <body data-nutricao-pagina="diario"><main class="avn-wrap">
 <header class="avn-top"><a href="/avn">← Central AVN</a><span class="avn-brand">AVN <em>Nutrição</em></span></header>
 <section class="avn-hero"><div><span class="avn-caption">NUTRIÇÃO · AVN</span><h1>Diário alimentar</h1><p>Registre o consumo real e acompanhe calorias e macronutrientes.</p></div><label class="avn-field user-field">Usuário<select id="usuario"><option>Carregando…</option></select></label></section>
@@ -45,6 +45,19 @@
    <button type="button" id="registrarRefeicao" class="primary" disabled>Registrar como consumida</button>
   </div>
  </section>
+</dialog>
+<dialog class="avn-dialog" id="modalDiarioIA" aria-labelledby="tituloDiarioIA">
+ <div class="modal-head"><h3 id="tituloDiarioIA">Adicionar alimentos com IA</h3><button type="button" class="secondary" id="fecharDiarioIA">Fechar</button></div>
+ <form class="stack" id="formTextoDiarioIA">
+  <label class="avn-field">O que você comeu?<textarea id="textoDiarioIA" rows="4" maxlength="4000" required placeholder="100 g de arroz cozido, 150 g de frango grelhado e dois ovos"></textarea></label>
+  <button type="submit" class="primary" id="interpretarDiarioIA">Interpretar alimentos</button>
+ </form>
+ <p class="muted" id="statusDiarioIA" role="status" aria-live="polite"></p>
+ <form id="formRevisaoDiarioIA" class="stack" hidden>
+  <h4>Revise os alimentos e os pesos</h4>
+  <div id="itensDiarioIA" class="stack"></div>
+  <button class="primary" type="submit" id="registrarDiarioIA" disabled>Confirmar e adicionar à refeição</button>
+ </form>
 </dialog>
 <section class="card"><h3>Alimentos registrados</h3><div id="listaDiario" class="list"></div></section>
 </section>

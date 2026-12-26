@@ -717,6 +717,40 @@ router.get('/diario/:usuarioId',wrap(async(req,res)=>{
  WHERE d.usuario_id=$1 AND d.data_consumo=$2 ORDER BY d.id`,[uid,data]);
  res.set('Cache-Control','no-store');res.json({data,itens:r.rows});
 }));
+// Prévia de vários alimentos escritos livremente: somente leitura do catálogo.
+const diarioIA=require('../../services/avn/avn-diario-ia.service');
+router.post('/diario/:usuarioId/interpretar-ia',wrap(async(req,res)=>{
+ const uid=requiredId(req.params.usuarioId);await user(uid);
+ const {rows}=await pool.query(`SELECT id,nome,marca,preparo,tipo,porcao_nome,porcao_gramas
+ FROM public.avn_alimentos WHERE ativo AND tipo<>'medicamento'
+ AND (usuario_id IS NULL OR usuario_id=$1) ORDER BY nome,id`,[uid]);
+ const resultado=await diarioIA.interpretar(req.body?.texto,rows);
+ res.set('Cache-Control','no-store').json(resultado);
+}));
+// Confirma a revisão de uma só vez; se qualquer item for inválido, nada é gravado.
+router.post('/diario/:usuarioId/registrar-lote',wrap(async(req,res)=>{
+ const uid=requiredId(req.params.usuarioId);await user(uid);
+ const data=day(req.body?.data),ref=meal(req.body?.refeicao),recebidos=req.body?.itens;
+ if(!Array.isArray(recebidos)||!recebidos.length||recebidos.length>diarioIA.maxItens)
+  throw bad('Selecione de 1 a 30 alimentos.');
+ const itens=recebidos.map(i=>({id:requiredId(i?.alimento_id),q:grams(i?.quantidade_g)}));
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN');
+  const ids=[...new Set(itens.map(i=>i.id))];
+  const {rows}=await db.query(`SELECT * FROM public.avn_alimentos WHERE id=ANY($1::bigint[])
+   AND ativo AND tipo<>'medicamento' AND (usuario_id IS NULL OR usuario_id=$2) FOR SHARE`,[ids,uid]);
+  const porId=new Map(rows.map(f=>[String(f.id),f]));
+  if(porId.size!==ids.length)throw bad('Um alimento não está mais disponível no cadastro. Revise a seleção.');
+  for(const item of itens){
+   const f=porId.get(item.id);
+   await db.query(`INSERT INTO public.avn_diario_alimentar(usuario_id,data_consumo,refeicao,alimento_id,alimento_nome,quantidade_g,composicao_100g)
+   VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,[uid,data,ref,f.id,f.nome,item.q,JSON.stringify(nutritionOf(f))]);
+  }
+  await db.query('COMMIT');
+  res.status(201).set('Cache-Control','no-store').json({ok:true,inseridos:itens.length});
+ }catch(e){await db.query('ROLLBACK').catch(()=>{});throw e;}finally{db.release();}
+}));
 router.post('/diario/:usuarioId',wrap(async(req,res)=>{
  const uid=requiredId(req.params.usuarioId);await user(uid);const b=req.body||{},data=day(b.data),ref=meal(b.refeicao),q=grams(b.quantidade_g);
  const f=await food(b.alimento_id,uid),comp=nutritionOf(f);

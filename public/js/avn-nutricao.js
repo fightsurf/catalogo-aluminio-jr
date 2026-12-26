@@ -373,6 +373,7 @@ function renderDaily(){
    '<h4><a href="#" data-macro-meal="'+esc(key)+'" data-macro-source="diario">'+esc(MEALS[key])+' <span class="avn-dieta-emoji">'+emojiRefeicao(key)+'</span></a></h4><span>'+
    items.length+' alimento(s)</span></div><div class="avn-perfil-acoes">'+
    '<button type="button" data-diario-adicionar="'+esc(key)+'">+ Adicionar alimento</button>'+
+   '<button type="button" data-diario-adicionar-ia="'+esc(key)+'">Adicionar alimentos com IA</button>'+
    '<button type="button" data-diario-repetir="'+esc(key)+'"'+(!items.length?' disabled':'')+'>Copiar para</button>'+ 
    '<button type="button" data-diario-copiar-de="'+esc(key)+'">Copiar de</button></div>'+
    '<div class="avn-dieta-refeicao-itens">'+items.map(i=>
