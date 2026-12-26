@@ -40,6 +40,7 @@ async function prepararSequencia(){
     requisicao_id uuid PRIMARY KEY, hash text NOT NULL, acao text NOT NULL CHECK (acao IN ('incluir','editar','excluir','distribuir','baixa_credito')),
     codigo integer, numero_pedido integer, recibo jsonb NOT NULL, criado_em timestamptz NOT NULL DEFAULT NOW()
   )`);
+  await prepararEncaminhamentos(c);
   await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
@@ -68,7 +69,8 @@ async function alterarNaTransacao(c,codigo,payload,{excluir=false,prestacaoPagam
   if(!permitirCheque||(!excluir&&d.condicao!=='C'))throw new Error('Alteração de cheque ainda não integrada ou mudança de condição não permitida.');
   if(p.pago!=='N'||p.data_pgto!=null||prestacaoPagamentoId!=null||p.classificacao!=='direto')throw new Error('Cheque encaminhado, liquidado ou vinculado: alteração bloqueada.');
   const encaminhado=await c.query('SELECT 1 FROM '+ORIGEM+'."GEORGE_CHEQUES_ESCOLHA" WHERE "CARRADA_PEDIDOS_PGTO_COD"=$1 LIMIT 1',[id]);
-  if(encaminhado.rowCount)throw new Error('Cheque encaminhado, liquidado ou vinculado: alteração bloqueada.');
+  const nativo=await c.query('SELECT 1 FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE carrada_pedidos_pgto_cod=$1',[id]);
+  if(encaminhado.rowCount||nativo.rowCount)throw new Error('Cheque encaminhado, liquidado ou vinculado: alteração bloqueada.');
  }else if(p.condicao!=='V'||(!excluir&&d.condicao!=='V'))throw new Error('Alteração de cheque ou mudança de condição não permitida.');
  else if(p.pago!=='S'||p.classificacao!=='direto')throw new Error('Pagamento fora do fluxo direto à vista.');
  const bloqueio=await c.query(`SELECT EXISTS(SELECT 1 FROM public.prestacao_pagamentos WHERE origem_pagamento_codigo=$1 AND ($2::integer IS NULL OR id<>$2) UNION ALL SELECT 1 FROM public.prestacao_pagamento_origens WHERE origem_pagamento_codigo=$1 UNION ALL SELECT 1 FROM public.cliente_credito_lancamentos WHERE origem_tipo='GEORGE_VENDAS_PGTO' AND origem_id::text=($1::bigint)::text UNION ALL SELECT 1 FROM fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO" WHERE "CODIGO"=$1::bigint) AS bloqueado`,[id,prestacaoPagamentoId]);
@@ -605,6 +607,125 @@ async function buscarDistribuicoesPorCodigos(codigos){
  for(const r of res.rows){if(mapa.has(r.codigo))throw Error('Pagamento em mais de uma distribuição.');mapa.set(r.codigo,{id:r.id,valor:Number(r.valor),quantidade:r.quantidade,prestacaoId:r.prestacao?.id??null,prestacaoTitulo:r.prestacao?.titulo??null});}
  return mapa;
 }
+// Encaminhamentos novos: preservar cabeçalhos e escolhas Firebird imutáveis.
+const ENCAM='erp_operacional.cheques_encaminhamentos_v2';
+const ESCOLHAS='erp_operacional.cheques_encaminhamentos_itens_v2';
+async function prepararEncaminhamentos(c){
+ await c.query(`CREATE TABLE IF NOT EXISTS ${ENCAM} (
+  codigo integer PRIMARY KEY,data date NOT NULL,descricao text NOT NULL,favorecido integer NOT NULL,
+  requisicao_id uuid NOT NULL UNIQUE,hash text NOT NULL,recibo jsonb NOT NULL,criado_em timestamptz NOT NULL DEFAULT now()
+ )`);
+ await c.query(`CREATE TABLE IF NOT EXISTS ${ESCOLHAS} (
+  codigo integer PRIMARY KEY,carrada_pedidos_pgto_cod integer NOT NULL UNIQUE REFERENCES erp_operacional.pagamentos_v2(codigo),
+  cheque_encaminha_cod integer NOT NULL REFERENCES ${ENCAM}(codigo),valor numeric(15,2) NOT NULL CHECK(valor>0),
+  versao_anterior uuid NOT NULL
+ )`);
+ await c.query('CREATE INDEX IF NOT EXISTS ix_cheques_enc_v2_grupo ON '+ESCOLHAS+'(cheque_encaminha_cod)');
+ for(const [t,orig,seq] of [[ENCAM,'GEORGE_CHEQUES_ENCAMINHA','cheques_encaminhamentos_v2_codigo_seq'],[ESCOLHAS,'GEORGE_CHEQUES_ESCOLHA','cheques_encaminhamentos_itens_v2_codigo_seq']]){
+  const r=await c.query("SELECT to_regclass('erp_operacional."+seq+"') IS NOT NULL AS existe");
+  if(!r.rows[0].existe){
+   const max=await limiteEncaminhamento(c,t,orig);
+   if(max>=2147483647)throw Error('Limite de encaminhamentos esgotado.');
+   await c.query('CREATE SEQUENCE erp_operacional.'+seq+' AS integer START WITH '+(max+1)+' NO CYCLE');
+  }
+ }
+}
+async function limiteEncaminhamento(c,t,orig){
+ return Number((await c.query('SELECT GREATEST(0, (SELECT max(codigo) FROM '+t+'), (SELECT max("CODIGO") FROM '+ORIGEM+'."'+orig+'")) AS maior')).rows[0].maior);
+}
+async function codigoEncaminhamento(c,t,orig,seq){
+ const max=await limiteEncaminhamento(c,t,orig);
+ const codigo=Number((await c.query("SELECT nextval('erp_operacional."+seq+"') AS codigo")).rows[0].codigo);
+ if(!Number.isSafeInteger(codigo)||codigo<=max||codigo>2147483647)throw Error('Sequência de encaminhamentos divergente.');
+ return codigo;
+}
+function normalizarEncaminhamento(p){
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['data','fornecedorId','observacao','cheques','requisicaoId'].includes(k))||!uuid.test(p.requisicaoId||''))throw erroDireto('Requisição UUID e dados do encaminhamento obrigatórios.');
+ const data=p.data,dt=new Date(data+'T00:00:00Z');
+ if(typeof data!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isFinite(+dt)||dt.toISOString().slice(0,10)!==data||Number(data.slice(0,4))<1900)throw erroDireto('Data inválida.');
+ const fornecedorId=inteiroExato(p.fornecedorId,'fornecedor',{positivo:true}),observacao=p.observacao??'';
+ if(typeof observacao!=='string'||observacao.length>100||!Array.isArray(p.cheques)||p.cheques.length<1||p.cheques.length>200)throw erroDireto('Informe de 1 a 200 cheques e observação de até 100 caracteres.');
+ const cheques=p.cheques.map(x=>{
+  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>!['codigo','versaoOperacao','valorEsperado'].includes(k))||!uuid.test(x.versaoOperacao||''))throw erroDireto('Releia os cheques: versão obrigatória.',409);
+  return {codigo:inteiroExato(x.codigo,'cheque',{positivo:true}),versao:x.versaoOperacao.toLowerCase(),centavos:centavosExatos(x.valorEsperado)};
+ }).sort((a,b)=>a.codigo-b.codigo);
+ if(new Set(cheques.map(x=>x.codigo)).size!==cheques.length)throw erroDireto('Cheques repetidos.');
+ const d={data,fornecedorId,observacao,cheques},id=p.requisicaoId.toLowerCase(),hash=crypto.createHash('sha256').update(JSON.stringify(['cheques-encaminhamento-v1',d])).digest('hex');
+ return {d,id,hash};
+}
+function txConsultaCheque(c){
+ return {query:async(sql,params=[])=>{const q=require('../legado/postgres-leitura/query').prepare(sql,params,ORIGEM,{v2:true,vendedores:true,cheques:true});return (await c.query(q.text,q.values)).rows;}};
+}
+async function encaminharChequesNaTransacao(c,p){
+ const {d,id,hash}=normalizarEncaminhamento(p);
+ const anterior=await c.query('SELECT hash,recibo FROM '+ENCAM+' WHERE requisicao_id=$1',[id]);
+ if(anterior.rowCount){
+  if(anterior.rows[0].hash!==hash)throw erroDireto('Identificador já utilizado com outros dados.',409,'REQUISICAO_CONFLITANTE');
+  return {...anterior.rows[0].recibo,reutilizada:true};
+ }
+ await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+ await c.query('LOCK TABLE erp_operacional.pagamentos_v2 IN SHARE ROW EXCLUSIVE MODE');
+ const tx=txConsultaCheque(c);
+ const fornecedor=await tx.query("SELECT F.FAVORECIDO FROM FAVORECIDOS F WHERE F.FAVORECIDO=? AND F.TIPOFAVORECIDO=2 AND F.DESATIVADO='N'",[d.fornecedorId]);
+ if(fornecedor.length!==1)throw erroDireto('Fornecedor não encontrado, inativo ou ambíguo.',409);
+ const ids=d.cheques.map(x=>x.codigo);
+ const r=await c.query(`SELECT p.* FROM erp_operacional.pagamentos_v2 p
+ JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=p.numero_pedido AND h.favorecido=p.cliente_id AND h.situacao='N'
+ WHERE p.codigo=ANY($1::integer[]) AND p.condicao='C' AND p.pago='N' AND p.data_pgto IS NULL AND p.classificacao='direto' AND p.versao_operacao IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_VENDAS_PGTO" o WHERE o."CODIGO"=p.codigo)
+ AND NOT EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_CHEQUES_ESCOLHA" o WHERE o."CARRADA_PEDIDOS_PGTO_COD"=p.codigo)
+ AND NOT EXISTS(SELECT 1 FROM ${ESCOLHAS} i WHERE i.carrada_pedidos_pgto_cod=p.codigo)
+ AND NOT EXISTS(SELECT 1 FROM public.prestacao_pagamentos pp WHERE pp.origem_pagamento_codigo=p.codigo)
+ AND NOT EXISTS(SELECT 1 FROM public.prestacao_pagamento_origens pp WHERE pp.origem_pagamento_codigo=p.codigo)
+ AND NOT EXISTS(SELECT 1 FROM public.cliente_credito_lancamentos l WHERE l.origem_tipo='GEORGE_VENDAS_PGTO' AND l.origem_id::text=p.codigo::text)
+ ORDER BY p.codigo FOR UPDATE OF p`,[ids]);
+ if(r.rowCount!==ids.length||r.rows.some((x,i)=>x.codigo!==d.cheques[i].codigo||x.versao_operacao!==d.cheques[i].versao||centavosBanco(x.valor)!==d.cheques[i].centavos))throw erroDireto('Cheque histórico, vinculado, indisponível ou desatualizado. Releia a consulta.',409);
+ const soma=d.cheques.reduce((a,x)=>a+x.centavos,0);
+ if(!Number.isSafeInteger(soma))throw erroDireto('Total fora do limite seguro.');
+ const codigo=await codigoEncaminhamento(c,ENCAM,'GEORGE_CHEQUES_ENCAMINHA','cheques_encaminhamentos_v2_codigo_seq');
+ const recibo={codigo,quantidade:ids.length,valorTotal:soma/100,requisicaoId:id};
+ await c.query('INSERT INTO '+ENCAM+'(codigo,data,descricao,favorecido,requisicao_id,hash,recibo) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)',[codigo,d.data,d.observacao,d.fornecedorId,id,hash,JSON.stringify(recibo)]);
+ for(const x of d.cheques){
+  const escolha=await codigoEncaminhamento(c,ESCOLHAS,'GEORGE_CHEQUES_ESCOLHA','cheques_encaminhamentos_itens_v2_codigo_seq');
+  await c.query('INSERT INTO '+ESCOLHAS+'(codigo,carrada_pedidos_pgto_cod,cheque_encaminha_cod,valor,versao_anterior) VALUES($1,$2,$3,$4,$5)',[escolha,x.codigo,codigo,(x.centavos/100).toFixed(2),x.versao]);
+  const changed=await c.query("UPDATE erp_operacional.pagamentos_v2 SET pago='C',versao_operacao=$2 WHERE codigo=$1 AND pago='N' AND versao_operacao=$3 RETURNING codigo",[x.codigo,crypto.randomUUID(),x.versao]);
+  if(changed.rowCount!==1)throw Error('Mudança de situação não conferiu.');
+ }
+ const ver=await tx.query('SELECT GVP.CODIGO,GVP.PAGO,GVP.DATA_PGTO,GVP.VALOR FROM GEORGE_CHEQUES_ESCOLHA E JOIN GEORGE_VENDAS_PGTO GVP ON GVP.CODIGO=E.CARRADA_PEDIDOS_PGTO_COD WHERE E.CHEQUE_ENCAMINHA_COD=? ORDER BY GVP.CODIGO',[codigo]);
+ if(ver.length!==ids.length||ver.some((x,i)=>x.codigo!==ids[i]||x.pago!=='C'||x.data_pgto!=null||centavosBanco(x.valor)!==d.cheques[i].centavos))throw Error('Encaminhamento não conferiu na projeção.');
+ return {...recibo,reutilizada:false};
+}
+async function encaminharCheques(p,opcoes={}){
+ return (await transacao(c=>encaminharChequesNaTransacao(c,p),opcoes)).pagamento;
+}
+async function testarEncaminhamentoCheque(ref){
+ const assert=require('node:assert/strict');
+ const r=await transacao(async c=>{
+  const tx=txConsultaCheque(c);
+  const ctl=require('../legado/postgres-leitura/cheques.service');
+  const pendentes=await ctl.listarCheques({pago:'N'},tx);
+  const base=(await c.query("SELECT count(*)::int AS quantidade,COALESCE(sum(valor),0) AS valor FROM erp_operacional.pagamentos_v2 WHERE trim(condicao)='C' AND trim(pago)='N'")).rows[0];
+  assert.equal(pendentes.length,base.quantidade);assert.equal(new Set(pendentes.map(x=>x.codigo)).size,base.quantidade);
+  assert.equal(pendentes.reduce((a,x)=>a+centavosBanco(x.valor),0),centavosBanco(base.valor));
+  const fs=await tx.query("SELECT F.FAVORECIDO FROM FAVORECIDOS F WHERE F.TIPOFAVORECIDO=2 AND F.DESATIVADO='N' AND F.FAVORECIDO>0 ORDER BY F.FAVORECIDO LIMIT 1");
+  assert.equal(fs.length,1);
+  const p={...ref,condicao:'C',valor:'1,25',dataVencimento:'2027-01-25',numeroCheque:'TESTE',titularCheque:'TESTE_REVERSAO_ENCAM',requisicaoId:crypto.randomUUID()};
+  const a=await operarDiretoNaTransacao(c,'incluir',null,p),pg=a.detalhe.pagamentos.find(v=>v.codigo===a.recibo.codigo);
+  const b={data:'2026-12-25',fornecedorId:fs[0].favorecido,observacao:'TESTE_REVERSAO_ENCAM',requisicaoId:crypto.randomUUID(),cheques:[{codigo:pg.codigo,versaoOperacao:pg.versaoOperacao,valorEsperado:'1,25'}]};
+  assert.equal((await ctl.listarCheques({codigo:pg.codigo,pago:'N'},tx))[0].versaoOperacao,pg.versaoOperacao);
+  await assert.rejects(()=>encaminharChequesNaTransacao(c,{...b,cheques:[{...b.cheques[0],valorEsperado:'1,26'}]}),/desatualizado/);
+  const e=await encaminharChequesNaTransacao(c,b);assert.equal(e.valorTotal,1.25);assert.equal((await encaminharChequesNaTransacao(c,b)).reutilizada,true);
+  await assert.rejects(()=>encaminharChequesNaTransacao(c,{...b,requisicaoId:crypto.randomUUID()}),/indisponível/);
+  const rows=await ctl.listarCheques({codigo:pg.codigo,pago:'C'},tx);
+  assert.equal(rows.length,1);assert.equal(rows[0].chequeEncaminhaCod,e.codigo);assert.equal(rows[0].pago,'C');assert.equal(rows[0].dataPgto,null);
+  assert.equal((await ctl.listarCheques({codigo:pg.codigo,pago:'N'},tx)).length,0);
+  await assert.rejects(()=>alterarNaTransacao(c,pg.codigo,{numero_pedido:a.recibo.numeroPedido},{excluir:true,permitirCheque:true}),/encaminhado/);
+  return {disponiveis:base.quantidade,valorDisponivel:Number(base.valor),codigo:e.codigo,pagamento:pg.codigo,req:b.requisicaoId,reqPagamento:p.requisicaoId,encaminhado:true,statusC:true,valorConferido:true,reenvioIdempotente:true,duplicidadeBloqueada:true,edicaoBloqueada:true};
+ },{testeReversao:true});
+ const o=r.pagamento,v=await pool.query('SELECT (SELECT count(*) FROM '+ENCAM+' WHERE codigo=$1) grupos,(SELECT count(*) FROM '+ESCOLHAS+' WHERE cheque_encaminha_cod=$1) itens,(SELECT count(*) FROM erp_operacional.pagamentos_v2 WHERE codigo=$2) pagamentos,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=$3) operacoes',[o.codigo,o.pagamento,o.reqPagamento]);
+ assert.ok(Object.values(v.rows[0]).every(x=>Number(x)===0));
+ return {...o,semPersistencia:true};
+}
 async function testarCheque(ref){
  const assert=require('node:assert/strict');
  const r=await transacao(async c=>{
@@ -687,4 +808,5 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque,encaminharCheques,testarEncaminhamentoCheque};
+
