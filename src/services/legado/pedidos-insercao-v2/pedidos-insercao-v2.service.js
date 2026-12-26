@@ -39,7 +39,7 @@ function normalizarInteiroPositivo(valor, nomeCampo) {
   return numero;
 }
 
-async function resolverItemDoLegado(itemEntrada, indice) {
+async function resolverItemDoLegado(itemEntrada, indice, buscarProduto=produtoService.buscar) {
   const produtoId = itemEntrada?.produto_id ?? itemEntrada?.produtoId;
 
   if (produtoId === undefined || produtoId === null || String(produtoId).trim() === '') {
@@ -58,7 +58,7 @@ async function resolverItemDoLegado(itemEntrada, indice) {
     };
   }
 
-  const produto = await produtoService.buscar(produtoId);
+  const produto = await buscarProduto(produtoId);
   const itemLegado = produto?.item_legado;
 
   if (!itemLegado) {
@@ -73,7 +73,7 @@ async function resolverItemDoLegado(itemEntrada, indice) {
   };
 }
 
-async function prepararPayloadLegado(payload = {}) {
+async function prepararPayloadLegado(payload = {}, buscarProduto=produtoService.buscar) {
   const itensEntrada = Array.isArray(payload?.itens) ? payload.itens : [];
 
   if (!itensEntrada.length) {
@@ -83,7 +83,7 @@ async function prepararPayloadLegado(payload = {}) {
   const itens = [];
 
   for (let i = 0; i < itensEntrada.length; i += 1) {
-    const itemResolvido = await resolverItemDoLegado(itensEntrada[i], i);
+    const itemResolvido = await resolverItemDoLegado(itensEntrada[i], i, buscarProduto);
 
     if (itemResolvido.quantidade <= 0) {
       throw new Error(`Item ${i + 1}: quantidade deve ser maior que zero.`);
@@ -215,21 +215,37 @@ async function inserirPedido(payload) {
   return data;
 }
 
-// Ativação somente após integração das leituras e do valor embutido.
-async function inserirPedidoPostgres(payload) {
-  let preparado;
-  try { preparado=await prepararPayloadLegado(payload); } catch(e){e.pedidoNaoGravado=true;throw e;}
-  const resultado=await require('../../pedidos/pedidos-escrita.service').inserir(preparado,{valorEmbutido:payload?.valorEmbutido??null});
+// A requisição, o pedido, os itens, o vínculo e o comprovante são gravados
+// no mesmo COMMIT. Não há nova consulta ao cadastro em um reenvio confirmado.
+async function prepararPayloadPostgres(c,payload){
+  try{
+    return await prepararPayloadLegado(payload,async id=>{
+      const n=Number(id);
+      if(!Number.isSafeInteger(n)||n<=0)throw new Error('Produto inválido.');
+      const r=await c.query('SELECT id,nome,item_legado FROM public.produtos WHERE id=$1 AND ativo=true FOR SHARE',[n]);
+      if(r.rowCount!==1)throw new Error('Produto ativo não encontrado.');
+      return r.rows[0];
+    });
+  }catch(e){if(!e.code)e.isValidation=true;throw e;}
+}
+function respostaPostgres(resultado){
   const pedido={...resultado.pedido,numero:String(resultado.pedido.numero).padStart(7,'0'),idMestre:resultado.pedido.saidaCompat,saida:resultado.pedido.saidaCompat,empresa:-1,pdv:0,valorEmbutido:resultado.valorEmbutido};
-  const carradaVinculada=resultado.carradaVinculada;
-  const resposta={success:true,pedido,carradaVinculada};
+  return {success:true,pedido,carradaVinculada:resultado.carradaVinculada,reutilizada:resultado.reutilizada===true};
+}
+async function inserirPedidoPostgres(payload) {
+  const resultado=await require('../../pedidos/pedidos-escrita.service').inserirComRequisicao(payload,prepararPayloadPostgres);
+  const resposta=respostaPostgres(resultado),{pedido,carradaVinculada}=resposta;
   if(payload?.aviso_whatsapp_carrada===true){
-    resposta.avisoWhatsappCarrada=carradaVinculada?.sucesso===true
-      ? await notificarEntradaCarrada({favorecido:preparado.favorecido,numeroPedido:pedido.numero,carrada:carradaVinculada})
+    resposta.avisoWhatsappCarrada=resultado.reutilizada
+      ? {status:'nao_enviado',motivo:'pedido_ja_gravado_aviso_nao_reenviado'}
+      : carradaVinculada?.sucesso===true
+      ? await notificarEntradaCarrada({favorecido:pedido.favorecido,numeroPedido:pedido.numero,carrada:carradaVinculada})
       : {status:'nao_enviado',motivo:'carrada_nao_vinculada'};
   }
   return resposta;
 }
-module.exports = {
-  inserirPedido
-};
+async function consultarPedidoPorRequisicao(payload){
+  const r=await require('../../pedidos/pedidos-escrita.service').consultarInsercao(payload);
+  return r?respostaPostgres(r):null;
+}
+module.exports = { inserirPedido, consultarPedidoPorRequisicao };
