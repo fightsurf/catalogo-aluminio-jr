@@ -186,7 +186,7 @@ app.use('/legado/pedidos-cliente', pedidosClienteViewRoutes);
 app.use('/api/legado/pedidos-insercao', pedidosInsercaoLegadoRoutes);
 app.use('/legado/pedidos-insercao', pedidosInsercaoLegadoViewRoutes);
 app.use('/api/legado/itens', itensLegadoRoutes);
-app.use('/legado/itens', itensLegadoViewRoutes);
+app.use('/legado/itens', requireAuth, itensLegadoViewRoutes);
 app.use('/api/legado/carradas', carradasLegadoRoutes);
 app.use('/api/legado/progresso-configuracoes', progressoNotificacoesConfigRoutes);
 app.use('/api/legado/carradas-progresso', carradasProgressoLegadoRoutes);
@@ -689,6 +689,9 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(()=>funcionariosEscrita.testarCiclo())
         .then(resultado=>console.log('[funcionarios-postgres-ciclo]',JSON.stringify(resultado)))
         .catch(err=>console.error('[funcionarios-postgres-ciclo] falhou',err.code||'ERRO',err.message));
+      auditoriaLeitura.then(()=>require('./src/services/legado/itens/itens.service').testarCicloPostgres())
+        .then(resultado=>console.log('[itens-preco-associacao-postgres]',JSON.stringify(resultado)))
+        .catch(err=>console.error('[itens-preco-associacao-postgres] falhou',err.code||'ERRO',err.message));
       // Os pedidos e vínculos são testados após a estrutura local, sem chamar a ponte Firebird.
       const testePedidos = mapaPedidos
         .then(() => auditoriaLeitura)
