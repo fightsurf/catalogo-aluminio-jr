@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createFixture } = require('./helpers/favorecidosPg.fixture');
-const { assertReadOnly } = require('../src/services/legado/postgres-leitura/dispatcher');
+
 
 test('encaminhamentos consultam fornecedor e cliente no PostgreSQL, com paginação e proteção de escrita', async t => {
   const fixture = await createFixture();
@@ -16,7 +16,7 @@ test('encaminhamentos consultam fornecedor e cliente no PostgreSQL, com paginaç
     '../../../controllers/legado/cheques/cheques.controller': { listarCheques() {} },
     '../../../services/legado/postgres-leitura/query': fixture.executor,
     '../../../services/legado/postgres-leitura/cadastros.service': fixture.loadService('cadastros'),
-    '../../../services/legado/legadoBridge.service': { post: async (url) => assertReadOnly('POST', url) },
+    '../../../services/pedidos/pagamentos-v2-escrita.service': { encaminharCheques: async () => assert.fail('escrita desabilitada') },
     '../../../middlewares/adminAuth.middleware': { requireAuth() {} }
   };
   const mod = { exports: {} };
@@ -28,7 +28,7 @@ test('encaminhamentos consultam fornecedor e cliente no PostgreSQL, com paginaç
   async function request(method, url, { params = {}, query = {}, body = {} } = {}) {
     const response = { statusCode: 200, body: null };
     const res = { status(code) { response.statusCode = code; return this; }, json(body) { response.body = body; return this; } };
-    await handlers.get(method + ' ' + url)({ params, query, body, is: () => true }, res);
+    await handlers.get(method + ' ' + url)({ params, query, body, is: () => true, get: () => undefined }, res);
     return response;
   }
   const suppliers = await request('get', '/encaminhamentos/fornecedores');
@@ -52,3 +52,4 @@ test('encaminhamentos consultam fornecedor e cliente no PostgreSQL, com paginaç
   assert.equal(blocked.statusCode, 409);
   assert.match(blocked.body.message, /suspensas/);
 });
+
