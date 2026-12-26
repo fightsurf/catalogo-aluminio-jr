@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PGlite } = require('@electric-sql/pglite');
 const { salvarNaTransacao, buscarVersoesDaCarrada } = require('../src/services/legado/carradas-progresso/volumes-v2.service');
+const expedicao=require('../src/services/legado/carradas-progresso/expedicao-v2.service');
 
 test('volumes, vinculo e fase sao atomicos com identidade historica exata', async t => {
   const db = new PGlite();
@@ -34,6 +35,27 @@ test('volumes, vinculo e fase sao atomicos com identidade historica exata', asyn
     {codigo:10,numero:'0001',saida:500,empresa:5,pdv:3,versao:p.versao},
     {codigo:11,numero:'0002',saida:700,empresa:-1,pdv:0,versao:p.versao}
   ]);
+  const e={...p,dataAnterior:'',dataExpedicao:'26/12/2026'};
+  for (const dataExpedicao of ['31/02/2026','2026-12-26',undefined]) await assert.rejects(()=>expedicao.salvarNaTransacao(db,{...e,dataExpedicao}),/inválida/);
+  await assert.rejects(()=>expedicao.salvarNaTransacao(db,{...e,dataAnterior:'25/12/2026'}),/mudou/);
+  await assert.rejects(()=>expedicao.salvarNaTransacao(db,{...e,empresa:9}),/inexistente/);
+  await db.exec('BEGIN');
+  const primeira=await expedicao.salvarNaTransacao(db,e);
+  assert.equal(primeira.alterado,true);
+  assert.equal(primeira.dataExpedicao,e.dataExpedicao);
+  await assert.rejects(()=>expedicao.salvarNaTransacao(db,e),/desatualizada/);
+  const novamente=await expedicao.salvarNaTransacao(db,{...e,versao:primeira.versao,dataAnterior:e.dataExpedicao});
+  assert.equal(novamente.alterado,false);
+  await assert.rejects(()=>salvarNaTransacao(db,{...p,versao:primeira.versao}),/expedido/);
+  const limpar=await expedicao.salvarNaTransacao(db,{...e,versao:primeira.versao,dataAnterior:e.dataExpedicao,dataExpedicao:''});
+  assert.equal(limpar.alterado,true);
+  assert.equal(limpar.dataExpedicao,'');
+  assert.deepEqual(await snapshot(),original);
+  await db.exec('ROLLBACK');
+  assert.equal((await db.query('SELECT campo01 FROM erp_operacional.pedidos_v2 WHERE numero_pedido=1')).rows[0].campo01,null);
+  await db.exec("UPDATE erp_operacional.pedidos_v2 SET campo01='REGISTRO HISTORICO' WHERE numero_pedido=1");
+  await assert.rejects(()=>expedicao.salvarNaTransacao(db,{...e,dataAnterior:'REGISTRO HISTORICO'}),/histórica fora do padrão/);
+  await db.exec('UPDATE erp_operacional.pedidos_v2 SET campo01=NULL WHERE numero_pedido=1');
   await db.exec('BEGIN');
   const calc=await salvarNaTransacao(db,{...p,quantidade:undefined,concluido:false,automatico:true});
   assert.equal(calc.quantidade,3);

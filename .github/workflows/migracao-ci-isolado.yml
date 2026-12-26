@@ -42,6 +42,7 @@ jobs:
       - name: Sintaxe e volumes V2
         run: |
           node --check src/services/legado/carradas-progresso/volumes-v2.service.js
+          node --check src/services/legado/carradas-progresso/expedicao-v2.service.js
           node --check tests/volumes-v2.test.js
           node --check tests/volumes-v2-http.test.js
           node --check src/controllers/legado/carradas-progresso/carradas-progresso.controller.js

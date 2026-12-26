@@ -18,7 +18,7 @@ router.get('/:codigo', controller.buscarMatriz);
 router.post('/:codigo/whatsapp/lote', controller.enviarWhatsappCarradaLote);
 router.post('/:codigo/pedidos/:numeroPedido/quantidade-volumes/calcular', requireAuth, mesmaOrigem, controller.calcularQuantidadeVolumesPedido);
 router.put('/:codigo/pedidos/:numeroPedido/quantidade-volumes', requireAuth, mesmaOrigem, controller.salvarQuantidadeVolumesManual);
-router.patch('/:codigo/pedidos/:numeroPedido/data-expedicao', controller.salvarDataExpedicao);
+router.patch('/:codigo/pedidos/:numeroPedido/data-expedicao', requireAuth, mesmaOrigem, controller.salvarDataExpedicao);
 router.patch('/:codigo/pedidos/:numeroPedido/fases/:faseCodigo', controller.salvarFaseBooleana);
 router.post('/:codigo/pedidos/:numeroPedido/nota-fiscal/enviar', controller.enviarNotaFiscalPedido);
 router.post('/:codigo/pedidos/:numeroPedido/producao/enviar', controller.enviarInicioProducaoPedido);

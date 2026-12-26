@@ -1004,6 +1004,15 @@ async function buscarMatriz(codigoCarradaParam) {
 
     return {
       numero: numeroPedido,
+      expedicaoIdentidade: (() => {
+        const rows=versoesVolumes.filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
+          v.saida===pedido.saida && v.empresa===pedido.empresa && v.pdv===pedido.pdv &&
+          [v.saida,v.empresa,v.pdv].every(Number.isInteger) && typeof v.versao==='string' && v.versao &&
+          limparTexto(v.data_expedicao)===limparTexto(pedido.dataExpedicao));
+        if(rows.length!==1 || pedidos.filter(p=>String(p.numero)===numeroPedido).length!==1)return null;
+        const {saida,empresa,pdv,versao,data_expedicao}=rows[0];
+        return {saida,empresa,pdv,versao,dataAnterior:limparTexto(data_expedicao)};
+      })(),
       volumesIdentidade: (() => {
         const rows=versoesVolumes.filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
           v.saida===pedido.saida && v.empresa===pedido.empresa && v.pdv===pedido.pdv &&
@@ -1455,49 +1464,50 @@ async function salvarQuantidadeVolumesManual(params) {
   return gravarVolumesV2({...params,automatico:false});
 }
 
-async function salvarDataExpedicao({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, dataExpedicao: dataExpedicaoParam, silencioso = false }) {
-  const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
-  const numeroPedido = normalizarNumeroPedido(numeroPedidoParam);
-  const dataExpedicao = normalizarDataExpedicao(dataExpedicaoParam);
-  const carrada = await carradasService.buscarResumoCarrada(codigoCarrada);
-
-  if (!carrada) {
-    throw criarErro('Carrada não encontrada.', 404);
+// Consulta da identidade também usada pela prévia do assistente. Não grava.
+async function buscarIdentidadeExpedicao({codigoCarrada,numeroPedido,saida}) {
+  const rows=await require('./volumes-v2.service').buscarVersoesDaCarrada(pool,parseCodigoCarrada(codigoCarrada));
+  const encontrados=rows.filter(v=>v.numero===normalizarNumeroPedido(numeroPedido));
+  if(encontrados.length!==1 || encontrados[0].saida!==saida)throw criarErro('Identidade de expedição ausente ou ambígua.',409);
+  const r=encontrados[0];
+  if(![r.saida,r.empresa,r.pdv].every(Number.isInteger)||typeof r.versao!=='string'||!r.versao)
+    throw criarErro('Identidade de expedição incompleta.',409);
+  return {saida:r.saida,empresa:r.empresa,pdv:r.pdv,versao:r.versao,dataAnterior:limparTexto(r.data_expedicao)};
+}
+async function salvarDataExpedicao({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, dataExpedicao: dataExpedicaoParam, silencioso = false, identidade }) {
+  const escritor=require('../carradas/carradas-escrita.service');
+  if(!escritor.habilitada()) throw criarErro('Escrita V2 de expedição ainda não liberada. Nenhuma alteração realizada.',409);
+  if(typeof dataExpedicaoParam!=='string')throw criarErro('Informe a data ou vazio para retirar a data.',400);
+  const codigoCarrada=parseCodigoCarrada(codigoCarradaParam);
+  const numeroPedido=normalizarNumeroPedido(numeroPedidoParam);
+  const dataExpedicao=normalizarDataExpedicao(dataExpedicaoParam);
+  if(!identidade || ![identidade.saida,identidade.empresa,identidade.pdv].every(Number.isInteger) ||
+    typeof identidade.versao!=='string'||!identidade.versao||typeof identidade.dataAnterior!=='string')
+    throw criarErro('Atualize a tela para confirmar identidade, versão e data anterior.',409);
+  await garantirTabelasModulo();
+  const carrada=await carradasService.buscarResumoCarrada(codigoCarrada);
+  if(!carrada)throw criarErro('Carrada não encontrada.',404);
+  const candidatos=(carrada.pedidos||[]).filter(p=>String(p.numero)===numeroPedido);
+  if(candidatos.length!==1)throw criarErro('Pedido inexistente ou ambíguo na carrada.',409);
+  const pedido=candidatos[0];
+  if(pedido.saida!==identidade.saida||pedido.empresa!==identidade.empresa||pedido.pdv!==identidade.pdv||
+    limparTexto(pedido.dataExpedicao)!==identidade.dataAnterior)
+    throw criarErro('Identidade ou data anterior divergente. Atualize a tela.',409);
+  const salvo=await escritor.salvarExpedicao({codigoCarrada,numeroPedido,saida:identidade.saida,empresa:identidade.empresa,
+    pdv:identidade.pdv,versao:identidade.versao,dataAnterior:identidade.dataAnterior,dataExpedicao});
+  let aviso=null;
+  if(salvo.alterado && salvo.dataExpedicao && !silencioso){
+    try {
+      const detalhePagamento=await buscarDetalhePagamentoDoPedido(pedido);
+      aviso=await enviarAvisoFaseConfigurado({faseCodigo:'DATA_EXPEDICAO',codigoCarrada,numeroPedido,carrada,pedido,detalhePagamento,extras:{data_expedicao:salvo.dataExpedicao}});
+    }catch(error){
+      aviso={notificacao:{success:false,error:'Data gravada; aviso não confirmado. Confira o histórico antes de reenviar.'}};
+    }
   }
-
-  const pedido = encontrarPedidoNaCarrada(carrada, numeroPedido);
-  const identificadores = obterIdentificadoresPedido(pedido, numeroPedido);
-
-  if (!identificadores.saida) {
-    throw criarErro('O pedido não possui identificador para salvar a data de expedição.', 400);
-  }
-
-  const response = await legadoBridgeService.put(
-    `/api/carradas/${encodeURIComponent(codigoCarrada)}/pedidos/${encodeURIComponent(numeroPedido)}/data-expedicao`,
-    { dataExpedicao: dataExpedicao || null }
-  );
-  const salvo = response?.dado || response?.data || {};
-  const dataSalva = limparTexto(salvo?.dataExpedicao || dataExpedicao);
-  let notificacao = null;
-
-  let audio = null;
-  if(dataSalva && !silencioso){
-    const detalhePagamento=await buscarDetalhePagamentoDoPedido(pedido);
-    const aviso=await enviarAvisoFaseConfigurado({faseCodigo:'DATA_EXPEDICAO',codigoCarrada,numeroPedido,
-      carrada,pedido,detalhePagamento,extras:{data_expedicao:dataSalva}});
-    notificacao=aviso.notificacao;
-    audio=aviso.audio;
-  }
-
-  await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
-
-  return {
-    numeroPedido,
-    concluido: Boolean(dataSalva),
-    dataExpedicao: dataSalva,
-    notificacao,
-    audio
-  };
+  try{await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);}
+  catch(error){console.error('[expedicao-v2] Falha no resumo após gravação:',error.code||'ERRO');}
+  return {numeroPedido,concluido:Boolean(salvo.dataExpedicao),dataExpedicao:salvo.dataExpedicao,versao:salvo.versao,
+    notificacao:aviso?.notificacao||null,audio:aviso?.audio||null};
 }
 
 async function salvarFaseBooleana({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, faseCodigo: faseCodigoParam, valor, silencioso, _sobTrava = false }) {
@@ -3421,6 +3431,7 @@ module.exports = {
   calcularQuantidadeVolumesPedido,
   salvarQuantidadeVolumesManual,
   salvarDataExpedicao,
+  buscarIdentidadeExpedicao,
   buscarHistoricoPosVenda,
   salvarFaseBooleana,
   enviarNotaFiscalPedido,

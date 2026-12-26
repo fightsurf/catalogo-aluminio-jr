@@ -68,6 +68,7 @@ async function salvarDataExpedicao(req, res) {
       codigoCarrada: req.params.codigo,
       numeroPedido: req.params.numeroPedido,
       dataExpedicao: req.body?.dataExpedicao,
+      identidade: req.body?.identidade,
       silencioso: req.body?.silencioso === true || req.body?.silencioso === 'true'
     });
 

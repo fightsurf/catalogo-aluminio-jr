@@ -68,6 +68,7 @@ function carregarServico(opcoes = {}) {
       buscarResumoCarrada: async codigo => { chamadas.push(['ler_carrada', codigo]); return structuredClone(estado.carrada); }
     },
     '../legado/carradas-progresso/carradas-progresso.service': {
+      buscarIdentidadeExpedicao: async ({saida})=>({saida,empresa:5,pdv:3,versao:estado.versaoExpedicao||'v1',dataAnterior:String(estado.carrada.pedidos[0].dataExpedicao??'').trim()}),
       salvarDataExpedicao: async payload => {
         assert.equal(estado.centralAtiva, 'progresso_producao', 'expedição deve preservar o contexto da Central usado pela tela Progresso');
         chamadas.push(['expedicao', structuredClone(payload)]);
@@ -231,13 +232,21 @@ test('expedição usa exatamente salvarDataExpedicao com silencioso false, sem e
   const r = await service.prepararExpedicao({ id_mestre: 102, data_expedicao: '2026-12-02' });
   const final = await service.executarExpedicao(r.payload, contexto);
   assert.deepEqual(efeitos(), [['expedicao', {
-    codigoCarrada: 1697, numeroPedido: '0020021', dataExpedicao: '02/12/2026', silencioso: false
+    codigoCarrada: 1697, numeroPedido: '0020021', dataExpedicao: '02/12/2026', silencioso: false, identidade:{saida:102,empresa:5,pdv:3,versao:'v1',dataAnterior:''}
   }]]);
   assert.equal(final.status, 'expedicao_registrada');
   assert.equal(final.entrega_whatsapp_confirmada, false);
   const indice = chamadas.findIndex(c => c[0] === 'expedicao');
   assert.ok(chamadas.slice(0, indice).some(c => c[0] === 'progresso'
     && c[1] === 'registrar_expedicao_e_aviso' && c[2] === 'iniciando'));
+});
+
+test('versão de expedição alterada depois da prévia bloqueia gravação', async()=>{
+  const {service,estado,contexto,efeitos}=carregarServico();
+  const r=await service.prepararExpedicao({id_mestre:102,data_expedicao:'2026-12-02'});
+  estado.versaoExpedicao='v2';
+  await assert.rejects(service.executarExpedicao(r.payload,contexto),/versão do pedido mudou/);
+  assert.equal(efeitos().length,0);
 });
 
 test('data de expedição alterada por outro operador invalida a prévia', async () => {
@@ -420,3 +429,4 @@ test('baixa para crédito bloqueia edição e cancelamento inclusive se surgir a
     }
   }
 });
+

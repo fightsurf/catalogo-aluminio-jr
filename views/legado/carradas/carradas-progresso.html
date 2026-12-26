@@ -5228,6 +5228,7 @@
       }
 
       if (pedido.volumesIdentidade && data?.versao) pedido.volumesIdentidade.versao=data.versao;
+      if (pedido.expedicaoIdentidade && data?.versao) pedido.expedicaoIdentidade.versao=data.versao;
       if(data?.notificacao?.success===false) window.alert(data.notificacao.error || 'Volumes gravados; aviso não confirmado.');
       pedido.fases = pedido.fases || {};
       const faseAtual = pedido.fases.QTDE_VOLUMES || {};
@@ -5431,6 +5432,11 @@
       }
 
       pedido.fases = pedido.fases || {};
+      if(pedido.expedicaoIdentidade && data?.versao) {
+        pedido.expedicaoIdentidade.versao=data.versao;
+        pedido.expedicaoIdentidade.dataAnterior=data.dataExpedicao||'';
+      }
+      if(pedido.volumesIdentidade && data?.versao) pedido.volumesIdentidade.versao=data.versao;
       pedido.fases.DATA_EXPEDICAO = {
         codigo: 'DATA_EXPEDICAO',
         tipo: 'expedicao',
@@ -5460,7 +5466,7 @@
       const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/data-expedicao`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataExpedicao, silencioso })
+        body: JSON.stringify({ dataExpedicao, silencioso, identidade: obterPedido(numeroPedido)?.expedicaoIdentidade })
       });
 
       aplicarDataExpedicaoNoEstado(numeroPedido, data);

@@ -232,7 +232,9 @@ async function carregarExpedicao(p, codigo) {
   const saida = encontrado.saida ?? encontrado.idMestre ?? encontrado.id_mestre;
   if (saida != null && Number(saida) !== Number(p.idMestre)) falhar('Os identificadores do pedido e da carrada não conferem.');
   if (!Object.prototype.hasOwnProperty.call(encontrado, 'dataExpedicao') || encontrado.dataExpedicao === undefined || encontrado.dataExpedicaoDisponivel === false) falhar('O legado não informou a data atual de expedição. Confira a tela Progresso.');
-  return { data_atual: texto(encontrado.dataExpedicao), carrada: { codigo, data: c.data, descricao: c.descricao } };
+  const identidade=await progresso.buscarIdentidadeExpedicao({codigoCarrada:codigo,numeroPedido:p.numero,saida:Number(p.idMestre)});
+  if(identidade.dataAnterior!==texto(encontrado.dataExpedicao))falhar('Data de expedição mudou durante a consulta. Prepare nova ação.');
+  return { data_atual: texto(encontrado.dataExpedicao), identidade, carrada: { codigo, data: c.data, descricao: c.descricao } };
 }
 async function prepararExpedicao(args = {}) {
   const p = await carregarPedido(args.id_mestre);
@@ -243,7 +245,7 @@ async function prepararExpedicao(args = {}) {
   const proposta = dataBR(args.data_expedicao);
   if (atual.data_atual === proposta) falhar('Essa data já está registrada. A mesma ação não será preparada para reenviar avisos.');
   return { payload: { id_mestre: p.idMestre, numero: p.numero, assinatura: assinatura(p),
-      carrada_codigo: codigo, data_atual: atual.data_atual, data_expedicao: proposta },
+      carrada_codigo: codigo, data_atual: atual.data_atual, data_expedicao: proposta, identidade: atual.identidade },
     resumo: { acao: 'expedicao_pedido', pedido: resumoPedido(p), carrada: atual.carrada,
       data_atual: atual.data_atual || null, data_proposta: proposta,
       aviso_whatsapp: 'A confirmação executa a ação completa da tela Progresso: registra a data e tenta enviar a notificação e o áudio automáticos conforme a configuração existente.',
@@ -253,10 +255,12 @@ async function executarExpedicao(payload, { registrarProgresso }) {
   const p = await revalidar(payload);
   const atual = await carregarExpedicao(p, payload.carrada_codigo);
   if (atual.data_atual !== payload.data_atual) falhar('A data de expedição mudou depois da prévia. Prepare uma nova ação.');
+  if(!payload.identidade || ['saida','empresa','pdv','versao','dataAnterior'].some(k=>payload.identidade[k]!==atual.identidade[k]))
+    falhar('A identidade ou versão do pedido mudou depois da prévia. Prepare uma nova ação.');
   await registrarProgresso({ etapa: 'registrar_expedicao_e_aviso', estado: 'iniciando' });
   const resultado = await controleWhatsapp.comFuncionalidade('progresso_producao', () => progresso.salvarDataExpedicao({
     codigoCarrada: payload.carrada_codigo, numeroPedido: payload.numero,
-    dataExpedicao: payload.data_expedicao, silencioso: false
+    dataExpedicao: payload.data_expedicao, silencioso: false, identidade: payload.identidade
   }));
   if (resultado?.dataExpedicao !== payload.data_expedicao || !resultado.concluido) throw new Error('Data de expedição não confirmada pelo legado.');
   const seguro = { numeroPedido: payload.numero, concluido: true, dataExpedicao: resultado.dataExpedicao,
@@ -384,3 +388,4 @@ async function executarLocalEntrega(payload, { registrarProgresso }) {
 
 module.exports = { buscarAgenciasRecebimento, consultarLocalEntrega, prepararLocalEntrega, executarLocalEntrega, prepararAlteracao, executarAlteracao, prepararCancelamento, executarCancelamento,
   prepararExpedicao, executarExpedicao };
+

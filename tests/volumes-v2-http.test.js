@@ -19,8 +19,8 @@ test('HTTP volumes: sessão, origem, flags, identidade, versão e aviso pós-com
     anteriores[k]=process.env[k];process.env[k]=v;
   }
   t.after(()=>{for(const [k,v] of Object.entries(anteriores)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
-  let ativa=false, chamadas=[], avisos=0, falharAviso=false, falharResumo=false, duplicado=false, versao='v1', confirmado=false;
-  const pedido={codigo:10,numero:'0001',saida:500,empresa:5,pdv:3,qtdeVolume:2,cliente:{nome:'Cliente isolado',favorecido:1,telefonePrincipal:'83999999999'}};
+  let ativa=false, chamadas=[], avisos=0, falharAviso=false, falharResumo=false, duplicado=false, versao='v1', confirmado=false, expedicoes=[];
+  const pedido={codigo:10,numero:'0001',saida:500,empresa:5,pdv:3,qtdeVolume:2,dataExpedicao:'',cliente:{nome:'Cliente isolado',favorecido:1,telefonePrincipal:'83999999999'}};
   const pool={query:async sql=>{
     if(sql.includes('to_regclass'))return {rows:[{fases:true,etiquetas_clientes:true,etiquetas_pedidos:true,local_entrega:true,notificacoes:true}]};
     if(/ALTER TABLE|CREATE INDEX/.test(sql))return {rows:[]};
@@ -43,6 +43,12 @@ test('HTTP volumes: sessão, origem, flags, identidade, versão e aviso pós-com
       confirmado=p.concluido;
       versao+='x';
       return {versao,quantidade:p.automatico?7:p.quantidade,concluido:p.concluido,confirmacaoNova,itens:[]};
+    },salvarExpedicao:async p=>{
+      expedicoes.push(p);
+      if(p.versao!==versao)throw Object.assign(Error('Versao desatualizada.'),{statusCode:409});
+      const alterado=pedido.dataExpedicao!==p.dataExpedicao;
+      if(alterado){pedido.dataExpedicao=p.dataExpedicao;versao+='x';}
+      return {versao,alterado,dataExpedicao:pedido.dataExpedicao};
     }}
   };
   const service=carregar('src/services/legado/carradas-progresso/carradas-progresso.service.js',deps);
@@ -78,4 +84,27 @@ test('HTTP volumes: sessão, origem, flags, identidade, versão e aviso pós-com
   falharAviso=true;falharResumo=true;
   const aposCommit=await req({body:{quantidade:7,identidade:{...identidade,versao:'v1xx'}}});
   assert.equal(aposCommit.status,200);assert.equal(aposCommit.json.data.notificacao.success,false);assert.equal(avisos,2);
+  falharAviso=false;
+  const exp=async(body,headers={cookie,origin:url})=>{
+    const r=await fetch(endpoint.replace('quantidade-volumes','data-expedicao'),{method:'PATCH',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
+    return {status:r.status,json:await r.json()};
+  };
+  const identExp={...identidade,versao:'v1xxx',dataAnterior:''};
+  const dados={dataExpedicao:'26/12/2026',silencioso:true,identidade:identExp};
+  assert.equal((await exp(dados,{})).status,401);
+  assert.equal((await exp(dados,{cookie,origin:'https://outro.example'})).status,403);
+  ativa=false; assert.equal((await exp(dados)).status,409); ativa=true;
+  assert.equal((await exp({dataExpedicao:'26/12/2026'})).status,409);
+  assert.equal((await exp({...dados,dataExpedicao:'31/02/2026'})).status,400);
+  assert.equal(expedicoes.length,0);
+  const primeira=await exp(dados);
+  assert.equal(primeira.status,200);assert.equal(avisos,2);
+  assert.equal((await exp(dados)).status,409);
+  const mesma=await exp({...dados,silencioso:false,identidade:{...identExp,versao:primeira.json.data.versao,dataAnterior:'26/12/2026'}});
+  assert.equal(mesma.status,200);assert.equal(avisos,2);
+  const corrigir=await exp({dataExpedicao:'25/12/2026',silencioso:false,identidade:{...identExp,versao:mesma.json.data.versao,dataAnterior:'26/12/2026'}});
+  assert.equal(corrigir.status,200);assert.equal(avisos,3);
+  const limpar=await exp({dataExpedicao:'',silencioso:false,identidade:{...identExp,versao:corrigir.json.data.versao,dataAnterior:'25/12/2026'}});
+  assert.equal(limpar.status,200);assert.equal(limpar.json.data.concluido,false);assert.equal(avisos,3);
+
 });

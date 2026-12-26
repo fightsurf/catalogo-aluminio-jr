@@ -13,7 +13,7 @@ async function buscarVersoesDaCarrada(c, codigoCarrada) {
     CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END AS saida,
     CASE WHEN m.numero_pedido IS NULL THEN -1 ELSE m.empresa_origem END AS empresa,
     CASE WHEN m.numero_pedido IS NULL THEN 0 ELSE m.pdv_origem END AS pdv,
-    h.dtmodificacao::text AS versao,v.qtde_volume,
+    h.dtmodificacao::text AS versao,v.qtde_volume,trim(h.campo01) AS data_expedicao,
     (SELECT count(*)::int FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND (f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END OR trim(f.numero_pedido)=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END))) AS fases,
     (SELECT bool_or(f.valor_boolean) FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND f.codigo_carrada=v.codigo_carrada AND f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END AND f.numero_pedido=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END)) AS fase
     FROM ${V} v JOIN ${H} h USING(numero_pedido) LEFT JOIN ${M} m USING(numero_pedido)
@@ -46,23 +46,31 @@ const fail = message => { throw Object.assign(new Error(message), {statusCode:40
 const inteiro = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
 const texto = n => String(n ?? '').trim();
 
+async function resolverPedidoNaTransacao(c, {codigoCarrada,numeroPedido,saida,empresa,pdv,versao}) {
+  if (![codigoCarrada,saida,empresa,pdv].every(inteiro) || codigoCarrada<=0 || typeof versao!=='string' || !versao || typeof numeroPedido!=='string' || !numeroPedido || numeroPedido!==numeroPedido.trim()) fail('Identidade ou versao invalidas.');
+  const r = await c.query('SELECT h.*, h.dtmodificacao::text AS versao, m.numero_pedido AS mapa, m.numero_original, m.saida_origem, m.empresa_origem, m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE ((m.numero_pedido IS NOT NULL AND m.saida_origem=$1 AND m.empresa_origem=$2 AND m.pdv_origem=$3) OR (m.numero_pedido IS NULL AND h.saida_compat=$1 AND $2=-1 AND $3=0)) FOR UPDATE OF h',[saida,empresa,pdv]);
+  if (r.rows.length !== 1) fail('Identidade de pedido inexistente ou ambigua.');
+  const h = r.rows[0];
+  if (texto(h.mapa == null ? h.numero : h.numero_original) !== numeroPedido) fail('Numero comercial divergente.');
+  if (h.versao !== versao) fail('Versao desatualizada. Atualize a tela.');
+  if (h.situacao !== 'N' || h.tipopadrao !== 1 || h.dataentregue != null || h.datacancelamento != null) fail('Pedido cancelado, entregue ou inativo.');
+  const links = (await c.query('SELECT * FROM '+V+' WHERE numero_pedido=$1 FOR UPDATE',[h.numero_pedido])).rows;
+  if (links.length !== 1 || links[0].codigo_carrada !== codigoCarrada || links[0].classificacao !== 'direto') fail('Vinculo unico direto obrigatorio.');
+  const v = links[0];
+  const raw = (await c.query('SELECT "SAIDA" AS saida,"EMPRESA" AS empresa,"PDV" AS pdv,"NUMERO" AS numero FROM '+O+' WHERE "CODIGO"=$1',[v.codigo])).rows;
+  if (raw.length > 1 || (raw.length && (h.mapa == null || raw[0].saida !== saida || raw[0].empresa !== empresa || raw[0].pdv !== pdv || texto(Buffer.from(raw[0].numero ?? []).toString('latin1')) !== numeroPedido))) fail('Identidade original do vinculo divergente.');
+  return {h,v};
+}
+
 // Somente dentro de transacao com as mesmas travas do escritor de carradas.
 // Nenhum aviso externo e nenhuma atualizacao do espelho de origem.
 async function salvarNaTransacao(c, p) {
   const {codigoCarrada, numeroPedido, saida, empresa, pdv, concluido, versao, automatico=false} = p;
   let quantidade=p.quantidade, itens=[];
   if (![codigoCarrada,saida,empresa,pdv].every(inteiro) || codigoCarrada <= 0 || (automatico !== false && automatico !== true) || (automatico ? concluido !== false : !inteiro(quantidade) || quantidade < 0) || typeof concluido !== 'boolean' || typeof versao !== 'string' || !versao || typeof numeroPedido !== 'string' || !numeroPedido || numeroPedido !== numeroPedido.trim()) fail('Identidade, versao ou volumes invalidos.');
-  const r = await c.query('SELECT h.*, h.dtmodificacao::text AS versao, m.numero_pedido AS mapa, m.numero_original, m.saida_origem, m.empresa_origem, m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE ((m.numero_pedido IS NOT NULL AND m.saida_origem=$1 AND m.empresa_origem=$2 AND m.pdv_origem=$3) OR (m.numero_pedido IS NULL AND h.saida_compat=$1 AND $2=-1 AND $3=0)) FOR UPDATE OF h',[saida,empresa,pdv]);
-  if (r.rows.length !== 1) fail('Identidade de pedido inexistente ou ambigua.');
-  const h = r.rows[0];
-  if (texto(h.mapa == null ? h.numero : h.numero_original) !== numeroPedido) fail('Numero comercial divergente.');
-  if (h.versao !== versao) fail('Versao desatualizada. Atualize a tela.');
-  if (h.situacao !== 'N' || h.tipopadrao !== 1 || h.dataentregue != null || h.datacancelamento != null || texto(h.campo01)) fail('Pedido cancelado, entregue ou expedido.');
-  const links = (await c.query('SELECT * FROM '+V+' WHERE numero_pedido=$1 FOR UPDATE',[h.numero_pedido])).rows;
-  if (links.length !== 1 || links[0].codigo_carrada !== codigoCarrada || links[0].classificacao !== 'direto' || links[0].entrega != null || texto(links[0].obs_entrega)) fail('Vinculo unico direto e sem entrega obrigatorio.');
-  const v = links[0];
-  const raw = (await c.query('SELECT "SAIDA" AS saida,"EMPRESA" AS empresa,"PDV" AS pdv,"NUMERO" AS numero FROM '+O+' WHERE "CODIGO"=$1',[v.codigo])).rows;
-  if (raw.length > 1 || (raw.length && (h.mapa == null || raw[0].saida !== saida || raw[0].empresa !== empresa || raw[0].pdv !== pdv || texto(Buffer.from(raw[0].numero ?? []).toString('latin1')) !== numeroPedido))) fail('Identidade original do vinculo divergente.');
+  const {h,v}=await resolverPedidoNaTransacao(c,p);
+  if(texto(h.campo01)) fail('Pedido cancelado, entregue ou expedido.');
+  if(v.entrega!=null || texto(v.obs_entrega)) fail('Vinculo unico direto e sem entrega obrigatorio.');
   const fases = (await c.query("SELECT * FROM "+F+" WHERE fase_codigo='QTDE_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) FOR UPDATE",[saida,numeroPedido])).rows;
   if (fases.length > 1 || fases.some(f=>f.codigo_carrada!==codigoCarrada || f.saida!==saida || f.numero_pedido!==numeroPedido)) fail('Fase de volumes ambigua ou em outra carrada.');
   const etiquetas = (await c.query('SELECT 1 FROM '+E+' WHERE (saida=$1 OR trim(numero_pedido)=$2) AND (confirmado_boolean IS TRUE OR enviado_em IS NOT NULL) LIMIT 1',[saida,numeroPedido])).rows;
@@ -77,5 +85,5 @@ async function salvarNaTransacao(c, p) {
   await c.query("INSERT INTO "+F+" (codigo_carrada,numero_pedido,saida,fase_codigo,valor_boolean) VALUES ($1,$2,$3,'QTDE_VOLUMES',$4) ON CONFLICT (codigo_carrada,numero_pedido,fase_codigo) DO UPDATE SET valor_boolean=EXCLUDED.valor_boolean,updated_at=now()",[codigoCarrada,numeroPedido,saida,concluido]);
   return {alterado:true,versao:atualizado.versao,quantidade,concluido,confirmacaoNova:concluido && anterior?.valor_boolean!==true,itens};
 }
-module.exports = {salvarNaTransacao,buscarVersoesDaCarrada};
+module.exports = {salvarNaTransacao,buscarVersoesDaCarrada,resolverPedidoNaTransacao};
 
