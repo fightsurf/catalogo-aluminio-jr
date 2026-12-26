@@ -1,68 +1,192 @@
 'use strict';
-const pool = require('../../../../db/connection');
-const fs = require('node:fs');
-const path = require('node:path');
-const p = String.fromCharCode(36);
-const C = 'erp_operacional.carradas_operacionais';
-const V = 'erp_operacional.carradas_pedidos_operacionais';
-let ready;
-function preparar(){
- if(!ready) ready=(async()=>{const c=await pool.connect();try{await c.query(fs.readFileSync(path.resolve(__dirname,'../../../../db/sql/carradas_operacionais.sql'),'utf8'));}catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}})().catch(e=>{ready=null;throw e;});
- return ready;
-}
-function validarId(v){const n=Number(v);if(!Number.isInteger(n)||n<=0)throw new Error('Código inválido.');return n;}
-async function transacao(fn){await preparar();const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(78219403)');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}}
-async function vincular(c,codigo,numero){
- const n=String(numero??'').trim();if(!n)throw new Error('Número do pedido obrigatório.');
- const exists=await c.query('SELECT codigo_carrada FROM '+V+' WHERE trim(numero)='+p+'1',[n]);
- if(exists.rows.length){if(exists.rows.length===1&&exists.rows[0].codigo_carrada===codigo)return;throw new Error('Pedido já vinculado a uma carrada.');}
- const s=await c.query('SELECT "EMPRESA" AS empresa,"SAIDA" AS saida,"PDV" AS pdv,convert_from("NUMERO",\'LATIN1\') AS numero FROM fbw_9d6c6c740c584d28."SAIDAS" WHERE trim(convert_from("NUMERO",\'LATIN1\'))='+p+'1 AND COALESCE(trim(convert_from("SITUACAO",\'LATIN1\')),\'\')<>\'C\' AND "TIPOPADRAO"=1',[n]);
- if(s.rows.length!==1)throw new Error('Pedido inexistente ou ambíguo.');
- const r=s.rows[0];
- await c.query('INSERT INTO '+V+' (codigo,numero,codigo_carrada,empresa,saida,pdv,qtde_volume) SELECT COALESCE(max(codigo),0)+1,'+[1,2,3,4,5].map(i=>p+i).join(',')+',0 FROM '+V,[r.numero,codigo,r.empresa,r.saida,r.pdv]);
-}
-async function salvar(codigo,payload){
- const data=String(payload.data??'');const descricao=String(payload.descricao??'').trim();
- if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!descricao)throw new Error('Data e descrição obrigatórias.');
- return transacao(async c=>{
- let id=codigo==null?null:validarId(codigo);
- if(id===null){id=(await c.query('INSERT INTO '+C+' (codigo,data,motorista,analisado) SELECT COALESCE(max(codigo),0)+1,'+p+'1::date,'+p+"2,'N' FROM "+C+' RETURNING codigo',[data,descricao])).rows[0].codigo;}
- else{const r=await c.query('UPDATE '+C+' SET data='+p+'1::date,motorista='+p+'2 WHERE codigo='+p+'3',[data,descricao,id]);if(!r.rowCount)throw new Error('Carrada não encontrada.');}
- if(Array.isArray(payload.pedidos)){
- const numeros=[...new Set(payload.pedidos.map(x=>String(x.numero??'').trim()))];if(numeros.some(x=>!x))throw new Error('Pedido inválido.');
- // A lista enviada pela edição representa os vínculos desejados.
- await c.query('DELETE FROM '+V+' WHERE codigo_carrada='+p+'1 AND NOT (COALESCE(trim(numero),\'\') = ANY('+p+'2::text[]))',[id,numeros]);
- for(const n of numeros)await vincular(c,id,n);
- }
- return id;
- });
-}
-async function exigirCarrada(c,id){
- const r=await c.query('SELECT codigo FROM '+C+' WHERE codigo='+p+'1 FOR UPDATE',[id]);
- if(!r.rowCount)throw new Error('Carrada não encontrada.');
-}
-async function adicionar(codigo,payload){
- const id=validarId(codigo);
- return transacao(async c=>{await exigirCarrada(c,id);await vincular(c,id,payload.numero);return id;});
-}
-async function mover(origem,destino,numero){
- const a=validarId(origem),b=validarId(destino),n=String(numero??'').trim();
- if(a===b||!n)throw new Error('Destino ou pedido inválido.');
- return transacao(async c=>{
- await exigirCarrada(c,a);await exigirCarrada(c,b);
- const rows=await c.query('SELECT codigo,codigo_carrada FROM '+V+' WHERE trim(numero)='+p+'1 FOR UPDATE',[n]);
- if(rows.rowCount!==1||rows.rows[0].codigo_carrada!==a)throw new Error('Vínculo inexistente ou ambíguo.');
- await c.query('UPDATE '+V+' SET codigo_carrada='+p+'1 WHERE codigo='+p+'2',[b,rows.rows[0].codigo]);
- return {origem:a,destino:b,numero:n};
- });
-}
-async function remover(codigo,numero){
- const id=validarId(codigo),n=String(numero??'').trim();if(!n)throw new Error('Pedido inválido.');
- return transacao(async c=>{await exigirCarrada(c,id);const r=await c.query('DELETE FROM '+V+' WHERE codigo_carrada='+p+'1 AND trim(numero)='+p+'2 RETURNING codigo',[id,n]);if(r.rowCount!==1)throw new Error('Vínculo inexistente ou ambíguo.');return id;});
-}
-async function excluir(codigo){
- const id=validarId(codigo);
- return transacao(async c=>{await exigirCarrada(c,id);await c.query('DELETE FROM '+V+' WHERE codigo_carrada='+p+'1',[id]);await c.query('DELETE FROM '+C+' WHERE codigo='+p+'1',[id]);return id;});
-}
-module.exports={preparar,salvar,adicionar,mover,remover,excluir};
 
+// As operações comerciais usam somente as tabelas V2. A cópia de origem é
+// consultada para conferir identidade, nunca é alterada.
+const pool = require('../../../../db/connection');
+const cabecalho = require('./carradas-v2-cabecalho.service');
+const pedidos = require('../../pedidos/pedidos-escrita.service');
+const C = 'erp_operacional.carradas_v2';
+const V = 'erp_operacional.carradas_pedidos_v2';
+const H = 'erp_operacional.pedidos_v2';
+const M = 'erp_operacional.mapa_numero_pedido';
+const O = 'fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS"';
+const dependencias = [
+  'carradas_pedidos_etiquetas_volumes',
+  'carradas_pedidos_fases',
+  'carradas_pedidos_fases_notificacoes',
+  'carradas_pedidos_local_entrega'
+];
+
+function conflito(message) {
+  return Object.assign(new Error(message), {statusCode:409});
+}
+function habilitada() {
+  return ['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA'].every(k => process.env[k] === '1');
+}
+function exigirFlags() {
+  if (!habilitada()) throw conflito('Escrita V2 de carradas ainda não liberada. Nenhuma alteração realizada.');
+}
+function validarId(valor) {
+  const id = Number(valor);
+  if (!Number.isInteger(id) || id <= 0 || id > 2147483647) throw conflito('Código de carrada inválido.');
+  return id;
+}
+function numero(valor) {
+  const n = String(valor ?? '').trim();
+  if (!n || n.length > 50 || /[\x00-\x1f\x7f]/.test(n)) throw conflito('Número de pedido inválido.');
+  return n;
+}
+async function preparar() {
+  exigirFlags();
+  await cabecalho.preparar();
+  await pedidos.prepararSequenciaVinculos();
+}
+async function transacao(fn, {testeReversao=false}={}) {
+  exigirFlags();
+  await preparar();
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query("SET LOCAL lock_timeout = '5s'");
+    await c.query("SET LOCAL statement_timeout = '30s'");
+    // Mesma ordem dos escritores de pedidos e financeiro.
+    await c.query('SELECT pg_advisory_xact_lock(78219404)');
+    await c.query('SELECT pg_advisory_xact_lock(78219406)');
+    await c.query('SELECT pg_advisory_xact_lock(78219403)');
+    const r = await c.query("SELECT to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL OR to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL AS paralelo");
+    if (r.rows[0].paralelo) throw conflito('Origem paralela detectada: requer auditoria.');
+    await c.query('LOCK TABLE '+C+' IN SHARE ROW EXCLUSIVE MODE');
+    await c.query('LOCK TABLE '+V+' IN SHARE ROW EXCLUSIVE MODE');
+    await c.query('LOCK TABLE public.carradas_status_resumo IN SHARE ROW EXCLUSIVE MODE');
+    await c.query('LOCK TABLE public.semana_carradas IN SHARE ROW EXCLUSIVE MODE');
+    for (const t of dependencias) await c.query('LOCK TABLE public.'+t+' IN SHARE ROW EXCLUSIVE MODE');
+    const result = await fn(c);
+    await c.query(testeReversao?'ROLLBACK':'COMMIT');
+    return result;
+  } catch (e) {
+    await c.query('ROLLBACK').catch(()=>{});
+    throw e;
+  } finally { c.release(); }
+}
+async function carrada(c,id,{destino=false}={}) {
+  const r=await c.query('SELECT codigo,data::date::text AS dia,requisicao_id FROM '+C+' WHERE codigo=$1 FOR UPDATE',[id]);
+  if(r.rows.length!==1) throw conflito('Carrada inexistente.');
+  if(destino){
+    const b=await c.query('SELECT vendas_bloqueadas FROM public.carradas_status_resumo WHERE codigo_carrada=$1',[id]);
+    if(b.rows.some(x=>x.vendas_bloqueadas===true)) throw conflito('Carrada de destino bloqueada para vendas.');
+  }
+  return r.rows[0];
+}
+async function pedido(c,n) {
+  const r=await c.query('SELECT h.numero_pedido,h.numero,h.situacao,h.tipopadrao,h.dataentregue,h.datacancelamento,h.campo01,h.volumes,h.saida_compat,m.numero_pedido AS mapa,m.numero_original,m.saida_origem,m.empresa_origem,m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE trim(h.numero)=$1 OR trim(m.numero_original)=$1 FOR UPDATE OF h',[n]);
+  if(r.rows.length!==1)throw conflito('Pedido inexistente ou número comercial ambíguo.');
+  const p=r.rows[0];
+  if(p.situacao!=='N'||p.tipopadrao!==1||p.dataentregue!=null||p.datacancelamento!=null||String(p.campo01??'').trim())throw conflito('Pedido cancelado, entregue, expedido ou não comercial.');
+  if(p.mapa!=null){
+    if(p.saida_origem==null||p.empresa_origem==null||p.pdv_origem==null||String(p.numero_original).trim()!==n)throw conflito('Identidade histórica incompleta ou divergente.');
+  }else if(p.saida_compat==null||String(p.numero??'').trim()!==n)throw conflito('Identidade nativa incompleta.');
+  return p;
+}
+async function links(c,p) {
+  const r=await c.query('SELECT * FROM '+V+' WHERE numero_pedido=$1 FOR UPDATE',[p.numero_pedido]);
+  if(r.rows.length>1)throw conflito('Pedido possui mais de um vínculo de carrada.');
+  return r.rows[0]??null;
+}
+async function conferirLink(c,p,v,n){
+  if(v.classificacao!=='direto'||v.entrega!=null||String(v.obs_entrega??'').trim())throw conflito('Vínculo reconciliado, em revisão ou com informação de entrega.');
+  const raw=await c.query('SELECT "SAIDA" AS saida,"EMPRESA" AS empresa,"PDV" AS pdv,"NUMERO" AS numero FROM '+O+' WHERE "CODIGO"=$1',[v.codigo]);
+  if(raw.rows.length){
+    const s=raw.rows[0];
+    if(p.mapa==null||s.saida!==p.saida_origem||s.empresa!==p.empresa_origem||s.pdv!==p.pdv_origem||Buffer.from(s.numero??[]).toString('latin1').trim()!==n)throw conflito('Identidade original do vínculo divergente.');
+  }
+  return raw.rows.length>0;
+}
+async function exigirSemDependencias(c,p,n,a,b=a){
+  // Se a operação transportar dados de produção, deve existir regra explícita
+  // para cada fase/etiqueta. Até lá, não deixa informação órfã em outra carrada.
+  for(const t of dependencias){
+    const temSaida=t!=='carradas_pedidos_fases_notificacoes';
+    const r=await c.query('SELECT 1 FROM public.'+t+' WHERE codigo_carrada=ANY($1::int[]) AND (trim(numero_pedido)=$2'+(temSaida?' OR saida=$3':'')+') LIMIT 1',temSaida?[[a,b],n,p.saida_origem??p.saida_compat]:[[a,b],n]);
+    if(r.rows.length)throw conflito('Pedido possui registros de produção, etiqueta, entrega ou notificação; transferência exige revisão.');
+  }
+}
+async function atualizarVersao(c,p){
+  await c.query("UPDATE "+H+" SET dtmodificacao=greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond') WHERE numero_pedido=$1",[p.numero_pedido]);
+}
+async function vincular(c,id,n){
+  const p=await pedido(c,n);
+  const atual=await links(c,p);
+  if(atual){
+    await conferirLink(c,p,atual,n);
+    if(atual.codigo_carrada!==id)throw conflito('Pedido já está vinculado a outra carrada.');
+    return false;
+  }
+  // Se havia vínculo histórico que não aparece na V2, não reconstrua por aproximação.
+  if(p.mapa!=null){
+    const raw=await c.query('SELECT 1 FROM '+O+' WHERE "EMPRESA"=$1 AND "SAIDA"=$2 AND "PDV"=$3 LIMIT 1',[p.empresa_origem,p.saida_origem,p.pdv_origem]);
+    if(raw.rows.length)throw conflito('Vínculo histórico ausente na V2; requer auditoria.');
+  }
+  await exigirSemDependencias(c,p,n,id);
+  const volumes=Number(p.volumes??0);
+  if(!Number.isInteger(volumes)||volumes<0||volumes>2147483647)throw conflito('Volumes inválidos.');
+  const max=Number((await c.query('SELECT GREATEST(COALESCE((SELECT max(codigo) FROM '+V+'),0),COALESCE((SELECT max("CODIGO") FROM '+O+'),0)) AS limite')).rows[0].limite);
+  const codigo=Number((await c.query("SELECT nextval('erp_operacional.carradas_pedidos_v2_codigo_seq') AS codigo")).rows[0].codigo);
+  if(!Number.isSafeInteger(codigo)||codigo<=max||codigo>2147483647)throw conflito('Sequência de vínculos atrás dos registros existentes.');
+  await c.query('INSERT INTO '+V+' (codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES ($1,$2,$3,$4,$5)',[codigo,id,p.numero_pedido,volumes,'direto']);
+  await atualizarVersao(c,p);
+  return true;
+}
+async function adicionar(codigo,payload,opts){
+  const id=validarId(codigo),n=numero(payload?.numero);
+  return transacao(async c=>{await carrada(c,id,{destino:true});await vincular(c,id,n);return id;},opts);
+}
+async function mover(origem,destino,valor,opts){
+  const a=validarId(origem),b=validarId(destino),n=numero(valor);
+  if(a===b)throw conflito('Selecione uma carrada diferente da atual.');
+  return transacao(async c=>{
+    await carrada(c,a);await carrada(c,b,{destino:true});
+    const p=await pedido(c,n);const v=await links(c,p);
+    if(!v||v.codigo_carrada!==a)throw conflito('Vínculo inexistente ou não pertence à carrada de origem.');
+    await conferirLink(c,p,v,n);
+    await exigirSemDependencias(c,p,n,a,b);
+    await c.query('UPDATE '+V+' SET codigo_carrada=$1 WHERE codigo=$2',[b,v.codigo]);
+    await atualizarVersao(c,p);
+    return {origem:a,destino:b,numero:n};
+  },opts);
+}
+async function salvar(codigo,payload,opts){
+  exigirFlags();
+  if(codigo==null)throw conflito('Crie novas carradas pelo módulo de Semanas.');
+  const id=validarId(codigo),data=String(payload?.data??''),descricao=String(payload?.descricao??'').trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isFinite(Date.parse(data+'T00:00:00Z'))||new Date(data+'T00:00:00Z').toISOString().slice(0,10)!==data||data.startsWith('0000')||!descricao||/[\x00-\x1f\x7f]/.test(descricao)||Buffer.from(descricao,'latin1').toString('latin1')!==descricao)throw conflito('Data ou descrição inválida.');
+  if(payload.pedidos!==undefined&&!Array.isArray(payload.pedidos))throw conflito('Lista de pedidos inválida.');
+  const desejados=payload.pedidos?.map(x=>numero(x?.numero));
+  if(desejados&&new Set(desejados).size!==desejados.length)throw conflito('Pedido repetido na lista.');
+  return transacao(async c=>{
+    const h=await carrada(c,id);
+    if(h.dia!==data){
+      const semana=await c.query('SELECT 1 FROM public.semana_carradas WHERE codigo_carrada=$1',[id]);
+      const vinculos=await c.query('SELECT 1 FROM '+V+' WHERE codigo_carrada=$1 LIMIT 1',[id]);
+      if(semana.rows.length||vinculos.rows.length||h.requisicao_id)throw conflito('Não altere a data de uma carrada vinculada a semana ou pedidos.');
+    }
+    if(desejados){
+      const atuais=await c.query('SELECT COALESCE(m.numero_original,h.numero) AS numero FROM '+V+' v LEFT JOIN '+H+' h USING(numero_pedido) LEFT JOIN '+M+' m USING(numero_pedido) WHERE v.codigo_carrada=$1',[id]);
+      const ns=atuais.rows.map(x=>numero(x.numero));
+      if(new Set(ns).size!==ns.length||ns.some(n=>!desejados.includes(n)))throw conflito('A lista contém remoção ou divergência; use a transferência individual para preservar o histórico.');
+      const novos=desejados.filter(n=>!ns.includes(n));
+      if(novos.length)await carrada(c,id,{destino:true});
+      for(const n of novos)await vincular(c,id,n);
+    }
+    await c.query('UPDATE '+C+' SET data=CASE WHEN data::date=$1::date THEN data ELSE $1::date END,motorista=$2 WHERE codigo=$3',[data,Buffer.from(descricao,'latin1'),id]);
+    return id;
+  },opts);
+}
+async function remover(){
+  exigirFlags();
+  throw conflito('Remoção definitiva de vínculo ainda não liberada; utilize transferência entre carradas.');
+}
+async function excluir(){
+  exigirFlags();
+  throw conflito('Exclusão definitiva de carrada ainda não liberada; preserva vínculos e recibos de criação.');
+}
+module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada};
