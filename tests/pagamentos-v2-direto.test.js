@@ -63,6 +63,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const orf=await require('../src/services/legado/postgres-leitura/cheques.service').listarCheques({codigo:102,pago:'N'},tx);
  assert.equal(orf.length,1);assert.equal(orf[0].cliente,'');assert.equal(orf[0].numeroPedido,'');assert.equal(orf[0].disponivelEncaminhamento,false);
  const ce=await svc.testarEncaminhamentoCheque(ref);assert.ok(ce.encaminhado&&ce.statusC&&ce.duplicidadeBloqueada&&ce.semPersistencia);
+ const cm=await svc.testarMovimentosCheque(ref);assert.ok(cm.estornoIntegral&&cm.liquidacaoC&&cm.liquidacaoN&&cm.estornoAposLiquidacaoBloqueado&&cm.semPersistencia);
  const ch=await svc.testarCheque(ref);assert.ok(ch.consultaControle&&ch.pagoN&&ch.semPersistencia);
  const rb=await svc.testarBaixaCredito(ref);assert.ok(rb.saldoConfirmado&&rb.baixaIdempotente&&rb.semPersistencia);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,0);
@@ -228,9 +229,36 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(enq+'/'+enc.codigo,'GET',null,auth);assert.equal(res.status,200);const encdet=(await res.json()).dados;assert.equal(encdet[0].codigo,cnp.codigo);assert.equal(encdet[0].cliente,'CLIENTE TESTE');
  res=await req(enq,'POST',{...en,requisicaoId:uuid()},auth);assert.equal(res.status,409);
  assert.equal((await query('SELECT pago FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cnp.codigo])).rows[0].pago,'C');
+ const estUrl=enq+'/'+enc.codigo+'/estornar',est={encaminhamentoId:en.requisicaoId,quantidadeEsperada:1,valorEsperado:'1,25',motivo:'TESTE MOTIVO',confirmarEstorno:true,requisicaoId:uuid()};
+ assert.equal((await req(estUrl,'POST',est)).status,401);
+ assert.equal((await req(estUrl,'POST',est,{cookie,origin:'https://outro.site'})).status,403);
+ process.env.PAGAMENTOS_V2_ESCRITA='0';assert.equal((await req(estUrl,'POST',est,auth)).status,409);process.env.PAGAMENTOS_V2_ESCRITA='1';
+ res=await req(estUrl,'POST',{...est,quantidadeEsperada:2},auth);assert.equal(res.status,409);
+ await query("INSERT INTO public.cliente_credito_lancamentos(origem_tipo,origem_id,tipo) VALUES('GEORGE_VENDAS_PGTO',$1,'AJUSTE_DEBITO')",[String(cnp.codigo)]);
+ res=await req(estUrl,'POST',est,auth);assert.equal(res.status,409);
+ assert.equal((await query('SELECT pago FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cnp.codigo])).rows[0].pago,'C');
+ await query("DELETE FROM public.cliente_credito_lancamentos WHERE origem_tipo='GEORGE_VENDAS_PGTO' AND origem_id=$1",[String(cnp.codigo)]);
+ res=await req(estUrl,'POST',est,auth);assert.equal(res.status,201);const er=(await res.json()).dados;assert.equal(er.acao,'estornar_encaminhamento');assert.equal(er.requisicaoId,est.requisicaoId);
+ res=await req(estUrl,'POST',est,auth);assert.equal(res.status,200);assert.equal((await res.json()).dados.reutilizada,true);
+ res=await req(estUrl,'POST',{...est,motivo:'outro'},auth);assert.equal(res.status,409);
+ res=await req(enq,'GET',null,auth);assert.equal(res.status,200);assert.ok((await res.json()).dados.some(g=>Number(g.id)===enc.codigo&&g.estornadoEm&&g.total===1.25&&g.count===1));
+ res=await req(enq+'/'+enc.codigo,'GET',null,auth);assert.equal(res.status,200);const estDetalhe=await res.json();assert.equal(estDetalhe.estornado,true);assert.equal(estDetalhe.dados[0].codigo,cnp.codigo);assert.equal(estDetalhe.dados[0].cliente,'CLIENTE TESTE');
+ const depois=(await query('SELECT pago,versao_operacao FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cnp.codigo])).rows[0];assert.equal(depois.pago,'N');assert.notEqual(depois.versao_operacao,cnp.versaoOperacao);
+ const reenc={...en,requisicaoId:uuid(),cheques:[{...en.cheques[0],versaoOperacao:depois.versao_operacao}]};
+ res=await req(enq,'POST',reenc,auth);assert.equal(res.status,201);const enc2=(await res.json()).dados;
+ res=await req(enq+'/'+enc2.codigo,'GET',null,auth);assert.equal(res.status,200);const atualCheque=(await res.json()).dados[0];assert.equal(atualCheque.pago,'C');
+ const liqUrl='/api/legado/cheques/'+cnp.codigo+'/liquidar',liq={requisicaoId:uuid(),versaoOperacao:atualCheque.versaoOperacao,valorEsperado:'1,25',situacaoEsperada:'C',dataPgto:'2026-12-25',observacao:'TESTE',confirmarLiquidacao:true};
+ assert.equal((await req(liqUrl,'POST',liq)).status,401);
+ assert.equal((await req(liqUrl,'POST',liq,{cookie,origin:'https://outro.site'})).status,403);
+ res=await req(liqUrl,'POST',{...liq,dataPgto:'2026-12-24'},auth);assert.equal(res.status,409);
+ res=await req(liqUrl,'POST',liq,auth);assert.equal(res.status,201);const lr=(await res.json()).dados;assert.equal(lr.pago,'S');assert.equal(lr.dataPgto,'2026-12-25');
+ res=await req(liqUrl,'POST',liq,auth);assert.equal(res.status,200);
+ res=await req(enq+'/'+enc2.codigo+'/estornar','POST',{...est,requisicaoId:uuid(),encaminhamentoId:reenc.requisicaoId},auth);assert.equal(res.status,409);
+ res=await req(enq+'/'+enc2.codigo,'GET',null,auth);assert.equal(res.status,200);assert.equal((await res.json()).dados[0].pago,'S');
  // Fixture teardown for independent later balance tests, not a production reversal path.
- await query('DELETE FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE cheque_encaminha_cod=$1',[enc.codigo]);
- await query('DELETE FROM erp_operacional.cheques_encaminhamentos_v2 WHERE codigo=$1',[enc.codigo]);
+ await query('DELETE FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE cheque_encaminha_cod=ANY($1::int[])',[[enc.codigo,enc2.codigo]]);
+ await query('DELETE FROM erp_operacional.cheques_encaminhamentos_v2 WHERE codigo=ANY($1::int[])',[[enc.codigo,enc2.codigo]]);
+ await query('DELETE FROM erp_operacional.pagamentos_v2_operacoes WHERE requisicao_id=ANY($1::uuid[])',[[est.requisicaoId,liq.requisicaoId]]);
  await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cnp.codigo]);
  // Verify group cannot be partially removed, and the original receipt survives reversal.
  const grupo=await svc.buscarDistribuicoesPorCodigos(rd.aplicacoes.map(x=>x.codigo));assert.equal(grupo.size,2);assert.equal(grupo.get(rd.aplicacoes[0].codigo).id,ds.requisicaoId);
@@ -268,4 +296,5 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  process.env.PAGAMENTOS_V2_ESCRITA='0';
  res=await req(path+'/baixa-credito','POST',baixa,auth);assert.equal(res.status,409);assert.equal((await res.json()).codigoErro,'PAGAMENTOS_V2_DESABILITADO');
 });
+
 
