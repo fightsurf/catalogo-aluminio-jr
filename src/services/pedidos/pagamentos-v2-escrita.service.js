@@ -271,6 +271,78 @@ async function testarBaixaCredito(ref){
  assert.ok(Object.values(x.rows[0]).every(n=>Number(n)===0));
  return {...r.pagamento,semPersistencia:true};
 }
+// Distribuição à vista: os pedidos e a ordem confirmada são parte do recibo.
+// Não gera excedente nem crédito. Nenhum lançamento parcial sobrevive à falha.
+function normalizarDistribuicao(p){
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['favorecido','valor','dataPgto','observacao','pedidos','requisicaoId'].includes(k)))throw erroDireto('Campos não integrados para distribuição direta.');
+ if(!uuid.test(p.requisicaoId||''))throw erroDireto('Identificador UUID obrigatório.');
+ const favorecido=inteiroExato(p.favorecido,'cliente',{positivo:true}),valor=centavosExatos(p.valor),dataPgto=String(p.dataPgto??''),observacao=String(p.observacao??'');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dataPgto)||!Number.isFinite(Date.parse(dataPgto+'T00:00:00Z'))||new Date(dataPgto+'T00:00:00Z').toISOString().slice(0,10)!==dataPgto)throw erroDireto('Data de pagamento inválida.');
+ if(observacao.length>4000)throw erroDireto('Observação muito extensa.');
+ if(!Array.isArray(p.pedidos)||p.pedidos.length<1||p.pedidos.length>100)throw erroDireto('Informe de 1 a 100 pedidos.');
+ const pedidos=p.pedidos.map(x=>{
+  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>!['empresa','saida','pdv','saldoEsperado'].includes(k)))throw erroDireto('Referência de pedido inválida.');
+  return {empresa:inteiroExato(x.empresa??-1,'empresa'),saida:inteiroExato(x.saida,'saída',{positivo:true}),pdv:inteiroExato(x.pdv??0,'PDV'),saldoEsperado:centavosExatos(x.saldoEsperado)};
+ });
+ if(new Set(pedidos.map(x=>[x.empresa,x.saida,x.pdv].join(':'))).size!==pedidos.length)throw erroDireto('Pedido repetido na distribuição.');
+ const d={favorecido,valor,dataPgto,observacao,pedidos};
+ return {d,id:p.requisicaoId.toLowerCase(),hash:crypto.createHash('sha256').update(JSON.stringify(['distribuicao-direta-v1',d])).digest('hex')};
+}
+async function distribuirNaTransacao(c,payload){
+ const {d,id,hash}=normalizarDistribuicao(payload);
+ const anterior=await c.query('SELECT hash,recibo FROM '+OPERACOES+' WHERE requisicao_id=$1::uuid',[id]);
+ if(anterior.rowCount){
+  if(anterior.rows[0].hash!==hash)throw erroDireto('Identificador de requisição já utilizado com outros dados.',409,'REQUISICAO_CONFLITANTE');
+  return {recibo:anterior.rows[0].recibo,reutilizada:true};
+ }
+ await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+ const plano=[],vistos=new Set();let restante=d.valor,nome=null;
+ for(const ref of d.pedidos){
+  const h=await resolverPedido(c,ref);
+  if(h.favorecido!==d.favorecido||vistos.has(h.numero_pedido))throw erroDireto('Pedido pertence a outro cliente ou foi repetido.',409);
+  vistos.add(h.numero_pedido);
+  const saldo=await conferirSaldo(c,ref,h),aberto=saldo.total-saldo.lancado;
+  if(aberto<=0||aberto!==ref.saldoEsperado)throw erroDireto('Saldo dos pedidos mudou. Releia e confirme a distribuição novamente.',409);
+  const aplicar=Math.min(restante,aberto);restante-=aplicar;
+  nome??=saldo.detalhe.pedido.cliente?.nome||null;
+  if(aplicar>0)plano.push({ref,h,aplicar,antes:saldo.lancado,aberto});
+ }
+ if(restante!==0||!plano.length)throw erroDireto('Valor recebido supera o saldo selecionado.',409);
+ const aplicacoes=[];
+ for(const {ref,h,aplicar,antes,aberto} of plano){
+  // Pagamentos de distribuição não recebem versão editável individual:
+  // a reversão futura deverá tratar o grupo inteiro e seu recibo.
+  const pg=await inserirNaTransacao(c,{numero_pedido:h.numero_pedido,condicao:'V',valor:(aplicar/100).toFixed(2),dataPgto:d.dataPgto,observacao:d.observacao});
+  const conferir=await conferirSaldo(c,ref,h);
+  if(conferir.lancado!==antes+aplicar)throw Error('Saldo divergente após distribuição.');
+  aplicacoes.push({empresa:ref.empresa,saida:ref.saida,pdv:ref.pdv,numero:h.numero,codigoCarrada:conferir.detalhe.pedido.carradaAtual?.codigo??null,codigo:pg.codigo,valorAplicado:aplicar/100,saldoAntes:aberto/100,saldoApos:(aberto-aplicar)/100});
+ }
+ const recibo={requisicaoId:id,acao:'distribuir',codigo:aplicacoes[0].codigo,numeroPedido:null,cliente:{favorecido:d.favorecido,nome},valorRecebido:d.valor/100,dataPgto:d.dataPgto,observacao:d.observacao,aplicacoes};
+ await guardarRecibo(c,id,hash,recibo);
+ return {recibo,reutilizada:false};
+}
+async function distribuirDireto(payload,opcoes={}){
+ const r=await transacao(c=>distribuirNaTransacao(c,payload),opcoes);
+ return r.pagamento;
+}
+async function testarDistribuicao(refs){
+ const assert=require('node:assert/strict');
+ const r=await transacao(async c=>{
+  await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+  const hs=[];for(const ref of refs){const h=await resolverPedido(c,ref),saldo=await conferirSaldo(c,ref,h);hs.push({h,aberto:saldo.total-saldo.lancado});}
+  assert.equal(hs[0].h.favorecido,hs[1].h.favorecido);assert.ok(hs.every(x=>x.aberto>1));
+  const p={favorecido:hs[0].h.favorecido,valor:((hs[0].aberto+1)/100).toFixed(2),dataPgto:'2026-12-25',observacao:'TESTE_REVERSAO_DISTRIBUICAO',pedidos:refs.map((ref,i)=>({...ref,saldoEsperado:(hs[i].aberto/100).toFixed(2)})),requisicaoId:crypto.randomUUID()};
+  await assert.rejects(()=>distribuirNaTransacao(c,{...p,pedidos:[p.pedidos[0],{...p.pedidos[1],saldoEsperado:((hs[1].aberto-1)/100).toFixed(2)}]}),/Saldo dos pedidos mudou/);
+  const a=await distribuirNaTransacao(c,p),b=await distribuirNaTransacao(c,p);
+  assert.equal(b.reutilizada,true);assert.deepEqual(a.recibo,b.recibo);
+  assert.equal(a.recibo.aplicacoes.length,2);assert.equal(a.recibo.aplicacoes[0].saldoApos,0);assert.equal(a.recibo.aplicacoes[1].valorAplicado,0.01);
+  await assert.rejects(()=>distribuirNaTransacao(c,{...p,observacao:'diferente'}),/já utilizado/);
+  return {id:p.requisicaoId,codigos:a.recibo.aplicacoes.map(x=>x.codigo),distribuicaoIdempotente:true,saldoConferido:true,ordemPreservada:true};
+ },{testeReversao:true});
+ const x=await pool.query('SELECT (SELECT count(*) FROM erp_operacional.pagamentos_v2 WHERE codigo=ANY($1::int[])) pagamentos,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=$2::uuid) operacoes',[r.pagamento.codigos,r.pagamento.id]);
+ assert.ok(Object.values(x.rows[0]).every(n=>Number(n)===0));
+ return {...r.pagamento,semPersistencia:true};
+}
 async function testarFluxoDireto(ref){
  const assert=require('node:assert/strict');
  const base={...ref,condicao:'V',valor:'10,00',dataPgto:'2026-12-25',observacao:'TESTE_REVERSAO_DIRETO',requisicaoId:crypto.randomUUID()};
@@ -334,4 +406,4 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao};
