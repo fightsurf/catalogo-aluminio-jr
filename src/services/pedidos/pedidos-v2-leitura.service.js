@@ -35,11 +35,16 @@ async function consultarItensLegadoNaTransacao(c,idMestre){
  if(mapa.rowCount+nativo.rowCount!==1)return null;
  const historico=mapa.rowCount===1;
  const n=(historico?mapa:nativo).rows[0].numero_pedido;
- const dados=await consultarNaTransacao(c,n);
- if(!dados)return null;
- const itens=historico?(await c.query('SELECT v.*,COALESCE(m.saidaitem_origem,v.saidaitem_compat) AS saida_item,CASE WHEN m.linha_origem IS NULL THEN v.sequencia ELSE m.sequencia_original END AS sequencia_exibida FROM erp_operacional.pedidos_itens_v2 v LEFT JOIN erp_operacional.mapa_itens_pedido m ON m.numero_pedido=v.numero_pedido AND m.sequencia_nova=v.sequencia WHERE v.numero_pedido=$1 ORDER BY v.sequencia',[n])).rows:dados.itens.map(i=>({...i,saida_item:i.saidaitem_compat,sequencia_exibida:i.sequencia}));
- if(itens.length!==dados.itens.length||itens.some(i=>i.saida_item==null))return null;
- return {numero_pedido:n,itens:itens.map(i=>({saidaItem:i.saida_item,sequencia:i.sequencia_exibida,item:i.item,descricao:String(i.descricao||'').trim(),quantidade:Number(i.quantidade),preco:Number(i.preco),subtotal:Number(i.subtotalitem)})),carradas:dados.carradas};
+ // A leitura de itens nao precisa carregar pagamentos, valor embutido
+ // nem repetir a lista de itens para verificar a identidade.
+ const pedido=await c.query('SELECT 1 FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1',[n]);
+ if(!pedido.rowCount)return null;
+ const itens=historico?(await c.query('SELECT v.*,COALESCE(m.saidaitem_origem,v.saidaitem_compat) AS saida_item,CASE WHEN m.linha_origem IS NULL THEN v.sequencia ELSE m.sequencia_original END AS sequencia_exibida FROM erp_operacional.pedidos_itens_v2 v LEFT JOIN erp_operacional.mapa_itens_pedido m ON m.numero_pedido=v.numero_pedido AND m.sequencia_nova=v.sequencia WHERE v.numero_pedido=$1 ORDER BY v.sequencia',[n])).rows:(await c.query('SELECT *,saidaitem_compat AS saida_item,sequencia AS sequencia_exibida FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1 ORDER BY sequencia',[n])).rows;
+ // (numero_pedido,sequencia) e PK dos itens. Um JOIN que duplica
+ // a sequencia sinaliza mapa ambiguo e deve falhar, como antes.
+ if(new Set(itens.map(i=>i.sequencia)).size!==itens.length||itens.some(i=>i.saida_item==null))return null;
+ const carradas=await c.query('SELECT v.*,c.data AS data_carrada,c.motorista AS motorista_carrada FROM erp_operacional.carradas_pedidos_v2 v JOIN erp_operacional.carradas_v2 c ON c.codigo=v.codigo_carrada WHERE v.numero_pedido=$1 ORDER BY v.codigo',[n]);
+ return {numero_pedido:n,itens:itens.map(i=>({saidaItem:i.saida_item,sequencia:i.sequencia_exibida,item:i.item,descricao:String(i.descricao||'').trim(),quantidade:Number(i.quantidade),preco:Number(i.preco),subtotal:Number(i.subtotalitem)})),carradas:carradas.rows};
 }
 async function consultarItensLegado(idMestre){
  return leitura(c=>consultarItensLegadoNaTransacao(c,idMestre));
