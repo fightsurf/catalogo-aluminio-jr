@@ -132,3 +132,36 @@ test('extrato exibe movimentações recentes primeiro sem alterar o saldo histó
   assert.equal(extrato.resumo.totalDebito, 150);
   assert.equal(extrato.resumo.totalCredito, 30);
 });
+
+test('pagamento no extrato confirma excedente e reenvia exatamente a requisição pendente',async t=>{
+  const {JSDOM}=require('jsdom'),crypto=require('node:crypto');
+  const html=fs.readFileSync(path.resolve(__dirname,'../views/legado/clientes-creditos/clientes-creditos-extrato.html'),'utf8');
+  const dom=new JSDOM(html,{url:'https://teste.local/legado/clientes-creditos/extrato?favorecido=123',runScripts:'outside-only'}),w=dom.window,d=w.document;
+  t.after(()=>w.close());Object.defineProperty(w.crypto,'randomUUID',{value:crypto.randomUUID});
+  const version=crypto.randomUUID(),writes=[];let confirms=0,saldo=5,failed=false;
+  w.confirm=()=>{confirms++;return true;};
+  const reply=data=>({ok:true,json:async()=>({success:true,data})});
+  w.fetch=async(url,opt={})=>{
+    if(opt.method==='POST'||opt.method==='PUT'){
+      const p=JSON.parse(opt.body);writes.push({url,body:p,method:opt.method});
+      if(!failed){failed=true;throw Error('timeout simulado');}
+      saldo=5-Number(p.valor);
+      return reply({requisicaoId:p.requisicaoId,codigo:27000,lancamento:{id:91,favorecido:123,valor_credito:Number(p.valor)}});
+    }
+    return reply({clienteNome:'Cliente Teste',escritaHabilitada:true,resumo:{saldo,totalDebito:5,totalCredito:5-saldo},lancamentos:[{id:17,tipo:'PAGAMENTO_CLIENTE',valor_credito:4,editavel:false,data_lancamento:'2026-12-25'},...(saldo<5?[{id:91,tipo:'PAGAMENTO_CLIENTE',valor_credito:5-saldo,editavel:true,versao_operacao:version,data_lancamento:'2026-12-25'}]:[])]});
+  };
+  w.eval(fs.readFileSync(path.resolve(__dirname,'../public/js/pedido-requisicao.js'),'utf8'));
+  w.eval([...d.querySelectorAll('script')].find(x=>!x.src).textContent);
+  const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,10));}throw Error('Estado da tela não confirmado');};
+  await wait(()=>!d.querySelector('#formPagamento button[type=submit]').disabled);
+  assert.equal(d.querySelector('[data-id="17"]'),null);
+  d.querySelector('#valor').value='6,00';d.querySelector('#formPagamento').dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));
+  await wait(()=>writes.length===1&&!d.querySelector('#btnConferirCredito').disabled&&!d.querySelector('#btnConferirCredito').hidden);
+  assert.equal(confirms,1);assert.equal(writes[0].body.saldoEsperado,'5.00');assert.equal(writes[0].body.autorizarExcedente,true);
+  d.querySelector('#btnConferirCredito').click();await wait(()=>writes.length===2&&d.querySelector('#btnConferirCredito').hidden);
+  assert.deepEqual(writes[0],writes[1]);assert.equal(w.sessionStorage.getItem('ajr.credito.cliente.pendente'),null);
+  await wait(()=>d.querySelector('[data-id="91"]'));d.querySelector('[data-id="91"]').click();
+  d.querySelector('#valorEdicao').value='7,00';d.querySelector('#formEdicao').dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));
+  await wait(()=>writes.length===3&&d.querySelector('#btnConferirCredito').hidden);
+  assert.equal(writes[2].method,'PUT');assert.equal(writes[2].body.versaoOperacao,version);assert.equal(writes[2].body.saldoEsperado,'-1.00');
+});
