@@ -704,6 +704,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(resultado => console.log('[pedidos-v2-mutacoes]', JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloInsercaoIdempotente({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]}))
         .then(resultado => console.log('[pedidos-v2-insercao-idempotente]', JSON.stringify(resultado)))
+        .then(() => require('./src/services/legado/carradas/carradas-v2-cabecalho.service').testarCicloSemana())
+        .then(resultado => console.log('[carradas-v2-semana-ciclo]', JSON.stringify(resultado)))
         .catch(err => console.error('[pedidos-v2-ciclo-carradas/mutacoes] falhou', err.code || 'ERRO', err.message));
       // Os testes de pedidos e pagamentos usam os mesmos locks e pedidos de referência.
       // Executá-los em sequência evita falso negativo por timeout de lock entre os testes.
