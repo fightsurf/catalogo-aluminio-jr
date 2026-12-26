@@ -71,7 +71,7 @@ async function criar(payload, {testeReversao = false} = {}) {
 
 // Intervalo explícito: não calcula a próxima semana depois de uma resposta perdida.
 // A rota/UI ainda deve fornecer o intervalo confirmado pelo operador.
-async function criarSemana(payload, {testeReversao = false} = {}) {
+async function criarSemana(payload, {testeReversao = false, proximaSemHistorico = null} = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
       Object.keys(payload).some(k => !['dataInicial','dataFinal','descricao','dias','requisicaoId'].includes(k)) ||
       !Array.isArray(payload.dias) || payload.dias.length !== 7) {
@@ -103,6 +103,16 @@ async function criarSemana(payload, {testeReversao = false} = {}) {
     if (anterior.rows.length) {
       if (anterior.rows[0].requisicao_hash !== hash || !anterior.rows[0].requisicao_resultado) throw new Error('Requisição reutilizada com dados diferentes ou recibo indisponível.');
       return {...anterior.rows[0].requisicao_resultado,reutilizada:true};
+    }
+    if (proximaSemHistorico !== null) {
+      const ultima = (await c.query('SELECT data_final::text AS fim FROM public.semanas ORDER BY data_final DESC,id DESC LIMIT 1')).rows[0];
+      let esperada = proximaSemHistorico;
+      if (ultima) {
+        const ultimoDia = new Date(ultima.fim+'T00:00:00Z');
+        if (!Number.isFinite(ultimoDia.getTime()) || ultimoDia.getUTCDay() !== 0) throw new Error('Última semana não termina em domingo.');
+        esperada = new Date(ultimoDia.getTime()+86400000).toISOString().slice(0,10);
+      }
+      if (inicio !== esperada) throw new Error('Próxima semana mudou; confira o intervalo antes de criar.');
     }
     const conflito = await c.query('SELECT id FROM public.semanas WHERE data_inicial <= $2::date AND data_final >= $1::date',[inicio,fim]);
     if (conflito.rows.length) throw new Error('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
