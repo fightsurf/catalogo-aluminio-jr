@@ -111,19 +111,19 @@ async function distribuirPagamento(req, res) {
 
     const aplicacoes = Array.isArray(data?.aplicacoes) ? data.aplicacoes : [];
     for (const aplicacao of aplicacoes) {
-      await atualizarStatusCarradaSemQuebrar(null, {
+      await atualizarStatusCarradaSemQuebrar(aplicacao.codigoCarrada?{pedido:{carradaAtual:{codigo:aplicacao.codigoCarrada}}}:null, {
         empresa: aplicacao.empresa,
         saida: aplicacao.saida,
         pdv: aplicacao.pdv
       });
     }
 
-    return res.status(201).json({ success: true, data });
+    return res.status(data?.reutilizada?200:201).json({ success: true, data });
   } catch (error) {
     return res.status(error.statusCode || 500).json({
       success: false,
       message: 'Erro ao distribuir pagamento entre pedidos.',
-      error: error.message
+      error: error.message, codigoErro:error.code, pagamentoNaoGravado:error.pagamentoNaoGravado===true
     });
   }
 }
