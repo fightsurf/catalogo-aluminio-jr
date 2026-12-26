@@ -228,7 +228,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   };
   legado=require(legacyPath);router=require(routePath);routerInsercao=require(insercaoPath);
  }finally{Module._load=antigoLoad;}
- const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',CARRADAS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'0',PEDIDOS_V2_EDICAO_POSTGRES:'0'};
+ const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',CARRADAS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'0',PEDIDOS_V2_EDICAO_POSTGRES:'0',PEDIDOS_V2_OPERACOES_POSTGRES:'0',PEDIDOS_V2_COPIA_LEITURA:'0'};
  const ambiente=Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
  Object.assign(process.env,vars);
  t.after(()=>{for(const [k,v] of Object.entries(ambiente)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
@@ -414,20 +414,37 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
   await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',{versao:trocado.versao,favorecidoAtual:257437,novoFavorecido:257436}),/dependências/);
   const flagCopia=process.env.PEDIDOS_V2_COPIA_LEITURA;
+  const escopoAnterior={PEDIDOS_V2_ESCRITA:process.env.PEDIDOS_V2_ESCRITA,PEDIDOS_V2_MUTACOES:process.env.PEDIDOS_V2_MUTACOES,CARRADAS_V2_ESCRITA:process.env.CARRADAS_V2_ESCRITA,PEDIDOS_V2_OPERACOES_POSTGRES:process.env.PEDIDOS_V2_OPERACOES_POSTGRES};
   try{
-   process.env.PEDIDOS_V2_COPIA_LEITURA='1';
+   Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'0',PEDIDOS_V2_MUTACOES:'0',CARRADAS_V2_ESCRITA:'0',PEDIDOS_V2_OPERACOES_POSTGRES:'1',PEDIDOS_V2_COPIA_LEITURA:'1'});
+   // A origem expedida/com pagamentos pode ser copiada, mas não cancelada.
    await query("UPDATE erp_operacional.pedidos_v2 SET campo01='26/12/2026' WHERE numero_pedido=30000");
    const origem=await leitor.consultarVersaoCopia(10001);
    assert.match(origem,/^copia-v2:/);
-   const cp={versao:origem,carrada_codigo:1718,requisicaoId:require('node:crypto').randomUUID()};
-   const cop=await service.mutarComDetalhe(10001,'copiar',cp);
-   assert.equal(cop.detalhe.cliente.favorecido,257437);
-   assert.equal(cop.detalhe.totalPago,0);assert.equal(cop.detalhe.dataExpedicao,null);assert.equal(cop.detalhe.volumes,0);
+   const cp={versao:origem,codigoCarrada:1718,requisicaoId:require('node:crypto').randomUUID()};
+   const histPath='/api/legado/pedidos/10001';
+   res=await req(histPath+'/copiar','POST',cp);
+   assert.equal(res.status,401);
+   res=await req(histPath+'/copiar','POST',cp,{cookie,origin:'https://outro.dominio'});
+   assert.equal(res.status,403);
+   res=await req(histPath+'/copiar','POST',cp,auth);
+   assert.equal(res.status,200);
+   const cop=(await res.json()).data;
+   assert.equal(cop.pedidoNovo.cliente.favorecido,257437);
+   assert.equal(cop.pedidoNovo.totalPago,0);assert.equal(cop.pedidoNovo.dataExpedicao,null);assert.equal(cop.pedidoNovo.volumes,0);
+   assert.equal(cop.pedidoNovo.carradaAtual.codigo,1718); // mesma carrada é válida
    assert.equal(Number((await query('SELECT valor FROM erp_operacional.pagamentos_v2 WHERE codigo=100')).rows[0].valor),10);
-   const re=await service.mutarComDetalhe(10001,'copiar',cp);assert.equal(re.reutilizada,true);assert.equal(re.detalhe.idMestre,cop.detalhe.idMestre);
-   await assert.rejects(()=>service.mutarComDetalhe(10001,'copiar',{...cp,requisicaoId:require('node:crypto').randomUUID(),versao:'desatualizada'}),/desatualizada/);
+   res=await req(histPath+'/copiar','POST',cp,auth);assert.equal(res.status,200);
+   const re=(await res.json()).data;assert.equal(re.reutilizada,true);assert.equal(re.pedidoNovo.idMestre,cop.pedidoNovo.idMestre);
+   res=await req(histPath+'/copiar','POST',{...cp,requisicaoId:require('node:crypto').randomUUID(),versao:'desatualizada'},auth);assert.equal(res.status,400);
+   res=await req(histPath+'/cancelar','POST',{versao:trocado.versao,motivo:'NÃO CANCELAR'},auth);assert.equal(res.status,400);
    await query("UPDATE erp_operacional.pedidos_v2 SET campo01=NULL WHERE numero_pedido=30000");
-  }finally{if(flagCopia===undefined)delete process.env.PEDIDOS_V2_COPIA_LEITURA;else process.env.PEDIDOS_V2_COPIA_LEITURA=flagCopia;}
+   // O endpoint de itens devolve o token que o modal de cópia efetivamente utiliza.
+   res=await req(histPath+'/itens');assert.equal(res.status,200);
+   assert.match((await res.json()).data.versaoCopia,/^copia-v2:/);
+   // Nenhum pedido geral pode ser inserido só por causa da nova flag.
+   res=await req('/api/legado/pedidos-insercao-v2','POST',{...insercao,requisicaoId:require('node:crypto').randomUUID()},auth);assert.equal(res.status,409);
+  }finally{Object.assign(process.env,escopoAnterior);if(flagCopia===undefined)delete process.env.PEDIDOS_V2_COPIA_LEITURA;else process.env.PEDIDOS_V2_COPIA_LEITURA=flagCopia;}
   await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=100');
   await query('INSERT INTO public.carradas_pedidos_fases VALUES ($1,$2)',['0030000',10001]);
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
@@ -437,8 +454,16 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   const cancelar=await service.mutarComDetalhe(10001,'cancelar',{versao:antesCancelamento.versao,motivo:'TESTE'},{testeReversao:true});
   assert.equal(cancelar.detalhe.situacao,'C');assert.equal(cancelar.detalhe.idMestre,10001);assert.equal(cancelar.detalhe.motivoCancelamento,'TESTE');
   assert.deepEqual(await leitor.consultarDetalheEditavel(10001),antesCancelamento);
-  const cancelado=await service.mutarComDetalhe(10001,'cancelar',{versao:antesCancelamento.versao,motivo:'TESTE'});
-  assert.equal(cancelado.detalhe.situacao,'C');assert.equal(Number((await query('SELECT count(*) AS n FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=10001')).rows[0].n),1);
+  Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'0',PEDIDOS_V2_MUTACOES:'0',CARRADAS_V2_ESCRITA:'0',PEDIDOS_V2_OPERACOES_POSTGRES:'1'});
+  let cancelado;
+  try{
+   const histPath='/api/legado/pedidos/10001';
+   res=await req(histPath+'/cancelar','POST',{versao:antesCancelamento.versao,motivo:'TESTE'});assert.equal(res.status,401);
+   res=await req(histPath+'/cancelar','POST',{versao:'ANTIGA',motivo:'NÃO'},auth);assert.equal(res.status,400);
+   res=await req(histPath+'/cancelar','POST',{versao:antesCancelamento.versao,motivo:'TESTE'},auth);assert.equal(res.status,200);
+   cancelado=(await res.json()).data;
+  }finally{Object.assign(process.env,escopoAnterior);}
+  assert.equal(cancelado.situacao,'C');assert.equal(Number((await query('SELECT count(*) AS n FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=10001')).rows[0].n),1);
   assert.equal(await leitor.consultarDetalheEditavel(10001),null);
   await assert.rejects(()=>service.cancelar(10001,{versao:cancelado.versao,motivo:'REPETIR'}),/cancelado/);
  }finally{if(flagHist===undefined)delete process.env.PEDIDOS_V2_HISTORICO_EDICAO;else process.env.PEDIDOS_V2_HISTORICO_EDICAO=flagHist;}

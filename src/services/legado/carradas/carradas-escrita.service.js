@@ -23,6 +23,11 @@ function conflito(message) {
 function habilitada() {
   return ['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA'].every(k => process.env[k] === '1');
 }
+// Apenas mover pedidos entre carradas (por número ou ID).
+// Não habilita criação, edição do cabeçalho, volumes ou expedição.
+function transferenciaHabilitada() {
+  return habilitada() || (process.env.PEDIDOS_V2_PROJECAO==='1' && process.env.PEDIDOS_V2_OPERACOES_POSTGRES==='1');
+}
 function exigirFlags() {
   if (!habilitada()) throw conflito('Escrita V2 de carradas ainda não liberada. Nenhuma alteração realizada.');
 }
@@ -41,9 +46,13 @@ async function preparar() {
   await cabecalho.preparar();
   await pedidos.prepararSequenciaVinculos();
 }
-async function transacao(fn, {testeReversao=false}={}) {
-  exigirFlags();
-  await preparar();
+async function transacao(fn, {testeReversao=false}={}, transferencia=false) {
+  if (transferencia) {
+    if (!transferenciaHabilitada()) throw conflito('Escrita V2 de carradas ainda não liberada. Nenhuma alteração realizada.');
+  } else exigirFlags();
+  // A infraestrutura V2 já foi auditada e preparada antes da liberação
+  // específica. Não executar DDL ao transferir um pedido em produção.
+  if (habilitada()) await preparar();
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
@@ -152,7 +161,7 @@ async function mover(origem,destino,valor,opts){
     await c.query('UPDATE '+V+' SET codigo_carrada=$1 WHERE codigo=$2',[b,v.codigo]);
     await atualizarVersao(c,p);
     return {origem:a,destino:b,numero:n};
-  },opts);
+  },opts,true);
 }
 function dtoCarrada(h){
   return h?{codigo:h.codigo,data:h.data,descricao:Buffer.from(h.motorista??[]).toString('latin1').trim()}:null;
@@ -163,6 +172,7 @@ async function alterarPorSaida(idMestre,codigoDestino,opts){
   const chave=String(idMestre??'').trim(),id=Number(chave);
   if(!/^-?\d+$/.test(chave)||!Number.isSafeInteger(id)||id<-2147483648||id>2147483647)throw conflito('Identificador técnico do pedido inválido.');
   const destino=codigoDestino==null?null:validarId(codigoDestino);
+  if(destino===null && transferenciaHabilitada() && !habilitada())throw conflito('Informe a carrada de destino. A retirada definitiva de vínculo não está liberada.');
   return transacao(async c=>{
     const r=await c.query('SELECT h.numero_pedido,COALESCE(m.numero_original,h.numero) AS numero FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE m.saida_origem=$1 OR h.saida_compat=$1 FOR UPDATE OF h',[id]);
     if(r.rows.length!==1)throw conflito('Identificador de pedido inexistente ou ambíguo.');
@@ -186,7 +196,7 @@ async function alterarPorSaida(idMestre,codigoDestino,opts){
     }
     const versao=await atualizarVersao(c,p);
     return {numero:n,carradaAnterior:dtoCarrada(anterior),carradaAtual:dtoCarrada(atual),alterada:true,versao};
-  },opts);
+  },opts,true);
 }
 async function salvar(codigo,payload,opts){
   exigirFlags();
@@ -241,5 +251,5 @@ async function salvarExpedicao(p,opts){
     return require('../carradas-progresso/expedicao-v2.service').salvarNaTransacao(c,{...p,codigoCarrada:id});
   },opts);
 }
-module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada,alterarPorSaida,salvarVolumes,salvarExpedicao};
+module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada,transferenciaHabilitada,alterarPorSaida,salvarVolumes,salvarExpedicao};
 

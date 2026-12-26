@@ -2623,7 +2623,7 @@
 
         setMensagem(mensagens.join(' '));
       } catch (error) {
-        setMensagem(pedidoCarregado?.origemPostgresV2 && !error.respostaDefinitiva ? 'Resultado da cópia não confirmado. Repita somente para a mesma carrada para recuperar a operação, ou consulte os pedidos antes de iniciar outra cópia.' : error.message || 'Erro ao copiar o pedido.', true);
+        setMensagem(requisicaoCopiaNativa && !error.respostaDefinitiva ? 'Resultado da cópia não confirmado. Repita somente para a mesma carrada para recuperar a operação, ou consulte os pedidos antes de iniciar outra cópia.' : error.message || 'Erro ao copiar o pedido.', true);
       } finally {
         copiaEmAndamento = false;
         btnConfirmarCopia.disabled = false;

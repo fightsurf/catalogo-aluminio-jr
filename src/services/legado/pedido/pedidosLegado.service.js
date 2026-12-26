@@ -355,15 +355,17 @@ async function abrirPedidoPorNumero(numero) {
       ? Promise.all(bases.map(async base => (await enriquecerPedidosComPagamentos([base]))[0]))
       : enriquecerPedidosComPagamentos(bases, response.resumoFinanceiro),
     bases.length === 1 && response.itensPedido
-      ? normalizarItensPedido(bases[0].idMestre, response.itensPedido) : null
+      ? normalizarItensPedido(bases[0].idMestre, response.itensPedido, { incluirVersaoCopia:false }) : null
   ]);
   if (pedidos.length === 1 && !detalhe) throw new Error('Não foi possível confirmar o detalhe do pedido.');
   return { pedidos, detalhe };
 }
 
-async function normalizarItensPedido(idMestre, pedido) {
+// A abertura direta não precisa consultar o token de cópia: o modal de cópia
+// reabre os itens e obtém a versão atual antes da confirmação.
+async function normalizarItensPedido(idMestre, pedido, { incluirVersaoCopia=true } = {}) {
   if (!pedido) return null;
-  const versaoCopia=process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PEDIDOS_V2_COPIA_LEITURA==='1'
+  const versaoCopia=incluirVersaoCopia&&process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PEDIDOS_V2_COPIA_LEITURA==='1'
     ? await require('../../pedidos/pedidos-v2-leitura.service').consultarVersaoCopia(idMestre,pedido.itens) : undefined;
   if (pedido.origemPostgresV2 === true) return {
     versaoCopia, origemPostgresV2:true, versao:pedido.versao, carradaAtual:normalizarCarrada(pedido.carradaAtual),
@@ -490,7 +492,7 @@ async function listarCarradasDisponiveis(idMestre) {
 
 async function alterarCarradaPedido(idMestre, codigoCarrada) {
   const writer=require('../carradas/carradas-escrita.service');
-  if(writer.habilitada()){
+  if(writer.transferenciaHabilitada()){
     const antes=await buscarDetalhePedido(idMestre);
     if(!antes)throw new Error('Pedido não encontrado.');
     const r=await writer.alterarPorSaida(idMestre,codigoCarrada);
@@ -505,8 +507,7 @@ async function alterarCarradaPedido(idMestre, codigoCarrada) {
     }
     return {pedido,carradaAnterior:r.carradaAnterior,carradaAtual:r.carradaAtual,notificacoes,reutilizada:!r.alterada};
   }
-  // Enquanto as três flags não estiverem prontas, não procure outra fonte
-  // de escrita nem tente a API antiga.
+  // Não procure outra fonte de escrita quando a transferência estiver desabilitada.
   throw Object.assign(new Error('Escrita V2 de carradas ainda não liberada. Nenhuma alteração realizada.'),{statusCode:409});
 }
 
@@ -617,8 +618,7 @@ function exigirCamposNativos(payload,campos){
     throw Object.assign(new Error('Campos não suportados nesta etapa.'),{pedidoNaoGravado:true,status:400});
   }
 }
-// Liberação específica da edição e do cálculo de volumes, sem ativar inserção,
-// cancelamento, cópia ou demais mutações ainda sujeitos à migração.
+// Liberação da edição e do cálculo de volumes independente das demais operações.
 function edicaoNativaHabilitada(){
   return mutacoesNativasHabilitadas() ||
     (process.env.PEDIDOS_V2_EDICAO_POSTGRES==='1' && process.env.PEDIDOS_V2_PROJECAO==='1');
@@ -695,12 +695,18 @@ async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
 }
 
 
+// Liberação isolada do cancelamento e da cópia, mantendo os demais
+// escritores (inserção geral, troca de cliente, partição etc.) sob suas flags.
+function operacoesPedidoHabilitadas(){
+  return mutacoesNativasHabilitadas() ||
+    (process.env.PEDIDOS_V2_OPERACOES_POSTGRES==='1' && process.env.PEDIDOS_V2_PROJECAO==='1');
+}
 async function cancelarPedido(idMestre, payload = {}) {
-  if (mutacoesNativasHabilitadas()) {
+  if (operacoesPedidoHabilitadas()) {
     exigirCamposNativos(payload,['versao','motivo']);
     return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'cancelar',payload)).detalhe;
   }
-  if (payload.versao !== undefined) throw new Error('Cancelamento nativo ainda não habilitado. Nenhum dado gravado.');
+  if (process.env.PEDIDOS_V2_OPERACOES_POSTGRES==='1' || payload.versao !== undefined) throw new Error('Cancelamento nativo ainda não habilitado. Nenhum dado gravado.');
   const response = await legadoBridgeService.post(
     `/api/legado/pedidos/${idMestre}/cancelar`,
     { motivo: limparTexto(payload?.motivo) }
@@ -712,13 +718,14 @@ async function cancelarPedido(idMestre, payload = {}) {
 }
 
 async function copiarPedido(idMestre, payload = {}) {
-  if (mutacoesNativasHabilitadas()) {
+  if (operacoesPedidoHabilitadas()) {
+    if(process.env.PEDIDOS_V2_OPERACOES_POSTGRES==='1' && process.env.PEDIDOS_V2_COPIA_LEITURA!=='1') throw new Error('Leitura nativa de origem da cópia não habilitada. Nenhum dado gravado.');
     exigirCamposNativos(payload,['versao','codigoCarrada','requisicaoId']);
     if(typeof payload.requisicaoId!=='string'||!payload.requisicaoId)throw new Error('Identificador de requisição obrigatório. Atualize a tela.');
     const r=await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'copiar',{versao:payload.versao,carrada_codigo:payload.codigoCarrada,requisicaoId:payload.requisicaoId});
     return {pedidoNovo:r.detalhe,carradaDestino:r.detalhe.carradaAtual,precosAtualizados:r.precosAtualizados,itensSemPrecoAtual:r.itensSemPrecoAtual,reutilizada:r.reutilizada===true};
   }
-  if (payload.versao !== undefined) throw new Error('Cópia nativa ainda não habilitada. Nenhum dado gravado.');
+  if (process.env.PEDIDOS_V2_OPERACOES_POSTGRES==='1' || payload.versao !== undefined) throw new Error('Cópia nativa ainda não habilitada. Nenhum dado gravado.');
   // O cadastro do Render é a mesma fonte de preço usada no botão
   // "Atualizar preços" da tela de edição de pedidos.
   const pedidoOrigem = await buscarItensPedido(idMestre);

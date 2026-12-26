@@ -6,7 +6,7 @@ const dbPath=require.resolve('../db/connection');
 const writerPath=require.resolve('../src/services/legado/carradas/carradas-escrita.service');
 const headerPath=require.resolve('../src/services/legado/carradas/carradas-v2-cabecalho.service');
 const pedidoPath=require.resolve('../src/services/pedidos/pedidos-escrita.service');
-const flags=['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA'];
+const flags=['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA','PEDIDOS_V2_OPERACOES_POSTGRES'];
 test('carradas V2: identidade exata, vínculo estável, bloqueios e edição atômica sem paralelo',async t=>{
  const db=new PGlite();
  const old=Object.fromEntries(flags.map(k=>[k,process.env[k]]));
@@ -41,12 +41,30 @@ test('carradas V2: identidade exata, vínculo estável, bloqueios e edição at�
  for(const k of flags)delete process.env[k];
  await assert.rejects(()=>s.mover(10,11,'01'),/não liberada/);
  assert.equal((await query("SELECT to_regclass('erp_operacional.carradas_v2_codigo_seq') AS seq")).rows[0].seq,null);
- for(const k of flags)process.env[k]='1';
+ for(const k of flags.slice(0,3))process.env[k]='1';
  const snapshots=async()=>({
    origens:(await query('SELECT * FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" ORDER BY "CODIGO"')).rows,
    vinculos:(await query('SELECT * FROM erp_operacional.carradas_pedidos_v2 ORDER BY codigo')).rows
  });
  const before=await snapshots();
+ await s.preparar();
+ // A liberação pontual não abre o cabeçalho, inclusão avulsa, volumes ou
+ // exclusões. Valida as duas formas de transferência com as flags reais.
+ Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'0',CARRADAS_V2_ESCRITA:'0',PEDIDOS_V2_OPERACOES_POSTGRES:'1'});
+ assert.equal(s.habilitada(),false);assert.equal(s.transferenciaHabilitada(),true);
+ await assert.rejects(()=>s.salvar(11,{data:'2026-12-28',descricao:'NÃO'}),/não liberada/);
+ await assert.rejects(()=>s.adicionar(11,{numero:'03'}),/não liberada/);
+ await assert.rejects(()=>s.salvarVolumes({codigoCarrada:11}),/não liberada/);
+ await assert.rejects(()=>s.alterarPorSaida(500,null),/retirada definitiva/);
+ await assert.rejects(()=>s.mover(10,12,'01'),/bloqueada/);
+ await assert.rejects(()=>s.alterarPorSaida(501,11),/identidade original/i);
+ const transferido=await s.alterarPorSaida(500,11);
+ assert.equal(transferido.carradaAtual.codigo,11);assert.ok(transferido.versao);
+ assert.equal((await s.alterarPorSaida(500,11)).alterada,false);
+ assert.deepEqual(await s.mover(11,10,'01'),{origem:11,destino:10,numero:'01'});
+ assert.deepEqual(await snapshots(),before);
+ Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'1',CARRADAS_V2_ESCRITA:'1',PEDIDOS_V2_OPERACOES_POSTGRES:'0'});
+
  await s.mover(10,11,'01',{testeReversao:true});
  assert.deepEqual(await snapshots(),before);
  await assert.rejects(()=>s.mover(10,11,'02'),/identidade original/i);
