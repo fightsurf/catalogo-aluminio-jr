@@ -91,32 +91,37 @@ test('bridge usa PostgreSQL para os novos acessos mesmo sem URL ou acesso à red
   assert.equal(network, 0);
 });
 
-test('serviço de itens grava descrição/preço no PostgreSQL, mantém origem e impede associação com tabela de preços incompleta', async t => {
+test('itens, preços e associação em uma única transação PostgreSQL, inclusive falha após atualizar preços', async t => {
   const {PGlite}=require('@electric-sql/pglite');
-  const pg=new PGlite();t.after(()=>pg.close());
+  const pg=new PGlite();
+  const dbPath=require.resolve('../db/connection');
   const schema='fbw_9d6c6c740c584d28';
   const query=async(sql,args=[])=>{const r=await pg.query(sql.replace(/'LATIN1'/g,"'UTF8'"),args);return {...r,rowCount:r.rows.length};};
-  await pg.exec(`CREATE SCHEMA erp_operacional;CREATE SCHEMA ${schema};
-    CREATE TABLE ${schema}."ITENS"("ITEM" integer PRIMARY KEY,"DESCRICAO" bytea);
-    CREATE TABLE ${schema}."PRODUTOSPRECO"("PRODUTOPRECO" integer PRIMARY KEY,"ITEM" integer,"TABELAPRECO" integer,"UNIDADE" bytea,"PRECO" numeric);
-    INSERT INTO ${schema}."ITENS" VALUES(14,convert_to('Panela','UTF8'));
-    INSERT INTO ${schema}."PRODUTOSPRECO" SELECT i,14,i-1,convert_to('UN','UTF8'),30 FROM generate_series(1,13) i;`);
-  const filename = path.join(__dirname, '../src/services/legado/itens/itens.service.js');
-  const module = { exports: {} }; let network = 0, mutations = 0;
-  const item = { item: 14, codigo: '014', descricao: 'Panela', precoAtual: 30, precoPromocionalAtual: null };
-  new Function('require', 'module', 'exports', 'fetch', 'process', 'URL', fs.readFileSync(filename, 'utf8'))(
-    name => {
-      if (name.endsWith('/produto.service')) return { buscar: async () => ({ id: 1, nome: 'Panela nova', preco: 35 }),
-        buscarPorItemLegado: async () => null, associarItemLegado: async () => { mutations++; return {id:1,nome:'Panela nova',preco:35,item_legado:14}; },
-        transferirItemLegado: async () => { mutations++; return {produto:{id:1,nome:'Panela nova',preco:35,item_legado:14}}; } };
-      if (name.endsWith('/itens.service')) return { listarItens: async () => [item], buscarItem: async () => item };
-      if (name.endsWith('/dispatcher')) return { assertReadOnly };
-      if (name.endsWith('/db/connection')) return {connect:async()=>({query,release(){}})};
-      throw Error('Dependência inesperada: ' + name);
-    }, module, module.exports, async () => { network++; throw Error('HTTP proibido'); }, { env: {} }, URL);
-  const service=module.exports;
+  const pool={query,connect:async()=>({query,release(){}})};
+  require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:pool};
+  t.after(async()=>{delete require.cache[dbPath];await pg.close();});
+  await pg.exec(`CREATE SCHEMA erp_operacional;CREATE SCHEMA ${schema};CREATE SCHEMA migracao_web_firebird_v1;
+    CREATE TABLE migracao_web_firebird_v1.jobs(contract_hash text,target_schema text,tables jsonb);
+    CREATE TABLE public.produtos(id integer PRIMARY KEY,nome text,preco numeric,item_legado integer UNIQUE,ativo boolean,updated_at timestamptz,CHECK(id<>3 OR item_legado IS NULL));
+    INSERT INTO public.produtos VALUES(1,'Panela nova',35,NULL,true,now()),(2,'Produto 2',42,19,true,now()),(3,'Falha destino',70,NULL,true,now());`);
+  const {CONTRACT_HASH}=require('../src/services/legado/postgres-leitura/query');
+  const c=require('../src/services/admin/migracao-firebird/contrato.json');
+  for(const name of ['ITENS','PRODUTOSPRECO']){
+    const cols=c.tabelas.find(t=>t.nome===name).colunas.map(col=>'"'+col.nome+'" '+col.tipo_pg).join(',');
+    await pg.exec('CREATE TABLE '+schema+'."'+name+'"('+cols+')');
+  }
+  await pg.exec(`INSERT INTO ${schema}."ITENS"("ITEM","CODIGO","DESCRICAO","DESATIVADO") VALUES
+    (14,convert_to('014','UTF8'),convert_to('Panela','UTF8'),convert_to('N','UTF8')),
+    (19,convert_to('019','UTF8'),convert_to('Item 19','UTF8'),convert_to('N','UTF8'));
+    INSERT INTO ${schema}."PRODUTOSPRECO"("PRODUTOPRECO","ITEM","TABELAPRECO","UNIDADE","PRECO")
+    SELECT i,14,i-1,convert_to('UN','UTF8'),30 FROM generate_series(1,13) i;
+    INSERT INTO ${schema}."PRODUTOSPRECO"("PRODUTOPRECO","ITEM","TABELAPRECO","UNIDADE","PRECO")
+    SELECT i+100,19,i-1,convert_to('UN','UTF8'),42 FROM generate_series(1,14) i;`);
+  const states=n=>JSON.stringify([{nome:'ITENS',total:2,copied:2},{nome:'PRODUTOSPRECO',total:n,copied:n}]);
+  await query('INSERT INTO migracao_web_firebird_v1.jobs VALUES($1,$2,$3)',[CONTRACT_HASH,schema,states(27)]);
+  const service=require('../src/services/legado/itens/itens.service');
   const list=await service.listarItens();
-  assert.equal(list.total,1);assert.equal(list.dados[0].precoAtual,30);
+  assert.equal(list.total,2);assert.equal(list.dados.find(x=>x.item===14).precoAtual,30);
   assert.equal((await service.buscarItem('0014')).dado.codigo,'014');
   await service.atualizarDescricaoItem({item:14,descricao:'Descrição revisada'});
   for(const action of [
@@ -125,17 +130,46 @@ test('serviço de itens grava descrição/preço no PostgreSQL, mantém origem e
     ()=>service.associarProdutoAoItemLegado({produtoId:1,item:14}),
     ()=>service.transferirAssociacaoProdutoAoItemLegado({produtoId:1,item:14})
   ]) await assert.rejects(action,/14 tabelas/);
-  assert.equal(mutations,0);
-  assert.equal((await query('SELECT descricao FROM erp_operacional.item_edicoes')).rows[0].descricao,'Descrição revisada');
+  assert.equal((await query('SELECT item_legado FROM public.produtos WHERE id=1')).rows[0].item_legado,null);
+  assert.equal((await query('SELECT descricao FROM erp_operacional.item_edicoes WHERE item=14')).rows[0].descricao,'Descrição revisada');
   assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.preco_edicoes')).rows[0].n,0);
-  await query('INSERT INTO '+schema+'."PRODUTOSPRECO" VALUES(14,14,13,convert_to(\'UN\',\'UTF8\'),30)');
+  await pg.exec(`INSERT INTO ${schema}."PRODUTOSPRECO"("PRODUTOPRECO","ITEM","TABELAPRECO","UNIDADE","PRECO") VALUES(14,14,13,convert_to('UN','UTF8'),30)`);
+  await query('UPDATE migracao_web_firebird_v1.jobs SET tables=$1',[states(28)]);
   const result=await service.associarProdutoAoItemLegado({produtoId:1,item:14});
   assert.equal(result.dado.quantidadeTabelasAtualizadas,14);
-  assert.equal(mutations,1);
-  const summary=(await query('SELECT count(*)::int AS n,min(preco)::int AS min,max(preco)::int AS max FROM erp_operacional.preco_edicoes')).rows[0];
-  assert.deepEqual(summary,{n:14,min:35,max:35});
-  assert.equal((await query('SELECT descricao FROM erp_operacional.item_edicoes')).rows[0].descricao,'Panela nova');
-  assert.equal((await query('SELECT convert_from("DESCRICAO",\'UTF8\') AS descricao FROM '+schema+'."ITENS"')).rows[0].descricao,'Panela');
-  assert.equal((await query('SELECT min("PRECO")::int AS preco FROM '+schema+'."PRODUTOSPRECO"')).rows[0].preco,30);
-  assert.equal(network,0);
+  assert.equal(result.dado.precoAtual,35);
+  assert.equal(result.produto.item_legado,14);
+  const snapshot=async()=>({
+    produtos:(await query('SELECT id,item_legado FROM public.produtos ORDER BY id')).rows,
+    descricoes:(await query('SELECT * FROM erp_operacional.item_edicoes ORDER BY item')).rows,
+    precos:(await query('SELECT * FROM erp_operacional.preco_edicoes ORDER BY produtopreco')).rows
+  });
+  const before=await snapshot();
+  await assert.rejects(service.associarProdutoAoItemLegado({produtoId:2,item:14}),/já está associado/);
+  // The destination constraint fails after both the new price and removal of the old association.
+  await assert.rejects(service.transferirAssociacaoProdutoAoItemLegado({produtoId:3,item:14}),e=>e.code==='23514');
+  assert.deepEqual(await snapshot(),before);
+  const smoke=await service.testarCicloPostgres();
+  assert.equal(smoke.tabelasAtualizadas,14);assert.equal(smoke.semPersistencia,true);
+  assert.deepEqual(await snapshot(),before);
+  const moved=await service.transferirAssociacaoProdutoAoItemLegado({produtoId:2,item:14});
+  assert.equal(moved.produtoAnterior.id,1);assert.equal(moved.produto.item_legado,14);assert.equal(moved.dado.precoAtual,42);
+  assert.equal((await query('SELECT item_legado FROM public.produtos WHERE id=1')).rows[0].item_legado,null);
+  assert.equal((await query('SELECT convert_from("DESCRICAO",\'UTF8\') AS descricao FROM '+schema+'."ITENS" WHERE "ITEM"=14')).rows[0].descricao,'Panela');
+  assert.equal((await query('SELECT min("PRECO")::int AS preco FROM '+schema+'."PRODUTOSPRECO" WHERE "ITEM"=14')).rows[0].preco,30);
+  const des=await service.desassociarProdutoDoItemLegado({produtoId:2});assert.equal(des.itemAnterior,14);assert.equal(des.produto.item_legado,null);
+  const settings={ADMIN_USER:'teste-itens',ADMIN_PASSWORD:'teste-interno',ADMIN_SESSION_SECRET:'chave-ficticia'};
+  const prev=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));Object.assign(process.env,settings);
+  t.after(()=>{for(const k of Object.keys(prev)){if(prev[k]===undefined)delete process.env[k];else process.env[k]=prev[k];}});
+  const app=require('express')();app.use(require('express').json());
+  app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);
+  app.use('/api/legado/itens',require('../src/routes/legado/itens/itens.routes'));
+  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));t.after(()=>server.close());
+  const url='http://127.0.0.1:'+server.address().port;
+  const post=(headers)=>fetch(url+'/api/legado/itens/associar',{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({produtoId:1,item:14})});
+  assert.equal((await post({})).status,401);
+  const login=await fetch(url+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({usuario:settings.ADMIN_USER,senha:settings.ADMIN_PASSWORD})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await post({cookie,origin:'https://outro.site'})).status,403);
+  assert.equal((await post({cookie,origin:url})).status,200);
 });
