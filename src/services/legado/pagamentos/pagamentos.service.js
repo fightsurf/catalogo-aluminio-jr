@@ -413,83 +413,10 @@ async function desfazerDistribuicaoLegado(aplicacoes = []) {
 }
 
 async function distribuirPagamento(payload = {}) {
-  const { payloadLegado, prestacaoId } = separarPayloadPrestacao(payload);
-
-  let prestacao = null;
-  if (prestacaoId) {
-    prestacao = await prestacaoContasService.buscarPorId(prestacaoId);
-    if (!prestacao) {
-      throw criarErro('Prestação de fornecedor não encontrada.', 404);
-    }
-
-    const status = String(prestacao.status || 'ABERTA').trim().toUpperCase();
-    if (status !== 'ABERTA') {
-      throw criarErro('A prestação selecionada não está aberta para receber pagamentos.', 409);
-    }
-  }
-
-  const codigosAntes = prestacaoId
-    ? await capturarCodigosAntesDistribuicao(payloadLegado?.pedidos)
-    : new Map();
-
-  const response = await request('/api/pagamentos/distribuir', {
-    method: 'POST',
-    body: JSON.stringify(payloadLegado || {})
-  });
-
-  const data = response.dado || null;
-  if (!prestacaoId || !data) {
-    return data;
-  }
-
-  const aplicacoes = await recuperarCodigosDistribuicao(data, codigosAntes);
-  data.aplicacoes = aplicacoes;
-  const observacaoPrestacao = montarObservacaoDistribuicaoPrestacao(data, aplicacoes);
-  const pagamentosVinculo = aplicacoes
-    .filter((aplicacao) => Number(aplicacao?.valorAplicado || 0) > 0.009)
-    .map((aplicacao) => ({
-      codigoPagamento: Number(aplicacao.codigo),
-      empresa: aplicacao.empresa,
-      saida: aplicacao.saida,
-      pdv: aplicacao.pdv,
-      numero: aplicacao.numero,
-      data: data.dataPgto,
-      valor: Number(aplicacao.valorAplicado || 0),
-      observacao: observacaoPrestacao
-    }));
-
-  const codigosInvalidos = pagamentosVinculo.some((item) => !Number.isInteger(item.codigoPagamento) || item.codigoPagamento <= 0);
-  if (!pagamentosVinculo.length || codigosInvalidos) {
-    const falhasRollback = await desfazerDistribuicaoLegado(aplicacoes);
-    const error = criarErro('O pagamento foi distribuído, mas os códigos dos lançamentos não puderam ser identificados para o vínculo com a prestação.', 500);
-    if (falhasRollback.length) {
-      error.message += ` Também não foi possível desfazer automaticamente: ${falhasRollback.join(', ')}.`;
-    }
-    throw error;
-  }
-
-  try {
-    const vinculos = await prestacaoContasService.criarPagamentosVinculadosDistribuicao(prestacaoId, pagamentosVinculo);
-    return {
-      ...data,
-      prestacaoVinculada: {
-        id: Number(prestacao.id),
-        titulo: prestacao.titulo || '',
-        fornecedorNome: prestacao.fornecedor_nome || '',
-        valorTotal: Number(data.valorRecebido || 0),
-        quantidadeLancamentos: 1,
-        quantidadeVinculosTecnicos: pagamentosVinculo.length
-      }
-    };
-  } catch (error) {
-    const falhasRollback = await desfazerDistribuicaoLegado(aplicacoes);
-    if (falhasRollback.length) {
-      error.message = `${error.message} O vínculo com a prestação não foi gravado, mas parte da distribuição não pôde ser desfeita automaticamente (${falhasRollback.join(', ')}). Verifique os pedidos antes de tentar novamente.`;
-    } else {
-      error.message = `${error.message} A distribuição dos pedidos foi desfeita automaticamente.`;
-    }
-    throw error;
-  }
+  if(!financeiroV2Ativo())throw Object.assign(new Error('A distribuição financeira no PostgreSQL ainda não está habilitada.'),{status:409,statusCode:409,code:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true});
+  if(payload.prestacaoId!=null||payload.prestacao_id!=null||payload.adicionarPrestacao||payload.adicionar_prestacao)throw Object.assign(new Error('Distribuição vinculada à prestação ainda não integrada.'),{status:409,statusCode:409,code:'REQUISICAO_NAO_GRAVADA',pagamentoNaoGravado:true});
+  const r=await require('../../pedidos/pagamentos-v2-escrita.service').distribuirDireto(payload);
+  return {...r.recibo,reciboOperacao:r.recibo,reutilizada:r.reutilizada};
 }
 
 async function criarPagamento(payload = {}) {
