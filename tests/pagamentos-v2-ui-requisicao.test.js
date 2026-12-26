@@ -73,3 +73,8 @@ test('distribuição guarda saldo, ordenação e chave após resposta perdida',a
  const b=ambiente(a.storage,'distribuir');b.sandbox.fetch=async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});return {ok:true,json:async()=>({success:true,data:{reciboOperacao:{requisicaoId:p.payload.requisicaoId,codigo:123,acao:'distribuir',cliente:{favorecido:42,nome:'TESTE'},aplicacoes:[{empresa:-1,saida:300002,pdv:0,numero:'20217',valorAplicado:50},{empresa:-1,saida:300003,pdv:0,numero:'20218',valorAplicado:10}]},reutilizada:true}})}};
  await b.run('executarPagamentoPendente(pagamentoPendente(),true)');assert.deepEqual(calls[0],calls[1]);assert.equal(b.read('pagamentoPendente()'),null);
 });
+
+test('distribuição vinculada mantém prestação escolhida ao reenviar',async()=>{
+ const a=ambiente(new Map(),'distribuir'),calls=[];a.run("estado.adicionarPrestacao=true;estado.prestacaoSelecionadaId='182';estado.prestacoesAbertas=[{id:182,titulo:'Teste'}]");
+ a.sandbox.fetch=async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});throw Error('resposta perdida');};await a.run('confirmar()');const p=a.read('pagamentoPendente()');assert.equal(p.payload.prestacaoId,182);assert.equal(p.payload.adicionarPrestacao,true);assert.equal(calls.length,1);
+});
