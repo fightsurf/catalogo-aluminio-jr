@@ -2,11 +2,12 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const PedidoRequisicao=require('../public/js/pedido-requisicao');
 const script=fs.readFileSync(path.join(__dirname,'../views/legado/pagamentos/pagamentos.html'),'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
-function ambiente(storage=new Map()){
+const scriptMobile=fs.readFileSync(path.join(__dirname,'../views/legado/pagamentos/pagamentos-mobile.html'),'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+function ambiente(storage=new Map(),mobile=false){
  const el=new Map(),elemento=id=>{if(!el.has(id))el.set(id,{style:{},value:'',textContent:'',innerHTML:'',classList:{toggle(){},add(){},remove(){}},handlers:{},addEventListener(k,fn){this.handlers[k]=fn;}});return el.get(id);};
  const sandbox={PedidoRequisicao,document:{getElementById:elemento,querySelectorAll:()=>[]},window:{sessionStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},crypto:require('node:crypto').webcrypto,location:{search:''}},confirm:()=>true,URLSearchParams,console,fetch:async()=>({ok:true,json:async()=>({})})};
- vm.createContext(sandbox);vm.runInContext(script,sandbox);
- const run=x=>vm.runInContext(x,sandbox);run("estado.pedidoSelecionado={empresa:-1,saida:271974,pdv:0}; estado.resumo={saldoRestante:100}; montarPayloadFormulario=()=>({empresa:-1,saida:271974,pdv:0,valor:'10,00',condicao:'V',dataPgto:'2026-12-25'}); aplicarDetalhePedido=()=>{};");
+ vm.createContext(sandbox);vm.runInContext(mobile?scriptMobile:script,sandbox);
+ const run=x=>vm.runInContext(x,sandbox);run(mobile?"estado.pedido={empresa:-1,saida:271974,pdv:0}; estado.resumo={saldoRestante:100}; montarPayload=()=>({empresa:-1,saida:271974,pdv:0,valor:'10,00',condicao:'V',dataPgto:'2026-12-25'}); aplicarDetalhe=()=>{};":"estado.pedidoSelecionado={empresa:-1,saida:271974,pdv:0}; estado.resumo={saldoRestante:100}; montarPayloadFormulario=()=>({empresa:-1,saida:271974,pdv:0,valor:'10,00',condicao:'V',dataPgto:'2026-12-25'}); aplicarDetalhePedido=()=>{};");
  return {storage,sandbox,run,elemento,read:x=>JSON.parse(run('JSON.stringify('+x+')'))};
 }
 test('a tela guarda a mesma requisição após falha, recarga e autenticação',async()=>{
@@ -29,4 +30,36 @@ test('operações bloqueadas sem gravação liberam nova tentativa; pagamento e 
  t.sandbox.fetch=async()=>({ok:false,status:409,json:async()=>({codigoErro:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true,error:'bloqueado'})});
  await t.run('salvarPagamento({preventDefault(){}})');assert.equal(t.read('pagamentoPendente()'),null);
  assert.equal(t.storage.size,0);
+});
+
+test('a mesma operação pendente pode ser recuperada na tela mobile sem duplicação',async()=>{
+ const a=ambiente(),chamadas=[];
+ a.sandbox.fetch=async(url,o)=>{chamadas.push({url,body:JSON.parse(o.body)});throw Error('resposta perdida');};
+ await a.run('salvarPagamento({preventDefault(){}})');
+ const mobile=ambiente(a.storage,true),id=chamadas[0].body.requisicaoId;
+ assert.equal(mobile.read('pagamentoPendente().payload.requisicaoId'),id);
+ await mobile.run('salvarPagamento({preventDefault(){}})');
+ await mobile.run('baixarPedidoParaCredito()');assert.equal(chamadas.length,1);
+ mobile.sandbox.fetch=async(url,o)=>{chamadas.push({url,body:JSON.parse(o.body)});return {ok:true,json:async()=>({success:true,data:{reciboOperacao:{requisicaoId:id,codigo:26700},reutilizada:true}})}};
+ await mobile.run('executarPagamentoPendente(pagamentoPendente(),true)');
+ assert.deepEqual(chamadas[0],chamadas[1]);assert.equal(mobile.read('pagamentoPendente()'),null);
+});
+test('mobile preserva versão e reenvia exclusão com a mesma chave',async()=>{
+ const a=ambiente(new Map(),true),calls=[];
+ a.run("estado.pagamentos=[{codigo:123,versaoOperacao:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}]");
+ a.sandbox.fetch=async(url,o)=>{calls.push({url,method:o.method});throw Error('resposta perdida');};
+ await a.run('excluirPagamento(123)');const pendente=a.read('pagamentoPendente()');
+ assert.equal(pendente.payload.versaoOperacao,'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa');
+ const b=ambiente(a.storage);
+ b.sandbox.fetch=async(url,o)=>{calls.push({url,method:o.method});return {ok:true,json:async()=>({success:true,data:{reciboOperacao:{requisicaoId:pendente.payload.requisicaoId,codigo:123},reutilizada:true}})}};
+ await b.run('executarPagamentoPendente(pagamentoPendente(),true)');assert.deepEqual(calls[0],calls[1]);assert.equal(b.read('pagamentoPendente()'),null);
+});
+
+test('baixa nativa confirma saldo e guarda a mesma requisição para recuperação móvel',async()=>{
+ const a=ambiente(new Map(),true),calls=[];
+ a.run("estado.financeiroV2=true; estado.resumo.saldoRestante=80;");
+ a.sandbox.fetch=async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});throw Error('resposta perdida');};
+ await a.run('baixarPedidoParaCredito()');const p=a.read('pagamentoPendente()');assert.equal(p.payload.saldoEsperado,'80.00');assert.equal(p.contexto.url,'/api/legado/pagamentos/baixa-credito');
+ const b=ambiente(a.storage);b.sandbox.fetch=async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});return {ok:true,json:async()=>({success:true,data:{reciboOperacao:{requisicaoId:p.payload.requisicaoId,codigo:123},reutilizada:true}})}};
+ await b.run('executarPagamentoPendente(pagamentoPendente(),true)');assert.deepEqual(calls[0],calls[1]);assert.equal(b.read('pagamentoPendente()'),null);
 });
