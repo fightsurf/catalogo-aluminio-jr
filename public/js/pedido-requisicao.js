@@ -6,9 +6,9 @@
   const CHAVE = 'ajr.pedido.v2.pendente';
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   return {
-    criar(ambiente) {
+    criar(ambiente, chave=CHAVE) {
       function obter() {
-        const bruto = ambiente.sessionStorage.getItem(CHAVE);
+        const bruto = ambiente.sessionStorage.getItem(chave);
         if (bruto === null) return null;
         const registro = JSON.parse(bruto);
         if (!uuid.test(registro?.payload?.requisicaoId || '') || !registro?.contexto) {
@@ -19,13 +19,13 @@
       function iniciar(payload, contexto) {
         if (obter()) throw new Error('Há um pedido pendente nesta aba. Confira antes de salvar outro.');
         const registro = { payload: { ...payload, requisicaoId: ambiente.crypto.randomUUID() }, contexto };
-        ambiente.sessionStorage.setItem(CHAVE, JSON.stringify(registro));
+        ambiente.sessionStorage.setItem(chave, JSON.stringify(registro));
         return obter();
       }
       function concluir(id) {
         const registro = obter();
         if (!registro || registro.payload.requisicaoId !== id) throw new Error('Pedido pendente divergente. Confira antes de prosseguir.');
-        ambiente.sessionStorage.removeItem(CHAVE);
+        ambiente.sessionStorage.removeItem(chave);
       }
       return { obter, iniciar, concluir };
     }
