@@ -47,6 +47,7 @@
           <div class="actions">
             <button class="btn-primary" type="submit">Registrar pagamento</button>
             <button id="btnRegistrarDivida" class="btn-secondary" type="button">Registrar dívida</button>
+            <button id="btnConferirCredito" class="btn-secondary" type="button" hidden>Conferir lançamento pendente</button>
             <button id="btnWhatsappExtrato" class="btn-whatsapp" type="button" title="Enviar saldo atualizado do extrato por WhatsApp">
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.966-.273-.099-.472-.149-.67.149-.198.297-.767.966-.94 1.164-.173.198-.347.223-.644.075-.297-.149-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.058-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.52.149-.173.198-.297.297-.495.099-.198.05-.372-.025-.52-.074-.149-.669-1.612-.916-2.206-.242-.579-.487-.5-.669-.51-.173-.008-.372-.01-.57-.01s-.52.074-.792.372c-.272.297-1.04 1.016-1.04 2.479s1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.077 4.487.709.306 1.263.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.4 7.617h-.004a9.9 9.9 0 0 1-5.031-1.378l-.361-.214-3.74.981.998-3.647-.235-.374a9.9 9.9 0 0 1-1.516-5.274c.002-5.469 4.451-9.918 9.922-9.918a9.85 9.85 0 0 1 7.017 2.909 9.85 9.85 0 0 1 2.907 7.017c-.002 5.47-4.451 9.92-9.912 9.92m8.437-18.337A11.86 11.86 0 0 0 12.008 0C5.388 0 .002 5.385 0 12.008c-.001 2.117.552 4.184 1.605 6.006L0 24l6.125-1.606a11.97 11.97 0 0 0 5.877 1.498h.005c6.623 0 12.01-5.386 12.013-12.008a11.87 11.87 0 0 0-3.493-8.442Z"/></svg>
               WhatsApp
@@ -140,6 +141,7 @@
     </div>
     <section class="panel"><h2 style="margin-bottom:12px;">Movimentações</h2><div id="extrato"></div></section>
   </main>
+  <script src="/js/pedido-requisicao.js"></script>
   <script>
     const qs = new URLSearchParams(window.location.search);
     const favorecido = qs.get('favorecido');
@@ -147,6 +149,8 @@
     let ajusteNatureza = 'DEBITO';
     let salvandoDivida = false;
     let dados = null;
+    const requisicoes=PedidoRequisicao.criar(window,'ajr.credito.cliente.pendente');
+    let gravandoCredito=false;
     let lancamentoEmEdicao = null;
     let previaWhatsapp = null;
     let enviandoWhatsapp = false;
@@ -262,11 +266,45 @@
         // Preservar o status permite orientar o login em vez de exibir erro genérico.
         const falha = new Error(json.error || json.erro || json.message || `Falha na requisição (HTTP ${response.status}).`);
         falha.status = response.status;
+        falha.naoGravado=json.gravacaoNaoEfetuada===true;
         throw falha;
       }
       return json.data;
     }
 
+    function moedaExata(v){
+      const t=String(v).trim().replace(',','.');
+      if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(t)||Number(t)<=0)throw Error('Informe valor positivo sem separador de milhar.');
+      return Number(t);
+    }
+    function atualizarTravasCredito(){
+      let pendente=null,erro=false;
+      try{pendente=requisicoes.obter();}catch(e){erro=true;msg(e.message,'error');}
+      const travado=gravandoCredito||Boolean(pendente)||erro;
+      el.form.querySelector('button[type=submit]').disabled=travado||dados?.escritaHabilitada!==true;
+      document.getElementById('btnConferirCredito').hidden=!pendente;
+      document.getElementById('btnConferirCredito').disabled=gravandoCredito;
+      el.formEdicao.querySelector('button[type=submit]').disabled=travado;
+      // Uma resposta incerta não autoriza criar outra operação financeira.
+      [el.btnRegistrarDivida,el.btnAjusteDebito,el.btnAjusteCredito].forEach(b=>b.disabled=travado);
+    }
+    async function enviarCredito(registro){
+      if(gravandoCredito)return;
+      const {payload,contexto}=registro;
+      if(String(contexto.favorecido)!==String(favorecido))throw Error('Há lançamento pendente de outro cliente nesta aba. Abra o extrato daquele cliente antes de reenviar.');
+      gravandoCredito=true;atualizarTravasCredito();msg('Conferindo gravação no PostgreSQL...');
+      try{
+        const url='/api/legado/clientes-creditos/'+encodeURIComponent(favorecido)+(contexto.id?'/lancamentos/'+encodeURIComponent(contexto.id):'/pagamentos');
+        const resposta=await request(url,{method:contexto.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        if(resposta?.requisicaoId!==payload.requisicaoId||Number(resposta.lancamento?.favorecido)!==Number(favorecido)||Number(resposta.lancamento?.valor_credito)!==moedaExata(payload.valor)||!(Number(resposta.codigo)>0)||(contexto.id!=null&&Number(resposta.lancamento.id)!==Number(contexto.id)))throw Error('Recibo não conferiu. Use Conferir lançamento pendente.');
+        requisicoes.concluir(payload.requisicaoId);
+        if(contexto.id)fecharEdicao();else{el.form.reset();el.dataPgto.value=hoje();setTipo('V');}
+        await carregar();msg('Pagamento confirmado no PostgreSQL.','success');
+      }catch(e){
+        if(e.naoGravado){requisicoes.concluir(payload.requisicaoId);msg(e.message,'error');}
+        else msg(e.message+' — confira o lançamento pendente antes de enviar outro.','error');
+      }finally{gravandoCredito=false;atualizarTravasCredito();}
+    }
     function setTipo(novoTipo) {
       tipo = novoTipo;
       el.btnVista.classList.toggle('active', tipo === 'V');
@@ -277,6 +315,7 @@
       document.getElementById('campoTitularCheque').style.display = tipo === 'C' ? 'block' : 'none';
       el.dataPgto.required = tipo === 'V';
       el.dataVencimento.required = tipo === 'C';
+      el.titularCheque.required=tipo==='C';
     }
 
     function abrirDivida() {
@@ -382,11 +421,12 @@
         return;
       }
 
+      if(lancamento.editavel===false||(lancamento.tipo==='PAGAMENTO_CLIENTE'&&(!lancamento.versao_operacao||dados.escritaHabilitada!==true))||requisicoes.obter()){msg('Lançamento histórico, bloqueado ou pendente de confirmação.','error');return;}
       lancamentoEmEdicao = lancamento;
       const valor = Number(lancamento.valorDebito || lancamento.valor_debito || lancamento.valorCredito || lancamento.valor_credito || 0);
       el.tipoEdicao.textContent = `${tipoLabel(lancamento.tipo)}${lancamento.numero_pedido ? ` · Pedido ${lancamento.numero_pedido}` : ''}`;
       el.dataEdicao.value = String(lancamento.data_lancamento || '').slice(0, 10);
-      el.valorEdicao.value = valorParaInput(valor);
+      el.valorEdicao.value = lancamento.tipo==='PAGAMENTO_CLIENTE'?valor.toFixed(2).replace('.',','):valorParaInput(valor);
       el.descricaoEdicao.value = lancamento.descricao || '';
       el.observacaoEdicao.value = lancamento.observacao || '';
       el.modalEdicao.classList.add('show');
@@ -408,6 +448,7 @@
     function render() {
       if (!dados) return;
 
+      atualizarTravasCredito();
       const resumo = dados.resumo || {};
       el.titulo.textContent = `Extrato - ${dados.clienteNome || dados.cliente_nome || favorecido}`;
       el.totalDebito.textContent = moeda(resumo.totalDebito);
@@ -447,7 +488,7 @@
                   <td class="num">${escapeHtml(moeda(lancamento.valorDebito || lancamento.valor_debito || 0))}</td>
                   <td class="num">${escapeHtml(moeda(lancamento.valorCredito || lancamento.valor_credito || 0))}</td>
                   <td class="num"><strong>${escapeHtml(moeda(lancamento.saldo))}</strong></td>
-                  <td class="acao"><button class="btn-secondary btn-small js-alterar" type="button" data-id="${escapeHtml(lancamento.id)}">Alterar</button></td>
+                  <td class="acao">${lancamento.editavel===false||(lancamento.tipo==='PAGAMENTO_CLIENTE'&&(!lancamento.versao_operacao||dados.escritaHabilitada!==true))?'<span class="muted">Consulta</span>':`<button class="btn-secondary btn-small js-alterar" type="button" data-id="${escapeHtml(lancamento.id)}">Alterar</button>`}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -475,35 +516,15 @@
     async function salvar(evento) {
       evento.preventDefault();
       try {
-        msg('Registrando pagamento...');
-        const payload = {
-          condicao: tipo,
-          valor: el.valor.value,
-          observacao: el.observacao.value
-        };
-
-        if (tipo === 'C') {
-          payload.dataVencimento = el.dataVencimento.value;
-          payload.numeroCheque = el.numeroCheque.value;
-          payload.titularCheque = el.titularCheque.value;
-        } else {
-          payload.dataPgto = el.dataPgto.value;
-        }
-
-        await request(`/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/pagamentos`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-
-        el.form.reset();
-        el.dataPgto.value = hoje();
-        setTipo('V');
-        msg('Pagamento registrado.', 'success');
-        await carregar();
-      } catch (error) {
-        msg(error.message || 'Falha ao registrar pagamento.', 'error');
-      }
+        if(gravandoCredito||requisicoes.obter()||dados?.escritaHabilitada!==true)return;
+        const valor=moedaExata(el.valor.value),saldo=Number(dados.resumo.saldo);
+        const excedente=valor>Math.max(saldo,0);
+        if(excedente&&!window.confirm('Valor superior à dívida do cliente. Confirmar crédito excedente?'))return;
+        const payload={condicao:tipo,valor:valor.toFixed(2),observacao:el.observacao.value,saldoEsperado:saldo.toFixed(2),autorizarExcedente:excedente};
+        if(tipo==='C'){payload.dataVencimento=el.dataVencimento.value;payload.numeroCheque=el.numeroCheque.value;payload.titularCheque=el.titularCheque.value;}
+        else payload.dataPgto=el.dataPgto.value;
+        await enviarCredito(requisicoes.iniciar(payload,{favorecido,id:null}));
+      }catch(error){msg(error.message||'Falha ao registrar pagamento.','error');atualizarTravasCredito();}
     }
 
     async function salvarDivida(evento) {
@@ -578,6 +599,14 @@
           observacao: el.observacaoEdicao.value
         };
 
+        if(lancamentoEmEdicao.tipo==='PAGAMENTO_CLIENTE'){
+          if(dados.escritaHabilitada!==true||gravandoCredito||requisicoes.obter())return;
+          const valor=moedaExata(payload.valor),saldo=Number(dados.resumo.saldo),anterior=Number(lancamentoEmEdicao.valor_credito);
+          const excedente=valor-anterior>Math.max(saldo,0);
+          if(excedente&&!window.confirm('A alteração gera crédito excedente. Confirma?'))return;
+          Object.assign(payload,{valor:valor.toFixed(2),saldoEsperado:saldo.toFixed(2),autorizarExcedente:excedente,versaoOperacao:lancamentoEmEdicao.versao_operacao});
+          await enviarCredito(requisicoes.iniciar(payload,{favorecido,id:lancamentoEmEdicao.id}));return;
+        }
         await request(`/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/lancamentos/${encodeURIComponent(lancamentoEmEdicao.id)}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -595,6 +624,8 @@
     el.btnVista.addEventListener('click', () => setTipo('V'));
     el.btnCheque.addEventListener('click', () => setTipo('C'));
     el.form.addEventListener('submit', salvar);
+    document.getElementById('btnConferirCredito').addEventListener('click',async()=>{try{const r=requisicoes.obter();if(r)await enviarCredito(r);}catch(e){msg(e.message,'error');}});
+    atualizarTravasCredito();
     el.btnRegistrarDivida.addEventListener('click', abrirDivida);
     el.btnWhatsappExtrato.addEventListener('click', abrirWhatsappExtrato);
     el.btnFecharWhatsappExtrato.addEventListener('click', fecharWhatsappExtrato);
