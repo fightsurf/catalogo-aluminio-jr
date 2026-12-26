@@ -39,7 +39,7 @@ test('cabeçalho v2 reserva códigos, preserva origem, repete UUID e não cria o
   assert.equal((await query('SELECT count(*)::int AS n FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA"')).rows[0].n,2);
   assert.equal((await query("SELECT to_regclass('erp_operacional.carradas_operacionais') AS tabela")).rows[0].tabela,null);
   await db.exec('CREATE TABLE public.semanas(id serial PRIMARY KEY,data_inicial date NOT NULL,data_final date NOT NULL,descricao varchar(255)); CREATE TABLE public.semana_carradas(id serial PRIMARY KEY,semana_id int NOT NULL REFERENCES public.semanas(id),codigo_carrada int NOT NULL UNIQUE,ordem int NOT NULL CHECK(ordem < 3));');
-  const semana = {dataInicial:'2026-12-21',dataFinal:'2026-12-27',descricao:'Semana de teste',dias:Array.from({length:7},(_,i)=>({data:'2026-12-'+(21+i),descricao:'Dia '+i}))};
+  const semana = {requisicaoId:randomUUID(),dataInicial:'2026-12-21',dataFinal:'2026-12-27',descricao:'Semana de teste',dias:Array.from({length:7},(_,i)=>({data:'2026-12-'+(21+i),descricao:'Dia '+i}))};
   await assert.rejects(()=>service.criarSemana({...semana,dataInicial:'2026-12-22'}),/sete datas/);
   await assert.rejects(()=>service.criarSemana(semana),/check constraint/i);
   assert.equal((await query('SELECT count(*)::int AS n FROM public.semanas')).rows[0].n,0);
@@ -58,12 +58,16 @@ test('cabeçalho v2 reserva códigos, preserva origem, repete UUID e não cria o
   assert.ok(semanaCriada.codigos[0]>Math.max(...semanaRevertida.codigos));
   assert.equal((await query('SELECT count(*)::int AS n FROM public.semana_carradas')).rows[0].n,7);
   assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.carradas_v2')).rows[0].n,7);
-  await assert.rejects(()=>service.criarSemana(semana),/Intervalo já cadastrado/);
+  assert.deepEqual(await service.criarSemana(semana),{id:semanaCriada.id,codigos:semanaCriada.codigos,reutilizada:true});
+  await assert.rejects(()=>service.criarSemana({...semana,descricao:'Conflito'}),/dados diferentes/);
+  await assert.rejects(()=>service.criarSemana({...semana,requisicaoId:randomUUID()}),/Intervalo já cadastrado/);
+  await assert.rejects(()=>service.criarSemana({...semana,requisicaoId:undefined}),/UUID/);
+  assert.equal((await query('SELECT count(*)::int AS n FROM public.semanas WHERE requisicao_resultado IS NOT NULL')).rows[0].n,1);
   assert.equal((await query('SELECT count(*)::int AS n FROM public.semanas')).rows[0].n,1);
   assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.carradas_pedidos_v2')).rows[0].n,2);
   // Fixture de duplicidade futura: não se escolhe um código por aproximação.
   await db.exec("INSERT INTO erp_operacional.carradas_v2(codigo,data) VALUES (2001,'2026-12-28'),(2002,'2026-12-28')");
-  const outra={dataInicial:'2026-12-28',dataFinal:'2027-01-03',descricao:'Outra',dias:['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'].map(data=>({data,descricao:'Dia'}))};
+  const outra={requisicaoId:randomUUID(),dataInicial:'2026-12-28',dataFinal:'2027-01-03',descricao:'Outra',dias:['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'].map(data=>({data,descricao:'Dia'}))};
   await assert.rejects(()=>service.criarSemana(outra),/Mais de uma carrada/);
   assert.equal((await query('SELECT count(*)::int AS n FROM public.semanas')).rows[0].n,1);
   await db.exec('CREATE TABLE erp_operacional.carradas_operacionais(codigo int)');
