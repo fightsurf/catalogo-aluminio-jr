@@ -24,6 +24,9 @@ jobs:
           node --check src/services/legado/postgres-leitura/carradas.service.js
           node --check src/services/legado/postgres-leitura/query.js
           node --check src/services/legado/carradas/carradas-v2-cabecalho.service.js
+          node --check src/services/legado/semanas/semanas.service.js
+          node --check src/controllers/legado/semanas/semanas.controller.js
+          node --check src/routes/legado/semanas/semanas.routes.js
           node --check tests/carradas-v2-cabecalho.test.js
       - name: Regressao sem banco externo
         run: |
