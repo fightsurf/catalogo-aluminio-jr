@@ -69,7 +69,7 @@ async function transacao(fn, {testeReversao=false}={}) {
   } finally { c.release(); }
 }
 async function carrada(c,id,{destino=false}={}) {
-  const r=await c.query('SELECT codigo,data::date::text AS dia,requisicao_id FROM '+C+' WHERE codigo=$1 FOR UPDATE',[id]);
+  const r=await c.query('SELECT codigo,data,data::date::text AS dia,motorista,requisicao_id FROM '+C+' WHERE codigo=$1 FOR UPDATE',[id]);
   if(r.rows.length!==1) throw conflito('Carrada inexistente.');
   if(destino){
     const b=await c.query('SELECT vendas_bloqueadas FROM public.carradas_status_resumo WHERE codigo_carrada=$1',[id]);
@@ -111,10 +111,10 @@ async function exigirSemDependencias(c,p,n,a,b=a){
   }
 }
 async function atualizarVersao(c,p){
-  await c.query("UPDATE "+H+" SET dtmodificacao=greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond') WHERE numero_pedido=$1",[p.numero_pedido]);
+  return (await c.query("UPDATE "+H+" SET dtmodificacao=greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond') WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[p.numero_pedido])).rows[0].versao;
 }
-async function vincular(c,id,n){
-  const p=await pedido(c,n);
+async function vincular(c,id,n,p=null){
+  p=p??await pedido(c,n);
   const atual=await links(c,p);
   if(atual){
     await conferirLink(c,p,atual,n);
@@ -154,6 +154,40 @@ async function mover(origem,destino,valor,opts){
     return {origem:a,destino:b,numero:n};
   },opts);
 }
+function dtoCarrada(h){
+  return h?{codigo:h.codigo,data:h.data,descricao:Buffer.from(h.motorista??[]).toString('latin1').trim()}:null;
+}
+// A tela de pedidos usa SAIDA (idMestre), não o número comercial. Resolve
+// ambos no mesmo lock e não seleciona a primeira coincidência.
+async function alterarPorSaida(idMestre,codigoDestino,opts){
+  const chave=String(idMestre??'').trim(),id=Number(chave);
+  if(!/^-?\d+$/.test(chave)||!Number.isSafeInteger(id)||id<-2147483648||id>2147483647)throw conflito('Identificador técnico do pedido inválido.');
+  const destino=codigoDestino==null?null:validarId(codigoDestino);
+  return transacao(async c=>{
+    const r=await c.query('SELECT h.numero_pedido,COALESCE(m.numero_original,h.numero) AS numero FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE m.saida_origem=$1 OR h.saida_compat=$1 FOR UPDATE OF h',[id]);
+    if(r.rows.length!==1)throw conflito('Identificador de pedido inexistente ou ambíguo.');
+    const n=numero(r.rows[0].numero),p=await pedido(c,n);
+    if(p.numero_pedido!==r.rows[0].numero_pedido||(p.mapa!=null?p.saida_origem:p.saida_compat)!==id)throw conflito('Identidade de pedido divergente.');
+    const v=await links(c,p);
+    const anterior=v?await carrada(c,v.codigo_carrada):null;
+    if(v)await conferirLink(c,p,v,n);
+    // Reenvio após resposta perdida não envia uma segunda notificação.
+    if((v?.codigo_carrada??null)===destino)return {numero:n,carradaAnterior:dtoCarrada(anterior),carradaAtual:dtoCarrada(anterior),alterada:false};
+    const atual=destino===null?null:await carrada(c,destino,{destino:true});
+    if(v&&atual){
+      await exigirSemDependencias(c,p,n,v.codigo_carrada,destino);
+      await c.query('UPDATE '+V+' SET codigo_carrada=$1 WHERE codigo=$2',[destino,v.codigo]);
+    }else if(v){
+      if(p.mapa!=null)throw conflito('Retirada definitiva de vínculo histórico ainda não liberada; utilize transferência.');
+      await exigirSemDependencias(c,p,n,v.codigo_carrada);
+      await c.query('DELETE FROM '+V+' WHERE codigo=$1',[v.codigo]);
+    }else{
+      await vincular(c,destino,n,p);
+    }
+    const versao=await atualizarVersao(c,p);
+    return {numero:n,carradaAnterior:dtoCarrada(anterior),carradaAtual:dtoCarrada(atual),alterada:true,versao};
+  },opts);
+}
 async function salvar(codigo,payload,opts){
   exigirFlags();
   if(codigo==null)throw conflito('Crie novas carradas pelo módulo de Semanas.');
@@ -189,4 +223,4 @@ async function excluir(){
   exigirFlags();
   throw conflito('Exclusão definitiva de carrada ainda não liberada; preserva vínculos e recibos de criação.');
 }
-module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada};
+module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada,alterarPorSaida};
