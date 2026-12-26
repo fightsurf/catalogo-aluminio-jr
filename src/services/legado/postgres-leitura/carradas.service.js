@@ -225,11 +225,10 @@ async function listarCarradasComResumoProducao(opcoes = {}) {
   }
 
   if (diasLimite) {
-    const dataLimite = new Date();
-    dataLimite.setHours(0, 0, 0, 0);
-    dataLimite.setDate(dataLimite.getDate() - diasLimite);
-    filtros.push('GC.DATA >= ?');
-    params.push(dataLimite);
+    // O executor define America/Fortaleza na transação. O dia do servidor
+    // Node em UTC pode já ter virado quando ainda são 21h na fábrica.
+    filtros.push('GC.DATA >= CURRENT_DATE - ?::integer');
+    params.push(diasLimite);
   }
 
   const where = filtros.length ? `WHERE ${filtros.join(' AND ')}` : '';

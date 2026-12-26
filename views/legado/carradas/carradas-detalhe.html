@@ -409,6 +409,10 @@
 
     function formatarData(valor) {
       if (!valor) return '';
+      const texto = String(valor).trim();
+      const iso = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ]|$)/);
+      if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(texto)) return texto;
       const data = new Date(valor);
       if (Number.isNaN(data.getTime())) return String(valor);
       return data.toLocaleDateString('pt-BR');
@@ -876,6 +880,8 @@
 
     function obterTimestampData(valor) {
       if (!valor) return Number.NaN;
+      const iso = String(valor).match(/^(\d{4}-\d{2}-\d{2})(?:[T ]|$)/);
+      if (iso) return Date.parse(iso[1] + 'T00:00:00Z');
       const data = new Date(valor);
       if (Number.isNaN(data.getTime())) return Number.NaN;
       return new Date(data.getFullYear(), data.getMonth(), data.getDate()).getTime();

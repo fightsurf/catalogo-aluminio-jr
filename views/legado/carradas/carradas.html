@@ -312,10 +312,8 @@
     }
 
     function formatarData(valor) {
-      if (!valor) return '';
-      const data = new Date(valor);
-      if (Number.isNaN(data.getTime())) return String(valor);
-      return data.toLocaleDateString('pt-BR');
+      const dia = obterDataISO(valor);
+      return dia ? dia.split('-').reverse().join('/') : String(valor ?? '');
     }
 
     function formatarMoeda(valor) {
@@ -325,41 +323,18 @@
       });
     }
 
+    const formatoQuantidade = new Intl.NumberFormat('pt-BR');
     function formatarQuantidade(valor) {
-      const numero = Number(valor || 0);
-      return numero.toLocaleString('pt-BR');
+      return formatoQuantidade.format(Number(valor || 0));
     }
 
+    // A data da carrada representa o dia da rota, mesmo se a API incluir hora e Z.
     function obterDataISO(valor) {
-      if (!valor) return '';
-
-      if (valor instanceof Date && !Number.isNaN(valor.getTime())) {
-        const ano = valor.getFullYear();
-        const mes = String(valor.getMonth() + 1).padStart(2, '0');
-        const dia = String(valor.getDate()).padStart(2, '0');
-        return `${ano}-${mes}-${dia}`;
-      }
-
-      const texto = String(valor).trim();
-      if (!texto) return '';
-
-      const matchISO = texto.match(/^(\d{4})-(\d{2})-(\d{2})/);
-      if (matchISO) {
-        return `${matchISO[1]}-${matchISO[2]}-${matchISO[3]}`;
-      }
-
-      const matchBR = texto.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-      if (matchBR) {
-        return `${matchBR[3]}-${matchBR[2]}-${matchBR[1]}`;
-      }
-
-      const data = new Date(texto);
-      if (Number.isNaN(data.getTime())) return '';
-
-      const ano = data.getFullYear();
-      const mes = String(data.getMonth() + 1).padStart(2, '0');
-      const dia = String(data.getDate()).padStart(2, '0');
-      return `${ano}-${mes}-${dia}`;
+      const texto = String(valor ?? '').trim();
+      const iso = texto.match(/^(\d{4}-\d{2}-\d{2})(?:[T ]|$)/);
+      if (iso) return iso[1];
+      const br = texto.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      return br ? `${br[3]}-${br[2]}-${br[1]}` : '';
     }
 
     function obterDataHojeISO() {
@@ -374,20 +349,10 @@
       return `${valores.year}-${valores.month}-${valores.day}`;
     }
 
-    function obterDataOntemISO() {
-      const [ano, mes, dia] = obterDataHojeISO().split('-').map(Number);
-      const ontem = new Date(Date.UTC(ano, mes - 1, dia));
-      ontem.setUTCDate(ontem.getUTCDate() - 1);
-      return ontem.toISOString().slice(0, 10);
-    }
-
-    function carradaEhHoje(carrada) {
-      return obterDataISO(carrada?.data) === obterDataHojeISO();
-    }
-
-    function carradaEhAteOntem(carrada) {
-      const dataCarrada = obterDataISO(carrada?.data);
-      return Boolean(dataCarrada) && dataCarrada <= obterDataOntemISO();
+    function obterLimiteNoventaDias(hoje) {
+      const limite = new Date(hoje + 'T00:00:00Z');
+      limite.setUTCDate(limite.getUTCDate() - 90);
+      return limite.toISOString().slice(0, 10);
     }
 
     function obterQuantidadeResumoCarrada(carrada, campoCamelCase, campoSnakeCase) {
@@ -414,10 +379,10 @@
       return totalItens === 0 && itensProntos === 0 && itensAProduzir === 0;
     }
 
-    function obterClassesLinhaCarrada(carrada) {
+    function obterClassesLinhaCarrada(carrada, hoje) {
       const classes = [];
       const considerarCompleta = carrada.progressoStatusLinha === 'completa'
-        || (carradaPossuiResumoZerado(carrada) && carradaEhAteOntem(carrada));
+        || (carradaPossuiResumoZerado(carrada) && carrada.data < hoje);
 
       if (considerarCompleta) {
         classes.push('carrada-completa');
@@ -425,45 +390,11 @@
         classes.push('carrada-semicompleta');
       }
 
-      if (carradaEhHoje(carrada)) {
+      if (carrada.data === hoje) {
         classes.push('carrada-hoje');
       }
 
       return classes.join(' ');
-    }
-
-    function obterTimestampOrdenacaoData(valor) {
-      if (!valor) return 0;
-
-      if (valor instanceof Date && !Number.isNaN(valor.getTime())) {
-        return valor.getTime();
-      }
-
-      const texto = String(valor).trim();
-      if (!texto) return 0;
-
-      const dataDireta = new Date(texto);
-      if (!Number.isNaN(dataDireta.getTime())) {
-        return dataDireta.getTime();
-      }
-
-      const match = texto.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-      if (match) {
-        const [, dia, mes, ano] = match;
-        const dataNormalizada = new Date(`${ano}-${mes}-${dia}T00:00:00`);
-        if (!Number.isNaN(dataNormalizada.getTime())) {
-          return dataNormalizada.getTime();
-        }
-      }
-
-      return 0;
-    }
-
-    function obterLimiteNoventaDias() {
-      const agora = new Date();
-      agora.setHours(0, 0, 0, 0);
-      agora.setDate(agora.getDate() - 90);
-      return agora.getTime();
     }
 
     function limparBuscaClienteSelecionado() {
@@ -640,7 +571,7 @@
       window.location.href = `/legado/carradas/resumo-selecionado?codigos=${encodeURIComponent(codigos.join(','))}`;
     }
 
-    function renderCarradas(carradas) {
+    function renderCarradas(carradas, hoje) {
       if (!carradas.length) {
         el.tabelaCarradas.innerHTML = '<tr><td colspan="8" class="muted">Nenhuma carrada encontrada.</td></tr>';
         atualizarSelecaoResumoUI();
@@ -648,7 +579,7 @@
       }
 
       el.tabelaCarradas.innerHTML = carradas.map((carrada) => `
-        <tr data-codigo-row="${carrada.codigo}" class="${obterClassesLinhaCarrada(carrada)}${estado.carradasResumoSelecionadas.has(String(carrada.codigo)) ? ' carrada-selecionada-resumo' : ''}">
+        <tr data-codigo-row="${carrada.codigo}" class="${obterClassesLinhaCarrada(carrada, hoje)}${estado.carradasResumoSelecionadas.has(String(carrada.codigo)) ? ' carrada-selecionada-resumo' : ''}">
           <td class="col-selecao-resumo">
             <input type="checkbox" data-selecionar-resumo="${carrada.codigo}" ${estado.carradasResumoSelecionadas.has(String(carrada.codigo)) ? 'checked' : ''} title="Selecionar esta carrada para o resumo" />
           </td>
@@ -812,23 +743,14 @@
     async function carregarCarradas() {
       try {
         const carradas = await request('/api/legado/carradas?dias=90');
-        const limiteNoventaDias = obterLimiteNoventaDias();
-
+        const hoje = obterDataHojeISO();
+        const limite = obterLimiteNoventaDias(hoje);
         const carradasOrdenadas = (Array.isArray(carradas) ? carradas : [])
-          .filter((carrada) => obterTimestampOrdenacaoData(carrada.data) >= limiteNoventaDias)
-          .slice()
-          .sort((a, b) => {
-            const dataB = obterTimestampOrdenacaoData(b.data);
-            const dataA = obterTimestampOrdenacaoData(a.data);
+          .map(carrada => ({ ...carrada, data: obterDataISO(carrada.data) }))
+          .filter(carrada => carrada.data >= limite)
+          .sort((a, b) => b.data.localeCompare(a.data) || Number(b.codigo) - Number(a.codigo));
 
-            if (dataB !== dataA) {
-              return dataB - dataA;
-            }
-
-            return Number(b.codigo || 0) - Number(a.codigo || 0);
-          });
-
-        renderCarradas(carradasOrdenadas);
+        renderCarradas(carradasOrdenadas, hoje);
       } catch (error) {
         el.tabelaCarradas.innerHTML = `<tr><td colspan="7" class="muted">${escapeHtml(error.message)}</td></tr>`;
       }
@@ -838,7 +760,7 @@
       try {
         const carrada = await request(`/api/legado/carradas/${codigo}`);
         estado.codigoCarradaAtual = carrada.codigo;
-        el.dataCarrada.value = carrada.data ? new Date(carrada.data).toISOString().slice(0, 10) : '';
+        el.dataCarrada.value = obterDataISO(carrada.data);
         el.descricaoCarrada.value = carrada.descricao || '';
         estado.pedidosSelecionados = Array.isArray(carrada.pedidos) ? carrada.pedidos.map((pedido) => ({
           numero: pedido.numero,
