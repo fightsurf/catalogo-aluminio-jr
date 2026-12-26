@@ -217,6 +217,60 @@ async function operarDireto(acao,codigo,payload,opcoes={}){
  const r=await transacao(c=>operarDiretoNaTransacao(c,acao,codigo,payload),opcoes);
  return r.pagamento;
 }
+// Baixa para crédito: saldo confirmado e lançamento no mesmo commit do recibo.
+function normalizarBaixa(p){
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['empresa','saida','pdv','observacao','saldoEsperado','requisicaoId'].includes(k)))throw erroDireto('Campos inválidos para baixa.');
+ if(!uuid.test(p.requisicaoId||''))throw erroDireto('Identificador de requisição UUID obrigatório.');
+ const d={empresa:inteiroExato(p.empresa??-1,'empresa'),saida:inteiroExato(p.saida,'saída',{positivo:true}),pdv:inteiroExato(p.pdv??0,'PDV'),saldoEsperado:centavosExatos(p.saldoEsperado),observacao:String(p.observacao??'').trim()};
+ if(d.observacao.length>4000)throw erroDireto('Observação muito extensa.');
+ return {d,id:p.requisicaoId.toLowerCase(),hash:crypto.createHash('sha256').update(JSON.stringify(['baixa-credito-v1',d])).digest('hex')};
+}
+async function baixarCreditoNaTransacao(c,payload){
+ const {d,id,hash}=normalizarBaixa(payload);
+ const anterior=await c.query('SELECT hash,recibo FROM '+OPERACOES+' WHERE requisicao_id=$1::uuid',[id]);
+ if(anterior.rowCount){
+  if(anterior.rows[0].hash!==hash)throw erroDireto('Identificador de requisição já utilizado com outros dados.',409,'REQUISICAO_CONFLITANTE');
+  const recibo=anterior.rows[0].recibo;
+  return {recibo,reutilizada:true,detalhe:await detalheNaTransacao(c,recibo)};
+ }
+ await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+ const h=await resolverPedido(c,d);
+ const saldo=await conferirSaldo(c,d,h);
+ const restante=saldo.total-saldo.lancado;
+ if(restante<=0||restante!==d.saldoEsperado)throw erroDireto('Saldo mudou ou não há saldo devedor. Releia e confirme novamente.',409);
+ const pedido=saldo.detalhe.pedido,numero=String(pedido.numero??'').slice(0,50)||null,cliente=String(pedido.cliente?.nome??'').trim().slice(0,200)||null;
+ const valor=(restante/100).toFixed(2);
+ const resultado=await c.query(`INSERT INTO public.cliente_credito_lancamentos(favorecido,cliente_nome_snapshot,data_lancamento,tipo,descricao,numero_pedido,origem_tipo,origem_empresa,origem_saida,origem_pdv,valor_debito,valor_credito,observacao)
+ VALUES($1,$2,(NOW() AT TIME ZONE 'America/Fortaleza')::date,'BAIXA_PARA_CREDITO',$3,$4,'PEDIDO',$5,$6,$7,$8,0,$9) RETURNING id,valor_debito,valor_credito`,[h.favorecido,cliente,'Baixa para crédito do pedido '+(numero||d.saida),numero,d.empresa,d.saida,d.pdv,valor,d.observacao||null]);
+ const linha=resultado.rows[0],codigo=Number(linha.id);
+ if(!Number.isInteger(codigo)||codigo<=0||codigo>2147483647||centavosBanco(linha.valor_debito)!==restante||centavosBanco(linha.valor_credito)!==0)throw Error('Baixa gravada com dados divergentes.');
+ const recibo={requisicaoId:id,acao:'baixa_credito',codigo,numeroPedido:h.numero_pedido,empresa:d.empresa,saida:d.saida,pdv:d.pdv,valorBaixado:valor};
+ await guardarRecibo(c,id,hash,recibo);
+ return {recibo,reutilizada:false,detalhe:saldo.detalhe};
+}
+async function baixarCredito(payload,opcoes={}){
+ const r=await transacao(c=>baixarCreditoNaTransacao(c,payload),opcoes);
+ return r.pagamento;
+}
+async function testarBaixaCredito(ref){
+ const assert=require('node:assert/strict');
+ const r=await transacao(async c=>{
+  await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+  const h=await resolverPedido(c,ref),s=await conferirSaldo(c,ref,h),restante=s.total-s.lancado;
+  assert.ok(restante>1);
+  const p={...ref,saldoEsperado:(restante/100).toFixed(2),observacao:'TESTE_REVERSAO_BAIXA_CREDITO',requisicaoId:crypto.randomUUID()};
+  await assert.rejects(()=>baixarCreditoNaTransacao(c,{...p,saldoEsperado:((restante-1)/100).toFixed(2)}),/Saldo mudou/);
+  const a=await baixarCreditoNaTransacao(c,p),b=await baixarCreditoNaTransacao(c,p);
+  assert.equal(b.reutilizada,true);assert.deepEqual(a.recibo,b.recibo);
+  await assert.rejects(()=>baixarCreditoNaTransacao(c,{...p,observacao:'diferente'}),/já utilizado/);
+  await assert.rejects(()=>baixarCreditoNaTransacao(c,{...p,requisicaoId:crypto.randomUUID()}),/baixado para crédito/);
+  await assert.rejects(()=>operarDiretoNaTransacao(c,'incluir',null,{...ref,condicao:'V',valor:'1,00',dataPgto:'2026-12-25',requisicaoId:crypto.randomUUID()}),/baixado para crédito/);
+  return {codigo:a.recibo.codigo,id:p.requisicaoId,saldoConfirmado:true,baixaIdempotente:true,duplicacaoBloqueada:true,pagamentoAposBaixaBloqueado:true};
+ },{testeReversao:true});
+ const x=await pool.query('SELECT (SELECT count(*) FROM public.cliente_credito_lancamentos WHERE id=$1) baixas,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=$2::uuid) operacoes',[r.pagamento.codigo,r.pagamento.id]);
+ assert.ok(Object.values(x.rows[0]).every(n=>Number(n)===0));
+ return {...r.pagamento,semPersistencia:true};
+}
 async function testarFluxoDireto(ref){
  const assert=require('node:assert/strict');
  const base={...ref,condicao:'V',valor:'10,00',dataPgto:'2026-12-25',observacao:'TESTE_REVERSAO_DIRETO',requisicaoId:crypto.randomUUID()};
@@ -280,4 +334,4 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito};
