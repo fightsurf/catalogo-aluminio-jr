@@ -26,6 +26,13 @@ test('volumes, vinculo e fase sao atomicos com identidade historica exata', asyn
   const original=await snapshot();
   for (const [changes,error] of [[{empresa:9},/inexistente/],[{numeroPedido:'0002'},/divergente/],[{versao:'antiga'},/desatualizada/],[{codigoCarrada:21},/Vinculo/]]) await assert.rejects(()=>salvarNaTransacao(db,{...p,...changes}),error);
   await db.exec('BEGIN');
+  await db.exec('UPDATE erp_operacional.mapa_numero_pedido SET empresa_origem=NULL WHERE numero_pedido=1');
+  await assert.rejects(()=>salvarNaTransacao(db,{...p,empresa:-1}),/inexistente/);
+  await db.exec('ROLLBACK');
+  await db.exec("INSERT INTO public.carradas_pedidos_fases(codigo_carrada,numero_pedido,saida,fase_codigo,valor_boolean) VALUES(20,'0001',500,'ETIQUETA_VOLUMES',true)");
+  await assert.rejects(()=>salvarNaTransacao(db,p),/Etiqueta/);
+  await db.exec("DELETE FROM public.carradas_pedidos_fases WHERE fase_codigo='ETIQUETA_VOLUMES'");
+  await db.exec('BEGIN');
   const a=await salvarNaTransacao(db,p);
   assert.equal(a.alterado,true);
   assert.deepEqual(await snapshot(),{volumes:'6',qtde_volume:6,valor_boolean:true});
