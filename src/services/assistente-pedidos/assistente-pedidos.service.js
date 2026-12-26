@@ -100,6 +100,7 @@ async function criarEstrutura() {
           subtotal NUMERIC(14,2) NOT NULL
         );
 
+        ALTER TABLE assistente_pre_pedidos ADD COLUMN IF NOT EXISTS confirmacao_payload JSONB;
         CREATE INDEX IF NOT EXISTS idx_assistente_pre_pedidos_status_criado
           ON assistente_pre_pedidos(status, criado_em DESC);
         CREATE INDEX IF NOT EXISTS idx_assistente_pre_pedidos_carrada
@@ -379,68 +380,89 @@ async function buscarPrePedido(id, client = pool) {
   return { ...pedido, itens: itensResult.rows };
 }
 
-async function confirmarPrePedido(id) {
+function erroConfirmacao(mensagem,status=400){return Object.assign(new Error(mensagem),{status});}
+function dataComercialHoje(){
+  const partes=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+  return partes.year+'-'+partes.month+'-'+partes.day;
+}
+async function confirmarPrePedido(id, opcoes={}) {
   await criarEstrutura();
   const client = await pool.connect();
-  let pedido;
+  let pedido,payload;
   try {
     await client.query('BEGIN');
     const lock = await client.query('SELECT * FROM assistente_pre_pedidos WHERE id = $1 FOR UPDATE', [inteiroPositivo(id, 'id')]);
     pedido = lock.rows[0];
-    if (!pedido) throw new Error('Pré-pedido não encontrado.');
+    if (!pedido) throw erroConfirmacao('Pré-pedido não encontrado.',404);
     if (pedido.status === 'confirmado') {
+      const completo=await buscarPrePedido(id,client);
       await client.query('COMMIT');
-      return { jaConfirmado: true, pedido: await buscarPrePedido(id) };
+      return { jaConfirmado: true, pedido:completo };
     }
-    if (pedido.status === 'confirmando') throw new Error('Este pré-pedido já está sendo confirmado.');
-    await client.query("UPDATE assistente_pre_pedidos SET status='confirmando', atualizado_em=NOW(), erro_confirmacao=NULL WHERE id=$1", [pedido.id]);
+    if (process.env.PEDIDOS_V2_ESCRITA !== '1') throw erroConfirmacao('A gravação de pedidos no PostgreSQL ainda não está habilitada.',409);
+    const pendente=pedido.confirmacao_payload;
+    if (pendente) {
+      if (!['confirmando','erro_confirmacao'].includes(pedido.status)) throw erroConfirmacao('Estado da confirmação divergente. Consulte o administrador.',409);
+      if (!pendente.requisicaoId || opcoes.reenviar !== true ||
+          (opcoes.vendedor != null && Number(opcoes.vendedor)!==pendente.vendedor) ||
+          (opcoes.volumes != null && Number(opcoes.volumes)!==pendente.volumes)) throw erroConfirmacao('Confirme o reenvio do pedido original, sem alterar vendedor ou volumes.',409);
+      payload=pendente;
+    } else {
+      if (pedido.status !== 'aguardando_confirmacao') throw erroConfirmacao('Tentativa anterior sem comprovante. Revise manualmente antes de confirmar.',409);
+      const vendedor=Number(opcoes.vendedor),volumes=Number(opcoes.volumes);
+      if (!Number.isSafeInteger(vendedor)||vendedor<=0||vendedor>2147483647) throw erroConfirmacao('Selecione um vendedor ativo.');
+      if (opcoes.volumes===null||opcoes.volumes===undefined||String(opcoes.volumes).trim()===''||!Number.isSafeInteger(volumes)||volumes<0||volumes>2147483647) throw erroConfirmacao('Informe a quantidade de volumes, inclusive zero quando aplicável.');
+      const vend=await client.query('SELECT id FROM public.vendedores WHERE id=$1 AND ativo=true FOR KEY SHARE',[vendedor]);
+      if(vend.rowCount!==1)throw erroConfirmacao('Vendedor inexistente ou inativo.');
+      const completo=await buscarPrePedido(id,client);
+      const observacoes = [
+        `Assistente de pedidos #${completo.id}`,
+        `Entrega: ${completo.cidade} - ${completo.uf}`,
+        completo.coleta_fabrica ? 'Coleta na fábrica' : `Transportadora: ${completo.transportadora_nome}`,
+        limparTexto(completo.observacao)
+      ].filter(Boolean).join(' | ');
+      payload={
+        requisicaoId:crypto.randomUUID(),
+        data:dataComercialHoje(),
+        favorecido:Number(completo.favorecido),
+        vendedor,volumes,
+        obs:observacoes,
+        total:Number(completo.total),
+        carrada_codigo:Number(completo.carrada_codigo),
+        aviso_whatsapp_carrada:false,
+        itens:completo.itens.map(item=>({produto_id:Number(item.produto_id),quantidade:Number(item.quantidade),preco:Number(item.preco)}))
+      };
+      if (!payload.itens.length)throw erroConfirmacao('Pré-pedido sem itens.');
+    }
+    await client.query("UPDATE assistente_pre_pedidos SET status='confirmando',confirmacao_payload=$2::jsonb,atualizado_em=NOW(),erro_confirmacao=NULL WHERE id=$1",[pedido.id,JSON.stringify(payload)]);
     await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK');
-    client.release();
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>{});
     throw error;
-  }
-  client.release();
+  } finally {client.release();}
 
-  try {
-    const completo = await buscarPrePedido(id);
-    const observacoes = [
-      `Assistente de pedidos #${completo.id}`,
-      `Entrega: ${completo.cidade} - ${completo.uf}`,
-      completo.coleta_fabrica ? 'Coleta na fábrica' : `Transportadora: ${completo.transportadora_nome}`,
-      limparTexto(completo.observacao)
-    ].filter(Boolean).join(' | ');
-
-    const resultado = await pedidosInsercaoV2Service.inserirPedido({
-      data: new Date().toISOString().slice(0, 10),
-      favorecido: Number(completo.favorecido),
-      obs: observacoes,
-      volumes: Number(completo.quantidade_itens),
-      total: Number(completo.total),
-      carrada_codigo: Number(completo.carrada_codigo),
-      itens: completo.itens.map((item) => ({
-        produto_id: Number(item.produto_id),
-        quantidade: Number(item.quantidade),
-        preco: Number(item.preco)
-      }))
-    });
-
-    const numeroPedido = resultado?.pedido?.numero || resultado?.numero || null;
-    await pool.query(
-      `UPDATE assistente_pre_pedidos
-       SET status='confirmado', pedido_legado_numero=$2, confirmado_em=NOW(), atualizado_em=NOW(), erro_confirmacao=NULL
-       WHERE id=$1`,
-      [completo.id, numeroPedido]
-    );
-    return { jaConfirmado: false, resultado, pedido: await buscarPrePedido(id) };
-  } catch (error) {
-    await pool.query(
-      `UPDATE assistente_pre_pedidos
-       SET status='erro_confirmacao', erro_confirmacao=$2, atualizado_em=NOW()
-       WHERE id=$1`,
-      [pedido.id, error.message]
-    );
-    throw error;
+  try{
+    const resultado=await pedidosInsercaoV2Service.inserirPedido(payload);
+    const numeroPedido=String(resultado?.pedido?.numero||'').trim();
+    const idMestre=Number(resultado?.pedido?.idMestre??resultado?.pedido?.saida);
+    if(resultado?.salvamentoIncerto||!numeroPedido||!Number.isSafeInteger(idMestre)||idMestre<=0||resultado.carradaVinculada?.sucesso!==true){
+      throw erroConfirmacao('Gravação não confirmada. Confira/reenvie a mesma solicitação.',409);
+    }
+    await pool.query(`
+      UPDATE assistente_pre_pedidos SET status='confirmado',pedido_legado_numero=$2,
+      confirmado_em=COALESCE(confirmado_em,NOW()),atualizado_em=NOW(),erro_confirmacao=NULL
+      WHERE id=$1 AND confirmacao_payload->>'requisicaoId'=$3 AND status IN ('confirmando','erro_confirmacao')
+    `,[pedido.id,numeroPedido,payload.requisicaoId]);
+    return {jaConfirmado:resultado.reutilizada===true,resultado,pedido:await buscarPrePedido(id)};
+  }catch(error){
+    // Uma resposta perdida depois do commit nunca autoriza outro pedido.
+    // Não sobrescrever o estado confirmado por uma tentativa concorrente.
+    await pool.query(`
+      UPDATE assistente_pre_pedidos SET status='erro_confirmacao',
+      erro_confirmacao='Gravação não confirmada. Confira/reenvie a mesma solicitação.',
+      atualizado_em=NOW() WHERE id=$1 AND status='confirmando' AND confirmacao_payload->>'requisicaoId'=$2
+    `,[pedido.id,payload.requisicaoId]);
+    throw erroConfirmacao('Gravação não confirmada. Confira/reenvie a mesma solicitação.',409);
   }
 }
 
