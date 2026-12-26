@@ -118,7 +118,7 @@ async function alterarCarradaPedido(req, res) {
       data
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(Number(error.statusCode || 400)).json({
       success: false,
       message: error.message || 'Erro ao alterar carrada do pedido.',
       error: error.message
