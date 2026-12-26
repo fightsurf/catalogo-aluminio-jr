@@ -225,11 +225,25 @@ async function consultarRascunho({ rascunho_id }) {
   if (!ID_RE.test(texto(rascunho_id))) falhar('ID do rascunho inválido.');
   await estrutura();
   const r = await pool.query(`
-    SELECT id, status, resumo, pedido_resultado, erro, expira_em, confirmado_em
+    SELECT id, status, resumo, pedido_resultado, erro, expira_em, confirmado_em, payload
     FROM mcp_pedidos_rascunhos WHERE id=$1
   `, [rascunho_id]);
   if (!r.rows.length) falhar('Rascunho não encontrado.');
-  const row = r.rows[0];
+  let row = r.rows[0];
+  // Se a gravação confirmou e a atualização do rascunho falhou, recupera
+  // exclusivamente o comprovante; nunca cria outro pedido nem envia aviso.
+  if (process.env.PEDIDOS_V2_ESCRITA === '1' &&
+      ['em_processamento','revisao_necessaria'].includes(row.status) &&
+      row.payload?.versao_fluxo === VERSAO_FLUXO && row.payload.aviso_whatsapp_carrada === false) {
+    const resultado = await pedidosService.consultarPedidoPorRequisicao({
+      ...row.payload, aviso_whatsapp_carrada: false, requisicaoId: rascunho_id
+    });
+    if (resultado?.pedido?.numero) {
+      // O estado efetivo é confirmado pelo recibo transacional; a consulta
+      // MCP continua somente leitura, inclusive para tokens sem pedidos:write.
+      row={...row,status:'confirmado',pedido_resultado:resultado,erro:null};
+    }
+  }
   return {
     rascunho_id: row.id, status: row.status,
     expirado: new Date(row.expira_em).getTime() <= Date.now(),
@@ -284,7 +298,7 @@ async function confirmarPedido({ rascunho_id, codigo_confirmacao, confirmacao })
           mensagem: 'Produto ou preço alterado desde a preparação. Faça um novo rascunho; nada foi gravado.' };
       }
     }
-    const resultado = await pedidosService.inserirPedido({ ...payload, aviso_whatsapp_carrada: false });
+    const resultado = await pedidosService.inserirPedido({ ...payload, aviso_whatsapp_carrada: false, requisicaoId: rascunho_id });
     const pedido = resultado?.pedido || resultado?.data?.pedido || resultado?.data || resultado;
     const numero = texto(pedido?.numero);
     if (!numero) {
@@ -323,7 +337,7 @@ async function confirmarPedido({ rascunho_id, codigo_confirmacao, confirmacao })
     await pool.query(`
       UPDATE mcp_pedidos_rascunhos SET status='revisao_necessaria',
         erro='A gravação teve resultado incerto. Conferir no legado antes de repetir.'
-      WHERE id=$1
+      WHERE id=$1 AND status='em_processamento'
     `, [rascunho_id]);
     return { status: 'revisao_necessaria', rascunho_id, mensagem: 'Resultado da gravação incerto. Conferir o sistema legado; não reenviar automaticamente.' };
   }
