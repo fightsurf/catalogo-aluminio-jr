@@ -1,0 +1,29 @@
+name: Migracao PostgreSQL - teste isolado
+on:
+  push:
+    branches: [migracao-ci-isolado-20261226]
+permissions:
+  contents: read
+jobs:
+  regressao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Dependencias isoladas
+        run: npm install --prefix "$RUNNER_TEMP/migracao-runtime" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.3.14 jsdom@26.1.0 express@4.21.2 pg@8.13.3
+      - name: Sintaxe dos arquivos atuais
+        run: |
+          node --check src/services/legado/carradas/carradas-escrita.service.js
+          node --check src/services/legado/carradas/carradas.service.js
+          node --check src/services/legado/postgres-leitura/carradas.service.js
+          node --check src/services/legado/postgres-leitura/query.js
+      - name: Regressao sem banco externo
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js
