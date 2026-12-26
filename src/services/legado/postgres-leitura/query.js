@@ -229,7 +229,10 @@ function tableProjection(name, schema, edits = {}) {
     const escopo = edits.porSaidaPedido ? ` WHERE v.numero_pedido IN (
       SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1
       UNION SELECT numero_pedido FROM erp_operacional.pedidos_v2 WHERE saida_compat=$1
-    )` : header && edits.porNumeroPedido ? " WHERE UPPER(COALESCE(m.numero_original,v.numero)) LIKE $1 ESCAPE ''"  : '';
+    )` : header && edits.porNumeroExato ? ` WHERE v.numero_pedido IN (
+      SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE TRIM(numero_original) = $1
+      UNION SELECT numero_pedido FROM erp_operacional.pedidos_v2 WHERE TRIM(numero) = $1
+    ) AND TRIM(COALESCE(m.numero_original,v.numero)) = $1` : header && edits.porNumeroPedido ? " WHERE UPPER(COALESCE(m.numero_original,v.numero)) LIKE $1 ESCAPE ''"  : '';
     if(header && (edits.carradasV2==='pedidos-financeiro' || edits.chavePedidoV2)) columns.push('v.numero_pedido AS chave_pedido_v2');
     const normal=`SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'}${escopo}`;
     if(header)return `${name.toLowerCase()} AS ${edits.escopoFavorecidosPedido ? '' : 'NOT '}MATERIALIZED (${normal})`;
@@ -298,7 +301,10 @@ function prepare(sql, params, schema, edits = {}) {
   if (edits.porNumeroPedido && (typeof params[0] !== 'string' || !/^\d+%$/.test(params[0]) || !/\bUPPER\(T\.NUMERO\)\s+LIKE\s+\$1\b/i.test(inspected.sql))) {
     throw unavailable('SQL_PARAMETROS_INVALIDOS');
   }
-  const escopoFavorecidosPedido = Boolean(edits.v2 && (edits.porSaidaPedido || edits.porNumeroPedido) && inspected.tables.includes('SAIDAS') && inspected.tables.includes('FAVORECIDOS'));
+  if (edits.porNumeroExato && (params.length !== 1 || typeof params[0] !== 'string' || !params[0].trim() || params[0] !== params[0].trim() || !/\bTRIM\(T\.NUMERO\)\s*=\s*\$1\b/i.test(inspected.sql))) {
+    throw unavailable('SQL_PARAMETROS_INVALIDOS');
+  }
+  const escopoFavorecidosPedido = Boolean(edits.v2 && (edits.porSaidaPedido || edits.porNumeroPedido || edits.porNumeroExato) && inspected.tables.includes('SAIDAS') && inspected.tables.includes('FAVORECIDOS'));
   const options = { ...edits, escopoFavorecidosPedido };
   const tabelas = escopoFavorecidosPedido ? ['SAIDAS', ...inspected.tables.filter(name => name !== 'SAIDAS')] : inspected.tables;
   const ctes = tabelas.map(name => name === 'FAVORECIDOS'
@@ -328,7 +334,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, chavePedidoV2 = false, leituraCompacta = false } = {}) {
+  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, chavePedidoV2 = false, leituraCompacta = false } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
@@ -356,6 +362,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         edits.carradasV2 = carradasV2;
         edits.porSaidaPedido = porSaidaPedido;
         edits.porNumeroPedido = porNumeroPedido;
+        edits.porNumeroExato = porNumeroExato;
         edits.chavePedidoV2 = chavePedidoV2;
       }
       if(inspected.tables.includes('FUNCIONARIOS')) {

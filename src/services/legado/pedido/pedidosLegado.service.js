@@ -342,11 +342,27 @@ async function buscarItensPedido(idMestre) {
     `/api/legado/pedidos/${idMestre}/itens`
   );
 
-  const pedido = response.data || null;
+  return normalizarItensPedido(idMestre, response.data || null);
+}
 
-  if (!pedido) {
-    return null;
-  }
+async function abrirPedidoPorNumero(numero) {
+  const response = await legadoBridgeService.get('/api/legado/pedidos/abrir', {
+    numero: normalizarNumeroPedido(numero)
+  });
+  const bases = Array.isArray(response.data) ? response.data.map(normalizarPedido) : [];
+  const [pedidos, detalhe] = await Promise.all([
+    bases.length > 1
+      ? Promise.all(bases.map(async base => (await enriquecerPedidosComPagamentos([base]))[0]))
+      : enriquecerPedidosComPagamentos(bases, response.resumoFinanceiro),
+    bases.length === 1 && response.itensPedido
+      ? normalizarItensPedido(bases[0].idMestre, response.itensPedido) : null
+  ]);
+  if (pedidos.length === 1 && !detalhe) throw new Error('Não foi possível confirmar o detalhe do pedido.');
+  return { pedidos, detalhe };
+}
+
+async function normalizarItensPedido(idMestre, pedido) {
+  if (!pedido) return null;
   const versaoCopia=process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PEDIDOS_V2_COPIA_LEITURA==='1'
     ? await require('../../pedidos/pedidos-v2-leitura.service').consultarVersaoCopia(idMestre,pedido.itens) : undefined;
   if (pedido.origemPostgresV2 === true) return {
@@ -848,6 +864,7 @@ async function particionarPedido(idMestre, payload = {}) {
 
 module.exports = {
   pesquisarPedidos,
+  abrirPedidoPorNumero,
   buscarItensPedido,
   buscarDetalhePedido,
   listarCarradasDisponiveis,

@@ -18,6 +18,40 @@ function assertReadOnly(method, path) {
 
 function createDispatcher({ services = {} } = {}) {
   const service = name => services[name] || load(name);
+  async function resumoFinanceiroConfirmado(rows, numero, referenciaFinanceira) {
+    const r = rows[0];
+    if (referenciaFinanceira && rows.length === 1 && Number.isInteger(r.chave_pedido_v2) &&
+        r.empresa === -1 && r.pdv === 0 && r.situacao === 'N' &&
+        Number.isSafeInteger(r.saida) && r.saida > 0 && String(r.numero || '').trim() === numero) {
+      try {
+        const [resumo] = await service('pagamentos').enriquecerPedidosComResumo([{
+          chavePedidoV2: r.chave_pedido_v2, empresa: r.empresa, saida: r.saida, pdv: r.pdv,
+          numero, data: r.data, favorecido: r.favorecido ?? null, vendedor: r.vendedor ?? null,
+          total: Number(r.total ?? 0)
+        }]);
+        if (resumo) return { numero, empresa: resumo.empresa, saida: resumo.saida, pdv: resumo.pdv,
+          totalPago: resumo.totalPago, saldoRestante: resumo.saldoRestante };
+      } catch (_) { /* O consumidor mantém a busca financeira anterior. */ }
+    }
+    return undefined;
+  }
+
+  async function detalhePedido(id, tipo, referencia = null) {
+    const module = service('pedidos');
+    if (tipo !== 'carradas-disponiveis' && process.env.PEDIDOS_V2_PROJECAO === '1') {
+      const leituraV2=services.pedidosV2 || require('../../pedidos/pedidos-v2-leitura.service');
+      const nativo = await (process.env.PEDIDOS_V2_HISTORICO_EDICAO==='1' && typeof leituraV2.consultarDetalheEditavel==='function' ? leituraV2.consultarDetalheEditavel(id) : leituraV2.consultarDetalheNativo(id));
+      if (nativo) return tipo === 'itens' ? { origemPostgresV2:true, versao:nativo.versao, carradaAtual:nativo.carradaAtual, itens:nativo.itens, valorEmbutido:nativo.valorEmbutido, pedido:nativo } : nativo;
+    }
+    if (tipo === 'carradas-disponiveis') return module.listarCarradasDisponiveisParaPedido(id);
+    // A referência só é criada pelo ramo interno de abertura exata, após
+    // consultar um cabeçalho único. Nunca vem de parâmetros enviados pelo cliente.
+    const detalhe = missing(await (tipo === 'itens' && referencia !== null
+      ? module.buscarItensDaReferencia(id, referencia)
+      : module.buscarDetalheEdicaoPedido(id, undefined, { somenteItens: tipo === 'itens' })), 'Pedido não encontrado.');
+    return tipo === 'itens' ? { carradaAtual: detalhe.carradaAtual || null, itens: detalhe.itens || [] } : detalhe;
+  }
+
   async function execute(method, rawPath, { query = {}, body = {} } = {}) {
     const url = new URL(rawPath, 'http://legado.internal');
     const path = url.pathname.replace(/\/$/, '') || '/';
@@ -72,38 +106,33 @@ function createDispatcher({ services = {} } = {}) {
       const rows = await module.pesquisarPedidos(filters, { referenciaFinanceira });
       const data = rows.map(module.mapPedidoBase);
       const resultado = { success: true, data };
-      // Para um único pedido ativo, a busca financeira por prefixo encontraria
-      // esse mesmo identificador. Aproveite o cabeçalho já consultado. Não
-      // altere os desempates, os cancelados ou as chaves parciais históricas.
-      const r = rows[0];
-      if (referenciaFinanceira && rows.length === 1 && Number.isInteger(r.chave_pedido_v2) &&
-          r.empresa === -1 && r.pdv === 0 && r.situacao === 'N' &&
-          Number.isSafeInteger(r.saida) && r.saida > 0 && String(r.numero || '').trim() === numero) {
-        try {
-          const [resumo] = await service('pagamentos').enriquecerPedidosComResumo([{
-            chavePedidoV2: r.chave_pedido_v2, empresa: r.empresa, saida: r.saida, pdv: r.pdv,
-            numero, data: r.data, favorecido: r.favorecido ?? null, vendedor: r.vendedor ?? null,
-            total: Number(r.total ?? 0)
-          }]);
-          if (resumo) resultado.resumoFinanceiro = {
-            numero, empresa: resumo.empresa, saida: resumo.saida, pdv: resumo.pdv,
-            totalPago: resumo.totalPago, saldoRestante: resumo.saldoRestante
-          };
-        } catch (_) { /* Sem resumo confirmado, o consumidor mantém a busca anterior. */ }
+      const resumo = await resumoFinanceiroConfirmado(rows, numero, referenciaFinanceira);
+      if (resumo) resultado.resumoFinanceiro = resumo;
+      return resultado;
+    }
+    if (path === '/api/legado/pedidos/abrir') {
+      const numero = String(filters.numero || '').trim();
+      if (!numero) throw Object.assign(new Error('Informe o número do pedido.'), { status: 400 });
+      const module = service('pedidos');
+      const rows = await module.consultarPorNumeroExato(numero);
+      const resultado = { success: true, data: rows.map(module.mapPedidoBase) };
+      // Não escolher arbitrariamente quando o número histórico é duplicado.
+      if (rows.length !== 1) return resultado;
+      const r = rows[0], id = String(r.saida ?? '');
+      if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) {
+        throw Object.assign(new Error('Identidade do pedido não confirmada.'), { status: 409 });
       }
+      const [resumo, itensPedido] = await Promise.all([
+        resumoFinanceiroConfirmado(rows, numero, /^\d+$/.test(numero)),
+        detalhePedido(id, 'itens', numero)
+      ]);
+      if (resumo) resultado.resumoFinanceiro = resumo;
+      resultado.itensPedido = itensPedido;
       return resultado;
     }
     if ((match = path.match(/^\/api\/legado\/pedidos\/([^/]+)\/(detalhe|itens|carradas-disponiveis)$/))) {
-      const module = service('pedidos');
       const id = decodeURIComponent(match[1]);
-      if (match[2] !== 'carradas-disponiveis' && process.env.PEDIDOS_V2_PROJECAO === '1') {
-        const leituraV2=services.pedidosV2 || require('../../pedidos/pedidos-v2-leitura.service');
-        const nativo = await (process.env.PEDIDOS_V2_HISTORICO_EDICAO==='1' && typeof leituraV2.consultarDetalheEditavel==='function' ? leituraV2.consultarDetalheEditavel(id) : leituraV2.consultarDetalheNativo(id));
-        if (nativo) return { success: true, data: match[2] === 'itens' ? { origemPostgresV2:true, versao:nativo.versao, carradaAtual:nativo.carradaAtual, itens:nativo.itens, valorEmbutido:nativo.valorEmbutido, pedido:nativo } : nativo };
-      }
-      if (match[2] === 'carradas-disponiveis') return { success: true, data: await module.listarCarradasDisponiveisParaPedido(id) };
-      const detalhe = missing(await module.buscarDetalheEdicaoPedido(id, undefined, { somenteItens: match[2] === 'itens' }), 'Pedido não encontrado.');
-      return { success: true, data: match[2] === 'itens' ? { carradaAtual: detalhe.carradaAtual || null, itens: detalhe.itens || [] } : detalhe };
+      return { success: true, data: await detalhePedido(id, match[2]) };
     }
     if ((match = path.match(/^\/api\/pedidos-cliente\/([^/]+)(\/perfil-compras)?$/))) {
       const id = Number(decodeURIComponent(match[1]));

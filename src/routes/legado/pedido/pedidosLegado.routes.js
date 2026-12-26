@@ -36,6 +36,7 @@ router.put('/pedidos/resumo-ia/config-voz', requireAuth, async (req, res) => {
   }
 });
 router.get('/pedidos', controller.pesquisarPedidos);
+router.get('/pedidos/abrir', controller.abrirPedidoPorNumero);
 router.post('/pedidos/:idMestre/resumo-ia', requireAuth, async (req, res) => {
   try {
     const data = await resumoIA.gerarResumo(req.params.idMestre, req.body?.tipo || 'automatico');

@@ -140,6 +140,17 @@ test('cabeçalhos V2 limitam os cadastros sem alterar mapeamento de identidades'
   assert.equal(rows[0].chave_pedido_v2, 10);
   assert.equal(rows[0].f_nome,'José %_D\'Ávila');
   assert.equal(rows[0].v_nome,'Vendedor atualizado');
+  const service = f.loadService('pedidos');
+  assert.deepEqual((await service.consultarPorNumeroExato('0020215')).map(r=>r.saida), [210]);
+  assert.equal((await service.consultarPorNumeroExato('002021')).length, 0, 'prefixo não abre pedido diferente');
+  assert.equal((await service.consultarPorNumeroExato('9999999')).length, 0);
+  await f.pg.exec(`
+    INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,tipopadrao,situacao,favorecido,vendedor,total)
+    VALUES (-21,'0020215',1,'N',1001,201,75);
+    INSERT INTO erp_operacional.mapa_numero_pedido VALUES (-21,'0020215',-1,221,0);
+  `);
+  assert.deepEqual(Array.from(await service.consultarPorNumeroExato('0020215'),r=>r.saida).sort(),[210,221]);
+
 });
 
 test('serviço da tela evita a segunda busca de cabeçalho e preserva fallback', async () => {

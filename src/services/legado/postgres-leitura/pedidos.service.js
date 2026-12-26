@@ -106,13 +106,13 @@ async function buscarCarradaAtualDoPedido(numeroPedido, executor = database) {
   return mapCarradaAtual(rows[0]);
 }
 
-async function pesquisarPedidos(filtros = {}, { referenciaFinanceira = false } = {}) {
+async function consultarCabecalhos(filtros = {}, { referenciaFinanceira = false, numeroExato = false } = {}) {
   const numero = textoOuVazio(filtros.numero);
   const cliente = textoOuVazio(filtros.cliente);
   const data = textoOuVazio(filtros.data);
 
-  const porNumeroPedido = /^\d{6,}$/.test(numero);
-  const chavePedidoV2 = referenciaFinanceira && porNumeroPedido && database.projecaoV2Ativa?.() === true;
+  const porNumeroPedido = !numeroExato && /^\d{6,}$/.test(numero);
+  const chavePedidoV2 = referenciaFinanceira && (porNumeroPedido || numeroExato) && database.projecaoV2Ativa?.() === true;
   let sql = `
     SELECT
       ${chavePedidoV2 ? 'T.CHAVE_PEDIDO_V2,' : ''}
@@ -147,8 +147,8 @@ async function pesquisarPedidos(filtros = {}, { referenciaFinanceira = false } =
   const params = [];
 
   if (numero) {
-    sql += ` AND UPPER(T.NUMERO) LIKE ? ESCAPE '' `;
-    params.push(`${numero.toUpperCase()}%`);
+    sql += numeroExato ? ' AND TRIM(T.NUMERO) = ? ' : " AND UPPER(T.NUMERO) LIKE ? ESCAPE '' ";
+    params.push(numeroExato ? numero : `${numero.toUpperCase()}%`);
   }
 
   if (cliente) {
@@ -167,7 +167,29 @@ async function pesquisarPedidos(filtros = {}, { referenciaFinanceira = false } =
 
   sql += ` ORDER BY T.DATA DESC NULLS LAST, T.NUMERO DESC NULLS LAST`;
 
-  return database.query(sql, params, { porNumeroPedido, chavePedidoV2, leituraCompacta: true });
+  return database.query(sql, params, { porNumeroPedido, porNumeroExato: numeroExato, chavePedidoV2, leituraCompacta: true });
+}
+
+async function pesquisarPedidos(filtros = {}, options = {}) {
+  return consultarCabecalhos(filtros, options);
+}
+
+// Links diretos não usam LIKE, completamento por prefixo ou filtros de pesquisa.
+// O resultado pode conter mais de uma identidade histórica; o chamador decide.
+async function consultarPorNumeroExato(numero) {
+  const texto = textoOuVazio(numero);
+  if (!texto) throw Object.assign(new Error('Informe o número do pedido.'), { status: 400 });
+  return consultarCabecalhos({ numero: texto }, { numeroExato: true, referenciaFinanceira: true });
+}
+
+// Somente após o cabeçalho confirmar o identificador e o número nesta mesma
+// abertura. Não relê SAIDAS para descobrir novamente o número da carrada.
+async function buscarItensDaReferencia(idMestre, numero) {
+  const [itens, carradaAtual] = await Promise.all([
+    buscarItensPedido(idMestre),
+    buscarCarradaAtualDoPedido(numero)
+  ]);
+  return { itens, carradaAtual };
 }
 
 async function buscarPedidoPorId(idMestre, executor = database) {
@@ -314,6 +336,8 @@ async function buscarDetalheEdicaoPedido(idMestre, executor = database, { soment
 
 module.exports = {
   pesquisarPedidos,
+  consultarPorNumeroExato,
+  buscarItensDaReferencia,
   buscarPedidoPorId,
   buscarDetalheEdicaoPedido,
   buscarItensPedido,

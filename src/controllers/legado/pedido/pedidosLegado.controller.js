@@ -36,6 +36,18 @@ async function pesquisarPedidos(req, res) {
   }
 }
 
+async function abrirPedidoPorNumero(req, res) {
+  try {
+    const numero = textoOuVazio(req.query.numero);
+    if (!numero) return res.status(400).json({ success: false, message: 'Informe o número do pedido.' });
+    const data = await pedidosLegadoService.abrirPedidoPorNumero(numero);
+    if (!data.pedidos.length) return res.status(404).json({ success: false, message: 'Pedido não encontrado.' });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: 'Erro ao abrir pedido.', error: error.message });
+  }
+}
+
 async function buscarItensPedido(req, res) {
   try {
     const { idMestre } = req.params;
@@ -305,6 +317,7 @@ async function copiarPedido(req, res) {
 
 module.exports = {
   pesquisarPedidos,
+  abrirPedidoPorNumero,
   buscarItensPedido,
   listarCarradasDisponiveis,
   alterarCarradaPedido,

@@ -3395,9 +3395,11 @@
       }
     }
 
-    async function carregarPedidoSelecionado(pedidoBase) {
+    async function carregarPedidoSelecionado(pedidoBase, detalheJaCarregado = null) {
       limparBuscaEmbutidoEdicao();
-      const jsonItens = await fetchJson(`/api/legado/pedidos/${pedidoBase.idMestre}/itens`);
+      const aberturaDireta = detalheJaCarregado !== null;
+      const jsonItens = aberturaDireta ? { data: detalheJaCarregado }
+        : await fetchJson(`/api/legado/pedidos/${pedidoBase.idMestre}/itens`);
 
       const nativo = jsonItens?.data?.origemPostgresV2 === true;
       if (nativo && (!jsonItens.data.pedido || Number(jsonItens.data.pedido.idMestre)!==Number(pedidoBase.idMestre) || !jsonItens.data.versao)) {
@@ -3444,13 +3446,54 @@
       renderizarPedidoCompleto();
       // A tabela de consulta usa as mesmas fotos do catálogo exibidas durante a edição.
       // Se o catálogo estiver indisponível, mantém a tabela com a indicação "Sem foto".
-      try {
-        await buscarCatalogoAtualEdicao();
-      } catch (_) {
-        catalogoProdutosEdicao = new Map();
+      async function atualizarFotos() {
+        try {
+          await buscarCatalogoAtualEdicao();
+        } catch (_) {
+          catalogoProdutosEdicao = new Map();
+        }
+        if (!modoEdicao && String(pedidoCarregado?.idMestre) === String(pedidoBase.idMestre)) {
+          renderizarItens(pedidoCarregado);
+        }
       }
-      if (!modoEdicao && String(pedidoCarregado?.idMestre) === String(pedidoBase.idMestre)) {
-        renderizarItens(pedidoCarregado);
+      if (aberturaDireta) {
+        // O pedido já está pronto. Fotos do catálogo não bloqueiam a abertura.
+        void atualizarFotos();
+      } else await atualizarFotos();
+    }
+
+    async function abrirPedidoDireto(numero) {
+      limparCliente();
+      limparItens();
+      limparResultados();
+      setMensagem('Carregando pedido...');
+      try {
+        const json = await fetchJson(`/api/legado/pedidos/abrir?numero=${encodeURIComponent(numero)}`);
+        const pedidos = Array.isArray(json?.data?.pedidos) ? json.data.pedidos : [];
+        pedidosEncontrados = pedidos;
+        if (!pedidos.length) {
+          setMensagem('Pedido não encontrado.', true);
+          return;
+        }
+        if (pedidos.length > 1) {
+          renderizarResultados(pedidos);
+          setMensagem('Mais de um pedido com esse número. Selecione o pedido correto.');
+          return;
+        }
+        const pedido = pedidos[0], detalhe = json.data.detalhe;
+        if (String(pedido.numero || '').trim() !== numero || !detalhe || !Array.isArray(detalhe.itens)) {
+          throw new Error('Não foi possível confirmar o pedido solicitado.');
+        }
+        // O cabeçalho, o saldo e o detalhe vieram juntos. Não solicite /itens novamente.
+        renderizarResultados(pedidos);
+        await carregarPedidoSelecionado(pedido, detalhe);
+        marcarResultadoAtivo(0);
+        setMensagem('Pedido carregado.');
+      } catch (error) {
+        limparCliente();
+        limparItens();
+        limparResultados();
+        setMensagem(error.message || 'Erro ao abrir pedido.', true);
       }
     }
 
@@ -4028,8 +4071,10 @@
       if (filtrosUrl.cliente) clientePedidoInput.value = filtrosUrl.cliente;
       if (filtrosUrl.data) dataPedidoInput.value = filtrosUrl.data;
 
-      if (filtrosUrl.numero || filtrosUrl.cliente || filtrosUrl.data) {
-        pesquisarPedidos(filtrosUrl);
+      if (filtrosUrl.numero && !filtrosUrl.cliente && !filtrosUrl.data) {
+        return abrirPedidoDireto(filtrosUrl.numero);
+      } else if (filtrosUrl.numero || filtrosUrl.cliente || filtrosUrl.data) {
+        return pesquisarPedidos(filtrosUrl);
       }
     });
   </script>
