@@ -1350,6 +1350,11 @@
           botao.textContent = 'Baixando...';
         }
 
+        if(estado.financeiroV2){
+          const pendente=controlePagamento.iniciar({empresa:estado.pedidoSelecionado.empresa,saida:estado.pedidoSelecionado.saida,pdv:estado.pedidoSelecionado.pdv,saldoEsperado:saldo.toFixed(2),observacao:`Baixa para crédito feita pela tela de pagamentos do pedido ${estado.pedidoSelecionado.numero || ''}`},{method:'POST',url:'/api/legado/pagamentos/baixa-credito'});
+          await executarPagamentoPendente(pendente);
+          return;
+        }
         const data = await request('/api/legado/pagamentos/baixa-credito', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1467,6 +1472,7 @@
       const idWhatsapp = Number(prestacaoWhatsappId);
       estado.prestacaoWhatsappPosSalvamentoId = Number.isInteger(idWhatsapp) && idWhatsapp > 0 ? idWhatsapp : null;
       estado.pedidoSelecionado = data.pedido;
+      estado.financeiroV2=data?.financeiroV2===true;
       estado.pagamentos = Array.isArray(data.pagamentos) ? data.pagamentos : [];
       estado.resumo = data.resumo || null;
       estado.modoFormulario = 'novo';
