@@ -39,6 +39,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE TABLE erp_operacional.pedidos_v2(numero_pedido integer PRIMARY KEY,numero text,data date,favorecido integer,vendedor integer,obs text,volumes numeric,total numeric,totalitens numeric,totalprodutos numeric,situacao text,tipopadrao integer,dataentregue date,datacancelamento date);
  CREATE TABLE erp_operacional.pedidos_itens_v2(numero_pedido integer REFERENCES erp_operacional.pedidos_v2,sequencia integer,item integer,descricao text,quantidade numeric,preco numeric,subtotalitem numeric,situacao text,PRIMARY KEY(numero_pedido,sequencia));
  CREATE TABLE erp_operacional.carradas_v2(codigo integer PRIMARY KEY,data timestamp,motorista bytea);
+ CREATE TABLE public.carradas_status_resumo(codigo_carrada int PRIMARY KEY,vendas_bloqueadas boolean);
  CREATE TABLE erp_operacional.carradas_pedidos_v2(codigo integer PRIMARY KEY,codigo_carrada integer REFERENCES erp_operacional.carradas_v2,numero_pedido integer REFERENCES erp_operacional.pedidos_v2,qtde_volume integer,classificacao text,observacao text,entrega bytea,obs_entrega text);
  INSERT INTO public.clientes VALUES (257436,true,'CLIENTE TESTE','CIDADE','PB','');
  INSERT INTO public.vendedores VALUES (42742,true,'VENDEDOR TESTE');
@@ -76,6 +77,10 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const preparar=require('../src/services/legado/postgres-leitura/query').prepare;
  await ids.preparar();
  await service.prepararSequenciaVinculos();
+ await db.exec('INSERT INTO public.carradas_status_resumo VALUES(1718,true)');
+ await assert.rejects(()=>service.inserir(payload,{testeReversao:true}),/bloqueada para vendas/);
+ await db.exec('DELETE FROM public.carradas_status_resumo');
+ 
  const orfao=preparar('SELECT SAIDAITEM,SAIDA,EMPRESA,PDV,QUANTIDADE,PRECO,SUBTOTALITEM FROM SAIDASITENS WHERE SAIDAITEM=?',[271975],'fbw_9d6c6c740c584d28',{v2:true});
  const linhaOrfa=(await query(orfao.text,orfao.values)).rows;
  assert.deepEqual(linhaOrfa,[{saidaitem:271975,saida:999999,empresa:7,pdv:8,quantidade:'2.000000',preco:'10.00000',subtotalitem:'20.000000'}]);
