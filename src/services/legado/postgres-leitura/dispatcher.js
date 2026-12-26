@@ -30,6 +30,12 @@ function createDispatcher({ services = {} } = {}) {
     if (verb === 'POST' && path === '/api/vendas/termometro-vendas/painel-carradas') {
       return { dados: await service('termometro-vendas').carregarPainelCarradas(body) };
     }
+    if ((verb==='POST' && path==='/api/pagamentos') || (['PUT','DELETE'].includes(verb) && /^\/api\/pagamentos\/\d+$/.test(path))) {
+      if(process.env.PAGAMENTOS_V2_ESCRITA!=='1'||process.env.PEDIDOS_V2_PROJECAO!=='1')throw Object.assign(new Error('A gravação financeira no PostgreSQL ainda não está habilitada.'),{status:409,statusCode:409,code:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true});
+      const acao=verb==='POST'?'incluir':verb==='PUT'?'editar':'excluir';
+      const resultado=await (services.pagamentosV2Escrita||require('../../pedidos/pagamentos-v2-escrita.service')).operarDireto(acao,acao==='incluir'?null:path.split('/').at(-1),verb==='DELETE'?filters:body);
+      return {dado:{...resultado.detalhe,codigo:resultado.recibo.codigo,reciboOperacao:resultado.recibo,reutilizada:resultado.reutilizada}};
+    }
     assertReadOnly(verb, path);
     if (verb !== 'GET') return undefined;
 
