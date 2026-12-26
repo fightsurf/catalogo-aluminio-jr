@@ -17,7 +17,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  CREATE TABLE public.prestacoes(id serial PRIMARY KEY,fornecedor_id integer REFERENCES public.fornecedores(id),titulo text,status text,total_material numeric(15,2),total_pago numeric(15,2),saldo_restante numeric(15,2));
  CREATE TABLE public.prestacao_itens(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),total_item numeric(15,2));
  CREATE TABLE public.prestacao_logs(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),tipo text,descricao text);
- CREATE TABLE public.prestacao_creditos_fornecedor(id serial PRIMARY KEY,prestacao_origem_id integer,status text);
+ CREATE TABLE public.prestacao_creditos_fornecedor(id serial PRIMARY KEY,prestacao_origem_id integer,pagamento_destino_id integer,status text);
  CREATE TABLE public.prestacao_pagamentos(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),data_pagamento date,valor numeric(15,2),observacao text,origem_sistema text,credito_origem_id integer,origem_atualizado_em timestamp,origem_pagamento_codigo bigint,origem_empresa integer,origem_saida bigint,origem_pdv integer);
  CREATE TABLE public.prestacao_pagamento_origens(id serial PRIMARY KEY,prestacao_pagamento_id integer REFERENCES public.prestacao_pagamentos(id),origem_pagamento_codigo bigint UNIQUE,origem_empresa integer,origem_saida bigint,origem_pdv integer);
  CREATE UNIQUE INDEX uq_prestacao_direct ON public.prestacao_pagamentos(origem_pagamento_codigo) WHERE origem_sistema='PEDIDO_LEGADO';
@@ -58,7 +58,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const rb=await svc.testarBaixaCredito(ref);assert.ok(rb.saldoConfirmado&&rb.baixaIdempotente&&rb.semPersistencia);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,0);
  const dist=await svc.testarDistribuicao([{empresa:-1,saida:300002,pdv:0},{empresa:-1,saida:300003,pdv:0}]);assert.ok(dist.distribuicaoIdempotente&&dist.semPersistencia);
- const prest=await svc.testarPrestacao(ref,[{empresa:-1,saida:300002,pdv:0},{empresa:-1,saida:300003,pdv:0}],182,9);assert.ok(prest.direto&&prest.edicao&&prest.exclusao&&prest.distribuidoUnico&&prest.semPersistencia);
+ const prest=await svc.testarPrestacao(ref,[{empresa:-1,saida:300002,pdv:0},{empresa:-1,saida:300003,pdv:0}],182,9);assert.ok(prest.direto&&prest.edicao&&prest.exclusao&&prest.distribuidoUnico&&prest.estornoConjunto&&prest.semPersistencia);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.prestacao_pagamentos')).rows[0].n,0);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.prestacao_logs')).rows[0].n,0);
  const novo=await svc.operarDireto('incluir',null,payload);
@@ -175,6 +175,31 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(path+'/distribuir','POST',ds,auth);assert.equal(res.status,200);assert.deepEqual((await res.json()).data.reciboOperacao,rd.reciboOperacao);
  const linhasDistribuidas=(await query('SELECT codigo,versao_operacao FROM erp_operacional.pagamentos_v2 WHERE numero_pedido IN (20217,20218)')).rows;
  assert.equal(linhasDistribuidas.length,2);assert.ok(linhasDistribuidas.every(x=>x.versao_operacao===null));
+ // Verify group cannot be partially removed, and the original receipt survives reversal.
+ const grupo=await svc.buscarDistribuicoesPorCodigos(rd.aplicacoes.map(x=>x.codigo));assert.equal(grupo.size,2);assert.equal(grupo.get(rd.aplicacoes[0].codigo).id,ds.requisicaoId);
+ const primeiro=rd.aplicacoes[0],estorno={distribuicaoId:ds.requisicaoId,codigo:primeiro.codigo,empresa:primeiro.empresa,saida:primeiro.saida,pdv:primeiro.pdv,confirmarEstorno:true,requisicaoId:uuid()};
+ assert.equal((await req(path+'/distribuir/estornar','POST',estorno)).status,401);
+ assert.equal((await req(path+'/distribuir/estornar','POST',estorno,{cookie,origin:'https://outro.site'})).status,403);
+ res=await req(path+'/distribuir/estornar','POST',{...estorno,saida:300003},auth);assert.equal(res.status,409);
+ // Force failure on second payment after removal of prestation and first payment.
+ await query("INSERT INTO public.cliente_credito_lancamentos(origem_tipo,origem_id,tipo) VALUES('GEORGE_VENDAS_PGTO',$1,'AJUSTE_DEBITO')",[String(rd.aplicacoes[1].codigo)]);
+ res=await req(path+'/distribuir/estornar','POST',estorno,auth);assert.equal(res.status,409);
+ assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.pagamentos_v2 WHERE numero_pedido IN (20217,20218)')).rows[0].n,2);
+ assert.equal((await query('SELECT count(*)::int AS n FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1',[rd.prestacaoVinculada.pagamentoId])).rows[0].n,2);
+ assert.equal(Number((await query('SELECT total_pago FROM public.prestacoes WHERE id=182')).rows[0].total_pago),60);
+ await query("DELETE FROM public.cliente_credito_lancamentos WHERE origem_tipo='GEORGE_VENDAS_PGTO'");
+ await query("UPDATE public.prestacoes SET status='CONCLUIDA' WHERE id=182");
+ res=await req(path+'/distribuir/estornar','POST',estorno,auth);assert.equal(res.status,409);
+ await query("UPDATE public.prestacoes SET status='ABERTA' WHERE id=182");
+ res=await req(path+'/distribuir/estornar','POST',estorno,auth);assert.equal(res.status,200);const ee=(await res.json()).data;
+ assert.equal(ee.reciboOperacao.valorEstornado,60);assert.equal(ee.reciboOperacao.distribuicaoOriginal,ds.requisicaoId);
+ res=await req(path+'/distribuir/estornar','POST',estorno,auth);assert.equal(res.status,200);assert.deepEqual((await res.json()).data.reciboOperacao,ee.reciboOperacao);
+ res=await req(path+'/distribuir/estornar','POST',{...estorno,requisicaoId:uuid()},auth);assert.equal(res.status,409);
+ assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.pagamentos_v2 WHERE numero_pedido IN (20217,20218)')).rows[0].n,0);
+ assert.equal((await query('SELECT count(*)::int AS n FROM public.prestacao_pagamentos WHERE prestacao_id=182')).rows[0].n,0);
+ assert.equal((await query('SELECT count(*)::int AS n FROM public.prestacao_pagamento_origens')).rows[0].n,0);
+ assert.equal(Number((await query('SELECT total_pago FROM public.prestacoes WHERE id=182')).rows[0].total_pago),0);
+ assert.equal((await svc.buscarDistribuicoesPorCodigos(rd.aplicacoes.map(x=>x.codigo))).size,0);
  const baixa={...ref,saldoEsperado:'80,00',observacao:'TESTE BAIXA',requisicaoId:uuid()};
  assert.equal((await req(path+'/baixa-credito','POST',baixa)).status,401);
  assert.equal((await req(path+'/baixa-credito','POST',baixa,{cookie,origin:'https://outro.site'})).status,403);
