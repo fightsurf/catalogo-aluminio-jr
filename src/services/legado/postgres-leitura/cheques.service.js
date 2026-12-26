@@ -190,7 +190,7 @@ async function listarCheques(filtros = {},tx=db) {
     filtros.fornecedorEncaminhamento || filtros.fornecedor_encaminhamento
   );
   if (fornecedor) {
-    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(F3.NOME, \'\'))), UPPER(?)) > 0');
+    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GCEN.FORNECEDOR_NOME_NATIVO, F3.NOME, \'\'))), UPPER(?)) > 0');
     parametros.push(fornecedor);
   }
 
@@ -231,7 +231,7 @@ async function listarCheques(filtros = {},tx=db) {
       COALESCE(GV.NUMERO,S.NUMERO) AS NUMERO,
       TRIM(COALESCE(F1.NOME, '')) AS FAVORECIDO,
       TRIM(COALESCE(F2.NOME, '')) AS VENDEDOR,
-      TRIM(COALESCE(F3.NOME, '')) AS FORNECEDOR_ENCAMINHAMENTO,
+      TRIM(COALESCE(GCEN.FORNECEDOR_NOME_NATIVO, F3.NOME, '')) AS FORNECEDOR_ENCAMINHAMENTO,
       GCES.CHEQUE_ENCAMINHA_COD,
       TRIM(COALESCE(GCEN.DESCRICAO, '')) AS CHEQUE_ENCAMINHADO_DESCRICAO,
       GCEN.DATA AS CHEQUE_ENCAMINHADO_DATA
@@ -261,4 +261,5 @@ async function listarCheques(filtros = {},tx=db) {
 module.exports = {
   listarCheques
 };
+
 
