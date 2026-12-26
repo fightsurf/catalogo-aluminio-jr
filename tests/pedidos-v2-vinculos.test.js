@@ -228,7 +228,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   };
   legado=require(legacyPath);router=require(routePath);routerInsercao=require(insercaoPath);
  }finally{Module._load=antigoLoad;}
- const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',CARRADAS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'0'};
+ const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',CARRADAS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'0',PEDIDOS_V2_EDICAO_POSTGRES:'0'};
  const ambiente=Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
  Object.assign(process.env,vars);
  t.after(()=>{for(const [k,v] of Object.entries(ambiente)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
@@ -367,12 +367,39 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   process.env.PEDIDOS_V2_HISTORICO_EDICAO='1';
   const h=await leitor.consultarDetalheEditavel(10001);
   assert.equal(h.historicoPostgresV2,true);assert.equal(h.empresa,5);assert.equal(h.pdv,3);assert.equal(h.numero,'0030000');
-  const alterar={versao:h.versao,itens:[{saidaItem:15001,item:104635,descricao:'HIST 1',quantidade:2,preco:35},{item:104635,descricao:'NOVO',quantidade:1,preco:2}]};
+  // Produção pode liberar somente a edição: sem habilitar inserção,
+  // cancelamento, cópia ou outras mutações.
+  Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'0',PEDIDOS_V2_MUTACOES:'0',PEDIDOS_V2_EDICAO_POSTGRES:'1'});
+  try{
+   const histPath='/api/legado/pedidos/10001';
+   const leituraHttp=await req(histPath+'/itens');
+   assert.equal(leituraHttp.status,200);
+   const atual=(await leituraHttp.json()).data;
+   assert.equal(atual.origemPostgresV2,true);
+   res=await req(histPath+'/cancelar','POST',{versao:atual.versao,motivo:'NÃO CANCELAR'},auth);
+   assert.equal(res.status,400);
+   res=await req(histPath,'PUT',{versao:atual.versao,data:'2026-12-26',vendedor:42742,obs:'EDIÇÃO POSTGRES',valorEmbutido:null,itens:atual.itens.map(({saidaItem,item,descricao,quantidade,preco})=>({saidaItem,item,descricao,quantidade,preco}))});
+   assert.equal(res.status,401);
+   res=await req(histPath,'PUT',{versao:atual.versao,data:'2026-12-26',vendedor:42742,obs:'EDIÇÃO POSTGRES',valorEmbutido:null,itens:atual.itens.map(({saidaItem,item,descricao,quantidade,preco})=>({saidaItem,item,descricao,quantidade,preco}))},auth);
+   assert.equal(res.status,200);
+   const salvo=(await res.json()).data;
+   assert.equal(salvo.obs,'EDIÇÃO POSTGRES');
+   assert.equal(salvo.historicoPostgresV2,true);
+   assert.notEqual(salvo.versao,atual.versao);
+   res=await req(histPath,'PUT',{versao:atual.versao,obs:'VERSÃO ANTIGA'},auth);
+   assert.equal(res.status,400);
+   assert.equal((await leitor.consultarDetalheEditavel(10001)).obs,'EDIÇÃO POSTGRES');
+   res=await req(histPath+'/calcular-volumes','POST',{versao:salvo.versao},auth);
+   assert.equal(res.status,200);
+   assert.equal((await res.json()).data.volumes,5);
+  }finally{Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'1',PEDIDOS_V2_EDICAO_POSTGRES:'0'});}
+  const atualHist=await leitor.consultarDetalheEditavel(10001);
+  const alterar={versao:atualHist.versao,itens:[{saidaItem:15001,item:104635,descricao:'HIST 1',quantidade:2,preco:35},{item:104635,descricao:'NOVO',quantidade:1,preco:2}]};
   const revertido=await service.mutarComDetalhe(10001,'editar',alterar,{testeReversao:true});
   assert.equal(revertido.detalhe.total,72);assert.equal(revertido.detalhe.itens.length,2);
   assert.equal(revertido.detalhe.itens[0].saidaItem,15001);
   assert.ok(revertido.detalhe.itens[1].saidaItem>271976);assert.ok(revertido.detalhe.itens[1].sequencia>5);
-  assert.deepEqual(await leitor.consultarDetalheEditavel(10001),h);
+  assert.deepEqual(await leitor.consultarDetalheEditavel(10001),atualHist);
   const edit=await service.mutarComDetalhe(10001,'editar',alterar);
   assert.equal(edit.detalhe.total,72);
   assert.equal(Number((await query('SELECT totalprodutos FROM erp_operacional.pedidos_v2 WHERE numero_pedido=30000')).rows[0].totalprodutos),0);

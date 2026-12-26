@@ -176,7 +176,7 @@
 
       corpo.innerHTML = ordenados.map((pedido) => {
         const numero = escapeHtml(pedido.numero || '-');
-        const href = `/legado/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
+        const href = `/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
         // A tela de pagamentos identifica o pedido pela chave completa de SAIDAS.
         // Usar apenas o número pode resultar em mais de um pedido na busca.
         const paramsPagamentos = new URLSearchParams({

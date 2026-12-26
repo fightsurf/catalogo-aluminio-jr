@@ -271,7 +271,7 @@
       const links = lista.map((valor) => {
         const texto = String(valor || '').trim();
         const href = ehPedido
-          ? `/legado/pedidos?numero=${encodeURIComponent(texto)}`
+          ? `/pedidos?numero=${encodeURIComponent(texto)}`
           : `/legado/carradas/detalhe?codigo=${encodeURIComponent(texto)}`;
 
         return `<a class="hover-lista__link" href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(texto)}</a>`;

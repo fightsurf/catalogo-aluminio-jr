@@ -1854,7 +1854,7 @@ if (ultimoPedidoSalvo.carrada) {
 
 const numeroPedidoSalvo = String(pedido?.numero || '').trim();
 const linkNumeroPedido = numeroPedidoSalvo
-  ? `<a class="link-pedido-consulta" href="/legado/pedidos?numero=${encodeURIComponent(numeroPedidoSalvo)}">${escapeHtml(numeroPedidoSalvo)}</a>`
+  ? `<a class="link-pedido-consulta" href="/pedidos?numero=${encodeURIComponent(numeroPedidoSalvo)}">${escapeHtml(numeroPedidoSalvo)}</a>`
   : '-';
 
 resultadoSucesso.innerHTML = `

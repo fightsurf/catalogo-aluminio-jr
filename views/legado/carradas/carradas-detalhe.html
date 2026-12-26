@@ -637,7 +637,7 @@
           const quantidadePedido = itens.reduce((total, item) => total + Number(item.quantidade || 0), 0);
           const numeroPedido = String(pedido.numero ?? '').trim();
           const numeroPedidoHtml = numeroPedido
-            ? `<a class="pedido-link" href="/legado/pedidos?numero=${encodeURIComponent(numeroPedido)}" target="_blank" rel="noopener noreferrer">Pedido ${escapeHtml(numeroPedido)}</a>`
+            ? `<a class="pedido-link" href="/pedidos?numero=${encodeURIComponent(numeroPedido)}" target="_blank" rel="noopener noreferrer">Pedido ${escapeHtml(numeroPedido)}</a>`
             : 'Pedido -';
           const nomeCliente = escapeHtml(pedido.cliente?.nome || '-');
           const nomeClienteHtml = pedido.cliente?.favorecido

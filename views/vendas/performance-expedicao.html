@@ -920,7 +920,7 @@
 
       const linhas = pedidos.map((pedido) => {
         const numero = escaparHtml(pedido.numero || '-');
-        const link = `/legado/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
+        const link = `/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
         const cliente = escaparHtml(pedido.cliente_nome || '-');
         const cidade = [pedido.cliente_cidade, pedido.cliente_uf].filter(Boolean).join(' / ');
         const vendedor = escaparHtml(pedido.vendedor_nome || '-');
@@ -965,7 +965,7 @@
 
       const linhas = pedidos.map((pedido) => {
         const numero = escaparHtml(pedido.numero || '-');
-        const link = `/legado/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
+        const link = `/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
         const cliente = escaparHtml(pedido.cliente_nome || '-');
         const cidade = [pedido.cliente_cidade, pedido.cliente_uf].filter(Boolean).join(' / ');
         const vendedor = escaparHtml(pedido.vendedor_nome || '-');

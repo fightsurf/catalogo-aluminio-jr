@@ -6,7 +6,7 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SERVER_FILE = path.join(ROOT, 'server.js');
 
 const EXCLUDED_PREFIXES = ['/api', '/auth', '/login', '/ws', '/mirian', '/ofertas/', '/pedido/'];
-const EXCLUDED_EXACT = new Set(['/bot/admin', '/hub/config']);
+const EXCLUDED_EXACT = new Set(['/bot/admin', '/hub/config', '/legado/pedidos']);
 
 const OVERRIDES = {
   '/': { nome: 'Catálogo', categoria: 'Vendas', icone: 'store', descricao: 'Catálogo principal de produtos.' },
@@ -25,7 +25,7 @@ const OVERRIDES = {
   '/legado/carradas/progresso': { nome: 'Progresso da Carrada', categoria: 'Produção', icone: 'activity', descricao: 'Acompanhamento operacional dos pedidos da carrada.' },
   '/legado/semanas': { nome: 'Semanas', categoria: 'Produção', icone: 'calendar', descricao: 'Planejamento e acompanhamento semanal da produção.' },
   '/legado/semanas/dashboard': { nome: 'Dashboard de Semanas', categoria: 'Produção', icone: 'monitor', descricao: 'Monitor de semanas salvas, somente leitura e atualização automática a cada 5 minutos.' },
-  '/legado/pedidos': { nome: 'Pedidos', categoria: 'Vendas', icone: 'clipboard-list', descricao: 'Consulta dos pedidos do sistema legado.' },
+  '/pedidos': { nome: 'Pedidos', categoria: 'Vendas', icone: 'clipboard-list', descricao: 'Consulta dos pedidos.' },
   '/legado/pedidos-cliente': { nome: 'Pedidos por Cliente', categoria: 'Vendas', icone: 'users', descricao: 'Histórico e resumo de pedidos por cliente.' },
   '/legado/pedidos-insercao-v2': { nome: 'Inserir Pedido', categoria: 'Vendas', icone: 'file-plus', descricao: 'Inserção de pedido por produtos ou relatório WhatsApp.' },
   '/legado/pagamentos': { nome: 'Pagamentos', categoria: 'Financeiro', icone: 'wallet', descricao: 'Consulta de pagamentos do sistema legado.' },
@@ -175,7 +175,7 @@ async function getCatalog() {
   const { rows } = await pool.query(`SELECT rota,nome,categoria,visibilidade,favorito,ordem,atualizado_em FROM sistema_aplicativos_config`);
   const configs = new Map(rows.map(r => [normalizeRoute(r.rota), r]));
   return discovered.map(rota => {
-    const app = baseApp(rota), cfg = configs.get(rota);
+    const app = baseApp(rota), cfg = configs.get(rota) || (rota === '/pedidos' ? configs.get('/legado/pedidos') : null);
     if (!cfg) return app;
     const categoria = (cfg.categoria || app.categoria).trim();
     return { ...app, nome:(cfg.nome || app.nome).trim(), categoria, icone: app.icone || defaultIcon(categoria), visibilidade:cfg.visibilidade || 'principal', favorito:Boolean(cfg.favorito), ordem:cfg.ordem, personalizado:true, atualizadoEm:cfg.atualizado_em };

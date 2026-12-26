@@ -529,7 +529,7 @@ async function calcularESalvarVolumesPedido(idMestre, payload={}) {
     }))
   });
 
-  if (mutacoesNativasHabilitadas()) {
+  if (edicaoNativaHabilitada()) {
     exigirCamposNativos(payload,['versao']);
     if (!pedido.origemPostgresV2 || !payload.versao || payload.versao!==pedido.versao) throw new Error('Reabra o pedido antes de calcular volumes.');
     const r=await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',{versao:payload.versao,volumes:calculo.total_volumes});
@@ -617,8 +617,14 @@ function exigirCamposNativos(payload,campos){
     throw Object.assign(new Error('Campos não suportados nesta etapa.'),{pedidoNaoGravado:true,status:400});
   }
 }
+// Liberação específica da edição e do cálculo de volumes, sem ativar inserção,
+// cancelamento, cópia ou demais mutações ainda sujeitos à migração.
+function edicaoNativaHabilitada(){
+  return mutacoesNativasHabilitadas() ||
+    (process.env.PEDIDOS_V2_EDICAO_POSTGRES==='1' && process.env.PEDIDOS_V2_PROJECAO==='1');
+}
 async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
-  if (mutacoesNativasHabilitadas()) {
+  if (edicaoNativaHabilitada()) {
     exigirCamposNativos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo','valorEmbutido']);
     if (opcoes.itensEsperados) throw new Error('Rateio em lote ainda não integrado à edição nativa.');
     return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',payload)).detalhe;

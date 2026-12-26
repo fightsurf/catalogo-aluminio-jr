@@ -344,7 +344,7 @@
       const titulo = totalPedidos === 1 ? 'Pedido:' : 'Pedidos:';
       const links = numerosPedidos.map((numero) => {
         const numeroTexto = String(numero || '').trim();
-        const href = `/legado/pedidos?numero=${encodeURIComponent(numeroTexto)}`;
+        const href = `/pedidos?numero=${encodeURIComponent(numeroTexto)}`;
         return `<a class="pedidos-hover__link" href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(numeroTexto)}</a>`;
       }).join('');
 

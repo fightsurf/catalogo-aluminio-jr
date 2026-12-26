@@ -3061,7 +3061,7 @@
           <tr ${corCliente ? `class="cliente-repetido" style="--cor-cliente: ${corCliente}"` : ''}>
             <td class="sticky-col">
               <div class="pedido-title-row">
-                <div class="pedido-title"><a class="pedido-link" href="/legado/pedidos?numero=${encodeURIComponent(pedido.numero)}" target="_blank" rel="noopener noreferrer">Pedido ${escapeHtml(pedido.numero)}</a></div>
+                <div class="pedido-title"><a class="pedido-link" href="/pedidos?numero=${encodeURIComponent(pedido.numero)}" target="_blank" rel="noopener noreferrer">Pedido ${escapeHtml(pedido.numero)}</a></div>
                 <a href="#modalMudarCarradaBackdrop" class="link-carrada-pedido" data-mudar-carrada-numero="${escapeHtml(pedido.numero)}" aria-haspopup="dialog" aria-controls="modalMudarCarradaBackdrop" title="Alterar a carrada deste pedido">Carrada</a><button type="button" class="link-carrada-pedido" style="background:none;border:0;padding:0;text-decoration:none" data-avancar-carrada-numero="${escapeHtml(pedido.numero)}" title="Transferir para a próxima carrada" aria-label="Transferir pedido ${escapeHtml(pedido.numero)} para a próxima carrada">→</button>
               </div>
               <div class="pedido-meta">

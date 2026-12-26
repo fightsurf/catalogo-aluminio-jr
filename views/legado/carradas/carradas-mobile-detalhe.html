@@ -144,7 +144,7 @@
             <div class="meta">Quantidade: <strong>${escapeHtml(formatarNumero(quantidadePedido(pedido)))}</strong></div>
             <div class="meta">Valor: <strong>${escapeHtml(formatarMoeda(pedido?.total || 0))}</strong></div>
             <div class="acoes">
-              <a class="botao sec" href="/legado/pedidos/mobile?${escapeHtml(consultaParams.toString())}">Consultar Pedido</a>
+              <a class="botao sec" href="/pedidos/mobile?${escapeHtml(consultaParams.toString())}">Consultar Pedido</a>
             </div>
           </article>
         `;

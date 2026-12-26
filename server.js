@@ -665,7 +665,7 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       // As verificações com dados de referência só rodam na preparação.
       // Uma vez liberada a escrita, os pedidos reais podem mudar. Não executar
       // testes com reversão nem reimportações de referência em cada reinício.
-      if(process.env.PEDIDOS_V2_ESCRITA!=='1'){
+      if(process.env.PEDIDOS_V2_ESCRITA!=='1' && process.env.PEDIDOS_V2_EDICAO_POSTGRES!=='1'){
       // Auditoria paralela autorizada: não substitui tabelas operacionais.
       const mapaPedidos = require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar();
       const auditoriaLeitura = mapaPedidos

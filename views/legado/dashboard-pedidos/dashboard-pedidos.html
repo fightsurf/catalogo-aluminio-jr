@@ -398,7 +398,7 @@
         : 'Sem carrada';
 
       return `
-        <article class="pedido-card ${classe}" data-link-pedido="/legado/pedidos?numero=${encodeURIComponent(pedido.numero || '')}">
+        <article class="pedido-card ${classe}" data-link-pedido="/pedidos?numero=${encodeURIComponent(pedido.numero || '')}">
           <div class="pedido-top">
             <div>
               <div class="pedido-numero">Pedido ${escapeHtml(pedido.numero || '-')}</div>

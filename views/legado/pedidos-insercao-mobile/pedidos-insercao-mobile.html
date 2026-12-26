@@ -648,7 +648,7 @@
 
     function renderSucesso(avisos = []) {
       if (!ultimoPedidoSalvo) return;
-      const consultarUrl = `/legado/pedidos/mobile?numero=${encodeURIComponent(ultimoPedidoSalvo.numero)}&carrada=${encodeURIComponent(ultimoPedidoSalvo.carrada?.codigo || codigoCarrada)}&idMestre=${encodeURIComponent(ultimoPedidoSalvo.idMestre || ultimoPedidoSalvo.saida || '')}`;
+      const consultarUrl = `/pedidos/mobile?numero=${encodeURIComponent(ultimoPedidoSalvo.numero)}&carrada=${encodeURIComponent(ultimoPedidoSalvo.carrada?.codigo || codigoCarrada)}&idMestre=${encodeURIComponent(ultimoPedidoSalvo.idMestre || ultimoPedidoSalvo.saida || '')}`;
       sucesso.innerHTML = `
         <strong>Pedido salvo com sucesso.</strong><br>
         Pedido: ${escapeHtml(ultimoPedidoSalvo.numero || '-')}<br>
