@@ -74,3 +74,67 @@ test('cabeçalho v2 reserva códigos, preserva origem, repete UUID e não cria o
   await assert.rejects(()=>service.criar({...payload,requisicaoId:randomUUID()}),/Origem paralela/);
   assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.carradas_v2')).rows[0].n,9);
 });
+
+
+test('rota de semanas v2: login, origem, flags, intervalo confirmado, replay e proteção do recibo', async t => {
+  const db = new PGlite();
+  const query=(sql,params)=>db.query(sql,params||[]);
+  const express=require('express');
+  const flags=['CARRADAS_V2_ESCRITA','PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','ADMIN_USER','ADMIN_PASSWORD','ADMIN_SESSION_SECRET'];
+  const originais=Object.fromEntries(flags.map(k=>[k,process.env[k]]));
+  const mocks=[
+    [dbPath,{query,connect:async()=>({query,release(){}})}],
+    [require.resolve('../src/services/legado/carradas/carradas.service'),{listarCarradas:async()=>[{codigo:1729}]}],
+    [require.resolve('../src/services/whatsapp/envio-whatsapp.service'),{enviarMensagem:async()=>{throw Error('Não enviar WhatsApp em teste');}}],
+    [require.resolve('../src/services/legado/semanas/semanas-fornecedores.service'),{}]
+  ];
+  const paths=[servicePath,require.resolve('../src/services/legado/semanas/semanas.service'),require.resolve('../src/controllers/legado/semanas/semanas.controller'),require.resolve('../src/routes/legado/semanas/semanas.routes'),require.resolve('../src/middlewares/adminAuth.middleware'),...mocks.map(([p])=>p)];
+  let server;
+  t.after(async()=>{
+    if(server)await new Promise(resolve=>server.close(resolve));
+    for(const p of paths)delete require.cache[p];
+    for(const k of flags){if(originais[k]===undefined)delete process.env[k];else process.env[k]=originais[k];}
+    await db.close();
+  });
+  await db.exec("CREATE SCHEMA erp_operacional; CREATE SCHEMA fbw_9d6c6c740c584d28; CREATE TABLE fbw_9d6c6c740c584d28.\"GEORGE_CARRADA\"(\"CODIGO\" int PRIMARY KEY); INSERT INTO fbw_9d6c6c740c584d28.\"GEORGE_CARRADA\" VALUES (1729); CREATE TABLE erp_operacional.carradas_v2(codigo int PRIMARY KEY,data timestamp,motorista bytea,analisado bytea); INSERT INTO erp_operacional.carradas_v2 VALUES(1729,'2026-12-25',decode('414e5449474f','hex'),decode('4e','hex')); CREATE TABLE public.semanas(id serial PRIMARY KEY,data_inicial date NOT NULL,data_final date NOT NULL,descricao varchar(255),created_at timestamp DEFAULT now(),updated_at timestamp DEFAULT now()); CREATE TABLE public.semana_carradas(id serial PRIMARY KEY,semana_id int NOT NULL REFERENCES public.semanas(id),codigo_carrada int NOT NULL UNIQUE,ordem int NOT NULL,created_at timestamp DEFAULT now()); INSERT INTO public.semanas(data_inicial,data_final,descricao) VALUES ('2026-12-21','2026-12-27','Histórica'); INSERT INTO public.semana_carradas(semana_id,codigo_carrada,ordem) VALUES(1,1729,4);");
+  for(const [p,exports] of mocks)require.cache[p]={id:p,filename:p,loaded:true,exports};
+  process.env.ADMIN_USER='teste';
+  process.env.ADMIN_PASSWORD='senha-isolada';
+  process.env.ADMIN_SESSION_SECRET='segredo-ficticio-do-teste';
+  for(const k of flags.slice(0,3))process.env[k]='0';
+  const app=express();
+  app.use(express.json());
+  app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);
+  app.use('/api/legado/semanas',require('../src/routes/legado/semanas/semanas.routes'));
+  server=await new Promise(resolve=>{const x=app.listen(0,'127.0.0.1',()=>resolve(x));});
+  const base='http://127.0.0.1:'+server.address().port;
+  const url=base+'/api/legado/semanas/proxima-v2';
+  const payload={dataInicial:'2026-12-28',dataFinal:'2027-01-03',requisicaoId:randomUUID()};
+  const post=(dest,body,headers={})=>fetch(dest,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
+  assert.equal((await post(url,payload)).status,401);
+  const login=await post(base+'/auth/login',{usuario:'teste',senha:'senha-isolada'});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await post(url,payload,{cookie,origin:'https://externo.invalid'})).status,403);
+  assert.equal((await post(url,payload,{cookie})).status,503);
+  for(const k of flags.slice(0,3))process.env[k]='1';
+  assert.equal((await post(url,{...payload,dataInicial:'2027-01-04',dataFinal:'2027-01-10'},{cookie})).status,409);
+  assert.equal((await post(url,{...payload,dataFinal:'2027-02-30'},{cookie})).status,400);
+  assert.equal((await post(base+'/api/legado/semanas/proxima',{}, {cookie})).status,409);
+  const response=await post(url,payload,{cookie,origin:base});
+  assert.equal(response.status,201);
+  const primeira=(await response.json()).data;
+  assert.equal(primeira.codigos.length,7);
+  const retry=await post(url,payload,{cookie});
+  assert.equal(retry.status,200);
+  assert.deepEqual((await retry.json()).data,{...primeira,reutilizada:true});
+  assert.equal((await post(url,{...payload,requisicaoId:randomUUID()},{cookie})).status,409);
+  assert.equal((await post(url,{...payload,dataInicial:'2027-01-04',dataFinal:'2027-01-10'},{cookie})).status,409);
+  const editar=await fetch(base+'/api/legado/semanas/'+primeira.id,{method:'PUT',headers:{cookie,'content-type':'application/json'},body:JSON.stringify({data_inicial:'2026-12-28',data_final:'2027-01-03',descricao:'Alterada',carradas:[1729]})});
+  assert.equal(editar.status,409);
+  assert.equal((await fetch(base+'/api/legado/semanas/'+primeira.id,{method:'DELETE',headers:{cookie}})).status,409);
+  assert.equal((await query('SELECT count(*)::int n FROM public.semanas')).rows[0].n,2);
+  assert.equal((await query('SELECT count(*)::int n FROM public.semana_carradas')).rows[0].n,8);
+  assert.equal((await query('SELECT count(*)::int n FROM erp_operacional.carradas_v2')).rows[0].n,8);
+  assert.equal((await query('SELECT count(*)::int n FROM public.semanas WHERE requisicao_id IS NULL')).rows[0].n,1);
+});
