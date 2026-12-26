@@ -723,20 +723,31 @@
     }
 
     async function criarProximaSemana() {
-      if (!confirm('Criar a próxima semana automaticamente com as 7 carradas de segunda a domingo?')) {
-        return;
-      }
-
+      if (el.btnNovo.disabled) return;
       el.btnNovo.disabled = true;
       el.btnNovo.textContent = 'CRIANDO...';
-
+      const chave = 'ajr.semanas.proxima-v2.pendente';
       try {
-        const semana = await request('/api/legado/semanas/proxima', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' }
+        const pendente = sessionStorage.getItem(chave);
+        let payload;
+        if (pendente) {
+          payload = JSON.parse(pendente);
+          if (!confirm('Retomar a solicitação de ' + payload.dataInicial + ' a ' + payload.dataFinal + '?')) return;
+        } else {
+          const intervalo = await request('/api/legado/semanas/proxima-v2');
+          if (!intervalo || !/^\d{4}-\d{2}-\d{2}$/.test(intervalo.dataInicial) || !/^\d{4}-\d{2}-\d{2}$/.test(intervalo.dataFinal)) throw new Error('Intervalo indisponível.');
+          if (!confirm('Criar a semana de ' + intervalo.dataInicial + ' a ' + intervalo.dataFinal + ' com 7 carradas?')) return;
+          payload = {dataInicial:intervalo.dataInicial,dataFinal:intervalo.dataFinal,requisicaoId:crypto.randomUUID()};
+          sessionStorage.setItem(chave, JSON.stringify(payload));
+        }
+        const semana = await request('/api/legado/semanas/proxima-v2', {
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(payload)
         });
-
-        window.location.href = `/legado/semanas/detalhe?id=${encodeURIComponent(semana.id)}`;
+        if (!semana || !Number.isSafeInteger(Number(semana.id)) || Number(semana.id)<=0 || !Array.isArray(semana.codigos) || semana.codigos.length!==7 || new Set(semana.codigos).size!==7) throw new Error('Comprovante incompleto. Retome a mesma solicitação.');
+        sessionStorage.removeItem(chave);
+        window.location.href = '/legado/semanas/detalhe?id=' + encodeURIComponent(semana.id);
       } catch (error) {
         alert(error.message);
       } finally {
