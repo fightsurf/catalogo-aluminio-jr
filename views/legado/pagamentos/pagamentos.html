@@ -1168,8 +1168,8 @@
                         ${pagamento.prestacaoVinculada ? `<div class="card-meta" style="margin-top:4px; color:#1d4ed8;">Prestação: ${escapeHtml(pagamento.prestacaoVinculada.fornecedor_nome || '')} — <a href="/prestacao-contas?prestacao=${encodeURIComponent(pagamento.prestacaoVinculada.prestacao_id)}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;">${escapeHtml(pagamento.prestacaoVinculada.prestacao_titulo || `#${pagamento.prestacaoVinculada.prestacao_id}`)}</a></div>` : ''}
                       </td>
                       <td class="actions-cell">
-                        <button class="btn-secondary" data-editar="${pagamento.codigo}">Editar</button>
-                        <button class="btn-danger" data-excluir="${pagamento.codigo}">Excluir</button>
+                        ${estado.financeiroV2&&pagamento.distribuicaoNativa? `<button type="button" class="btn-danger" data-estornar-distribuicao="${escapeHtml(pagamento.codigo)}" ${pagamento.prestacaoVinculada?.prestacao_status==='CONCLUIDA'?'disabled':''}>Excluir distribuição completa</button>` : estado.financeiroV2&&pagamento.versaoOperacao? `<button class="btn-secondary" data-editar="${pagamento.codigo}">Editar</button>
+                        <button class="btn-danger" data-excluir="${pagamento.codigo}">Excluir</button>` : '<span class="muted">Somente leitura</span>'}
                       </td>
                     </tr>
                   `).join('') : '<tr><td colspan="8" class="muted">Nenhum pagamento lançado para este pedido.</td></tr>'}
@@ -1189,6 +1189,8 @@
           renderPainelPedidoSelecionado();
         });
       });
+
+      document.querySelectorAll('[data-estornar-distribuicao]').forEach(botao=>botao.addEventListener('click',()=>estornarDistribuicao(Number(botao.dataset.estornarDistribuicao))));
 
       document.querySelectorAll('[data-editar]').forEach((botao) => {
         botao.addEventListener('click', () => iniciarEdicaoPagamento(Number(botao.dataset.editar)));
@@ -1455,6 +1457,18 @@
       estado.adicionarPrestacao = false;
       estado.prestacaoSelecionadaId = '';
       renderPainelPedidoSelecionado();
+    }
+
+    async function estornarDistribuicao(codigo){
+      if(bloquearNovaOperacao())return;
+      const pagamento=estado.pagamentos.find(p=>Number(p.codigo)===Number(codigo)),grupo=pagamento?.distribuicaoNativa;
+      if(!grupo||!estado.pedidoSelecionado)return;
+      const texto=`Excluir a distribuição completa de ${formatarMoeda(grupo.valor)}, em ${grupo.quantidade} pagamento(s)?`+(grupo.prestacaoId?`\nA prestação ${grupo.prestacaoTitulo||grupo.prestacaoId} também será atualizada.`:'')+'\n\nNenhuma parcela será excluída separadamente.';
+      if(!confirm(texto))return;
+      try{
+        const pendente=controlePagamento.iniciar({distribuicaoId:grupo.id,codigo:Number(codigo),empresa:estado.pedidoSelecionado.empresa,saida:estado.pedidoSelecionado.saida,pdv:estado.pedidoSelecionado.pdv,confirmarEstorno:true},{method:'POST',url:'/api/legado/pagamentos/distribuir/estornar'});
+        await executarPagamentoPendente(pendente);
+      }catch(error){mostrarStatus('error',error.message);atualizarPagamentoPendente();}
     }
 
     async function excluirPagamento(codigo) {
