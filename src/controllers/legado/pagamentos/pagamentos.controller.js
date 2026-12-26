@@ -132,9 +132,9 @@ async function criarPagamento(req, res) {
   try {
     const data = await pagamentosService.criarPagamento(req.body);
     await atualizarStatusCarradaSemQuebrar(data, req.body || {});
-    return res.status(201).json({ success: true, data });
+    return res.status(data?.reutilizada?200:201).json({ success: true, data });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao criar pagamento.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao criar pagamento.', error: error.message, codigoErro:error.code, pagamentoNaoGravado:error.pagamentoNaoGravado===true });
   }
 }
 
@@ -144,7 +144,7 @@ async function atualizarPagamento(req, res) {
     await atualizarStatusCarradaSemQuebrar(data, req.body || {});
     return res.status(200).json({ success: true, data });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao atualizar pagamento.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao atualizar pagamento.', error: error.message, codigoErro:error.code, pagamentoNaoGravado:error.pagamentoNaoGravado===true });
   }
 }
 
@@ -154,7 +154,7 @@ async function excluirPagamento(req, res) {
     await atualizarStatusCarradaSemQuebrar(data, req.query || {});
     return res.status(200).json({ success: true, data });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao excluir pagamento.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao excluir pagamento.', error: error.message, codigoErro:error.code, pagamentoNaoGravado:error.pagamentoNaoGravado===true });
   }
 }
 
