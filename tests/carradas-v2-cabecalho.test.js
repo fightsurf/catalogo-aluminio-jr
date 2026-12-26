@@ -112,12 +112,17 @@ test('rota de semanas v2: login, origem, flags, intervalo confirmado, replay e p
   const payload={dataInicial:'2026-12-28',dataFinal:'2027-01-03',requisicaoId:randomUUID()};
   const post=(dest,body,headers={})=>fetch(dest,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
   assert.equal((await post(url,payload)).status,401);
+  assert.equal((await fetch(url)).status,401);
   const login=await post(base+'/auth/login',{usuario:'teste',senha:'senha-isolada'});
   assert.equal(login.status,200);
   const cookie=login.headers.get('set-cookie').split(';')[0];
   assert.equal((await post(url,payload,{cookie,origin:'https://externo.invalid'})).status,403);
   assert.equal((await post(url,payload,{cookie})).status,503);
+  assert.equal((await fetch(url,{headers:{cookie}})).status,503);
   for(const k of flags.slice(0,3))process.env[k]='1';
+  const previsao=await fetch(url,{headers:{cookie}});
+  assert.equal(previsao.status,200);
+  assert.deepEqual((await previsao.json()).data,{dataInicial:payload.dataInicial,dataFinal:payload.dataFinal});
   assert.equal((await post(url,{...payload,dataInicial:'2027-01-04',dataFinal:'2027-01-10'},{cookie})).status,409);
   assert.equal((await post(url,{...payload,dataFinal:'2027-02-30'},{cookie})).status,400);
   assert.equal((await post(base+'/api/legado/semanas/proxima',{}, {cookie})).status,409);
@@ -125,6 +130,8 @@ test('rota de semanas v2: login, origem, flags, intervalo confirmado, replay e p
   assert.equal(response.status,201);
   const primeira=(await response.json()).data;
   assert.equal(primeira.codigos.length,7);
+  const novaPrevisao=await fetch(url,{headers:{cookie}});
+  assert.deepEqual((await novaPrevisao.json()).data,{dataInicial:'2027-01-04',dataFinal:'2027-01-10'});
   const retry=await post(url,payload,{cookie});
   assert.equal(retry.status,200);
   assert.deepEqual((await retry.json()).data,{...primeira,reutilizada:true});
@@ -137,4 +144,42 @@ test('rota de semanas v2: login, origem, flags, intervalo confirmado, replay e p
   assert.equal((await query('SELECT count(*)::int n FROM public.semana_carradas')).rows[0].n,8);
   assert.equal((await query('SELECT count(*)::int n FROM erp_operacional.carradas_v2')).rows[0].n,8);
   assert.equal((await query('SELECT count(*)::int n FROM public.semanas WHERE requisicao_id IS NULL')).rows[0].n,1);
+});
+
+test('botão semanas v2 conserva intervalo e UUID após resposta perdida', async()=>{
+  const {readFileSync}=require('node:fs');
+  const vm=require('node:vm');
+  const html=readFileSync(require('node:path').join(__dirname,'../views/legado/semanas/semanas.html'),'utf8');
+  const inicio=html.indexOf('    async function criarProximaSemana() {');
+  const fim=html.indexOf('    async function salvarSemana()',inicio);
+  assert.ok(inicio>=0 && fim>inicio);
+  const store=new Map(),calls=[],alerts=[];
+  let perder=true,aceitar=true;
+  const ctx={el:{btnNovo:{disabled:false}},window:{location:{href:''}},crypto:{randomUUID},confirm:()=>aceitar,alert:m=>alerts.push(m),
+    sessionStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
+    request:async(url,opts)=>{
+      calls.push({url,opts});
+      assert.equal(url,'/api/legado/semanas/proxima-v2');
+      if(!opts)return {dataInicial:'2026-12-28',dataFinal:'2027-01-03'};
+      if(perder)throw Error('Resposta perdida');
+      return {id:10,codigos:[1,2,3,4,5,6,7],reutilizada:true};
+    }};
+  vm.createContext(ctx);
+  vm.runInContext(html.slice(inicio,fim),ctx);
+  aceitar=false;
+  await ctx.criarProximaSemana();
+  assert.equal(store.size,0);
+  assert.equal(calls.length,1);
+  aceitar=true;
+  await ctx.criarProximaSemana();
+  assert.equal(store.size,1);
+  assert.equal(alerts.length,1);
+  const original=calls.at(-1).opts.body;
+  perder=false;
+  await ctx.criarProximaSemana();
+  assert.equal(calls.at(-1).opts.body,original);
+  assert.equal(calls.length,4);
+  assert.equal(store.size,0);
+  assert.equal(ctx.window.location.href,'/legado/semanas/detalhe?id=10');
+  assert.equal(ctx.el.btnNovo.disabled,false);
 });
