@@ -414,7 +414,6 @@ async function desfazerDistribuicaoLegado(aplicacoes = []) {
 
 async function distribuirPagamento(payload = {}) {
   if(!financeiroV2Ativo())throw Object.assign(new Error('A distribuição financeira no PostgreSQL ainda não está habilitada.'),{status:409,statusCode:409,code:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true});
-  if(payload.prestacaoId!=null||payload.prestacao_id!=null||payload.adicionarPrestacao||payload.adicionar_prestacao)throw Object.assign(new Error('Distribuição vinculada à prestação ainda não integrada.'),{status:409,statusCode:409,code:'REQUISICAO_NAO_GRAVADA',pagamentoNaoGravado:true});
   const r=await require('../../pedidos/pagamentos-v2-escrita.service').distribuirDireto(payload);
   return {...r.recibo,reciboOperacao:r.recibo,reutilizada:r.reutilizada};
 }
