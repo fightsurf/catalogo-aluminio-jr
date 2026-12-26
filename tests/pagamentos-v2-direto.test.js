@@ -13,15 +13,15 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  CREATE TABLE public.clientes(id integer PRIMARY KEY,favorecido_firebird integer,nome text,razao text,codigo text,telefone_principal text,cidade text,uf text,desativado text,telefone_secundario text,celular text,isvendedor_origem text,tipofavorecido integer,vendedor_favorecido_firebird integer);
  CREATE TABLE public.vendedores(id integer PRIMARY KEY,nome text,codigo text,comissao numeric,ativo boolean);
  CREATE TABLE erp_legado.favorecidos_origem(favorecido integer,dados jsonb);
- CREATE TABLE public.fornecedores(id integer PRIMARY KEY,nome text);
- CREATE TABLE public.prestacoes(id serial PRIMARY KEY,fornecedor_id integer REFERENCES public.fornecedores(id),titulo text,status text,total_material numeric(15,2),total_pago numeric(15,2),saldo_restante numeric(15,2));
- CREATE TABLE public.prestacao_itens(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),total_item numeric(15,2));
+ CREATE TABLE public.fornecedores(id integer PRIMARY KEY,nome text,referencia_firebird integer);
+ CREATE TABLE public.prestacoes(id serial PRIMARY KEY,fornecedor_id integer REFERENCES public.fornecedores(id),titulo text,data_referencia date,status text,total_material numeric(15,2),total_pago numeric(15,2),saldo_restante numeric(15,2));
+ CREATE TABLE public.prestacao_itens(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),descricao_material text,peso_kg numeric,preco_por_kg numeric,total_item numeric(15,2));
  CREATE TABLE public.prestacao_logs(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),tipo text,descricao text);
  CREATE TABLE public.prestacao_creditos_fornecedor(id serial PRIMARY KEY,prestacao_origem_id integer,pagamento_destino_id integer,status text);
  CREATE TABLE public.prestacao_pagamentos(id serial PRIMARY KEY,prestacao_id integer REFERENCES public.prestacoes(id),data_pagamento date,valor numeric(15,2),observacao text,origem_sistema text,credito_origem_id integer,origem_atualizado_em timestamp,origem_pagamento_codigo bigint,origem_empresa integer,origem_saida bigint,origem_pdv integer);
  CREATE TABLE public.prestacao_pagamento_origens(id serial PRIMARY KEY,prestacao_pagamento_id integer REFERENCES public.prestacao_pagamentos(id),origem_pagamento_codigo bigint UNIQUE,origem_empresa integer,origem_saida bigint,origem_pdv integer);
  CREATE UNIQUE INDEX uq_prestacao_direct ON public.prestacao_pagamentos(origem_pagamento_codigo) WHERE origem_sistema='PEDIDO_LEGADO';
- INSERT INTO public.fornecedores VALUES(1,'SUPPLIER TESTE');
+ INSERT INTO public.fornecedores VALUES(1,'SUPPLIER TESTE',301);
  INSERT INTO public.prestacoes(id,fornecedor_id,titulo,status,total_material,total_pago,saldo_restante) VALUES(182,1,'PRESTACAO TESTE','ABERTA',100,0,100),(9,1,'FECHADA','CONCLUIDA',0,0,0);
  INSERT INTO public.prestacao_itens(prestacao_id,total_item) VALUES(182,100);
  CREATE TABLE public.cliente_credito_lancamentos(id bigserial PRIMARY KEY,favorecido integer,cliente_nome_snapshot text,data_lancamento date,descricao text,numero_pedido text,valor_debito numeric(14,2),valor_credito numeric(14,2),observacao text,origem_tipo text,origem_id text,tipo text,cancelado_em timestamp,origem_empresa integer,origem_saida bigint,origem_pdv integer);
@@ -48,6 +48,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  for(const nome of ['GEORGE_CHEQUES_ENCAMINHA','GEORGE_CHEQUES_ESCOLHA'])await db.exec('CREATE TABLE '+schema+'."'+nome+'"('+cols(nome).join(',')+')');
  const query=async(sql,params)=>{
    const r=await db.query(sql.replace(/'LATIN1'/g,"'UTF8'"),params??[]);
+   if(sql.startsWith('SELECT origem_pagamento_codigo AS codigo,origem_empresa AS empresa'))for(const x of r.rows){x.codigo=String(x.codigo);x.saida=String(x.saida);}
    return {...r,rowCount:r.rows.length};
  };
  require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:{query,connect:async()=>({query,release(){}})}};
@@ -64,6 +65,8 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  assert.equal(orf.length,1);assert.equal(orf[0].cliente,'');assert.equal(orf[0].numeroPedido,'');assert.equal(orf[0].disponivelEncaminhamento,false);
  const ce=await svc.testarEncaminhamentoCheque(ref);assert.ok(ce.encaminhado&&ce.statusC&&ce.duplicidadeBloqueada&&ce.semPersistencia);
  const cm=await svc.testarMovimentosCheque(ref);assert.ok(cm.estornoIntegral&&cm.liquidacaoC&&cm.liquidacaoN&&cm.estornoAposLiquidacaoBloqueado&&cm.semPersistencia);
+ const cp=await svc.testarMovimentosCheque(ref,true);assert.ok(cp.abatimentoNoEncaminhamento&&cp.estornoRestauraSaldo&&cp.liquidacaoSemNovoAbatimento&&cp.semPersistencia);
+ await query("UPDATE public.prestacoes SET status='CONCLUIDA' WHERE id=182");const sint=await svc.testarMovimentosCheque(ref,true);assert.ok(sint.prestacaoTeste&&sint.semPersistencia);await query("UPDATE public.prestacoes SET status='ABERTA' WHERE id=182");
  const ch=await svc.testarCheque(ref);assert.ok(ch.consultaControle&&ch.pagoN&&ch.semPersistencia);
  const rb=await svc.testarBaixaCredito(ref);assert.ok(rb.saldoConfirmado&&rb.baixaIdempotente&&rb.semPersistencia);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,0);
@@ -213,7 +216,8 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const enq='/api/legado/cheques/encaminhamentos';
  const cn=await svc.operarDireto('incluir',null,{...cq,valor:'1,25',requisicaoId:uuid()});
  const cnp=cn.detalhe.pagamentos.find(x=>x.codigo===cn.recibo.codigo);
- const en={data:'2026-12-25',fornecedorId:301,observacao:'TESTE',requisicaoId:uuid(),cheques:[{codigo:cnp.codigo,versaoOperacao:cnp.versaoOperacao,valorEsperado:'1,25'}]};
+ const ls=await req(enq+'/fornecedores/301/prestacoes','GET',null,auth);assert.equal(ls.status,200);assert.equal((await ls.json()).dados[0].id,182);
+ const en={data:'2026-12-25',fornecedorId:301,prestacaoId:182,saldoEsperado:'40.00',observacao:'TESTE',requisicaoId:uuid(),cheques:[{codigo:cnp.codigo,versaoOperacao:cnp.versaoOperacao,valorEsperado:'1,25'}]};
  assert.equal((await req(enq,'POST',en)).status,401);
  assert.equal((await req(enq,'POST',en,{cookie,origin:'https://outro.site'})).status,403);
  process.env.PAGAMENTOS_V2_ESCRITA='0';
@@ -223,9 +227,9 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(enq,'POST',{...en,cheques:[en.cheques[0],en.cheques[0]]},auth);assert.equal(res.status,400);
  res=await req(enq,'POST',{...en,cheques:[{...en.cheques[0],codigo:102}]},auth);assert.equal(res.status,409);
  res=await req(enq,'POST',en,auth);assert.equal(res.status,201);const enc=(await res.json()).dados;
- res=await req(enq,'POST',en,auth);assert.equal(res.status,200);assert.equal((await res.json()).dados.codigo,enc.codigo);
+ res=await req(enq,'POST',en,auth);assert.equal(res.status,200);assert.equal((await res.json()).dados.codigo,enc.codigo);assert.equal(enc.prestacaoVinculada.id,182);assert.equal(enc.prestacaoVinculada.saldoApos,38.75);
  res=await req(enq,'POST',{...en,observacao:'OUTRA'},auth);assert.equal(res.status,409);
- res=await req(enq,'GET',null,auth);assert.equal(res.status,200);assert.ok((await res.json()).dados.some(g=>Number(g.id)===enc.codigo&&g.total===1.25));
+ res=await req(enq,'GET',null,auth);assert.equal(res.status,200);assert.ok((await res.json()).dados.some(g=>Number(g.id)===enc.codigo&&g.total===1.25&&g.prestacaoVinculada?.id===182));
  res=await req(enq+'/'+enc.codigo,'GET',null,auth);assert.equal(res.status,200);const encdet=(await res.json()).dados;assert.equal(encdet[0].codigo,cnp.codigo);assert.equal(encdet[0].cliente,'CLIENTE TESTE');
  res=await req(enq,'POST',{...en,requisicaoId:uuid()},auth);assert.equal(res.status,409);
  assert.equal((await query('SELECT pago FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cnp.codigo])).rows[0].pago,'C');
@@ -238,7 +242,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(estUrl,'POST',est,auth);assert.equal(res.status,409);
  assert.equal((await query('SELECT pago FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cnp.codigo])).rows[0].pago,'C');
  await query("DELETE FROM public.cliente_credito_lancamentos WHERE origem_tipo='GEORGE_VENDAS_PGTO' AND origem_id=$1",[String(cnp.codigo)]);
- res=await req(estUrl,'POST',est,auth);assert.equal(res.status,201);const er=(await res.json()).dados;assert.equal(er.acao,'estornar_encaminhamento');assert.equal(er.requisicaoId,est.requisicaoId);
+ res=await req(estUrl,'POST',est,auth);assert.equal(res.status,201);const er=(await res.json()).dados;assert.equal(er.acao,'estornar_encaminhamento');assert.equal(er.requisicaoId,est.requisicaoId);assert.equal(er.prestacaoEstornada.saldoApos,40);
  res=await req(estUrl,'POST',est,auth);assert.equal(res.status,200);assert.equal((await res.json()).dados.reutilizada,true);
  res=await req(estUrl,'POST',{...est,motivo:'outro'},auth);assert.equal(res.status,409);
  res=await req(enq,'GET',null,auth);assert.equal(res.status,200);assert.ok((await res.json()).dados.some(g=>Number(g.id)===enc.codigo&&g.estornadoEm&&g.total===1.25&&g.count===1));
@@ -251,11 +255,17 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  assert.equal((await req(liqUrl,'POST',liq)).status,401);
  assert.equal((await req(liqUrl,'POST',liq,{cookie,origin:'https://outro.site'})).status,403);
  res=await req(liqUrl,'POST',{...liq,dataPgto:'2026-12-24'},auth);assert.equal(res.status,409);
- res=await req(liqUrl,'POST',liq,auth);assert.equal(res.status,201);const lr=(await res.json()).dados;assert.equal(lr.pago,'S');assert.equal(lr.dataPgto,'2026-12-25');
+ res=await req(liqUrl,'POST',liq,auth);assert.equal(res.status,201);const lr=(await res.json()).dados;assert.equal(lr.pago,'S');assert.equal(lr.dataPgto,'2026-12-25');assert.equal(lr.prestacaoSemNovoAbatimento,true);assert.equal(Number((await query('SELECT saldo_restante FROM public.prestacoes WHERE id=182')).rows[0].saldo_restante),38.75);
  res=await req(liqUrl,'POST',liq,auth);assert.equal(res.status,200);
  res=await req(enq+'/'+enc2.codigo+'/estornar','POST',{...est,requisicaoId:uuid(),encaminhamentoId:reenc.requisicaoId},auth);assert.equal(res.status,409);
  res=await req(enq+'/'+enc2.codigo,'GET',null,auth);assert.equal(res.status,200);assert.equal((await res.json()).dados[0].pago,'S');
  // Fixture teardown for independent later balance tests, not a production reversal path.
+ await query('DELETE FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1',[enc2.prestacaoVinculada.pagamentoId]);
+ await query('DELETE FROM public.prestacao_pagamentos WHERE id=$1',[enc2.prestacaoVinculada.pagamentoId]);
+ await query('UPDATE public.prestacoes SET total_pago=60,saldo_restante=40 WHERE id=182');
+ await query("DELETE FROM public.prestacao_logs WHERE descricao LIKE 'Encaminhamento de cheques #% ' OR descricao LIKE 'Encaminhamento de cheques #% (PostgreSQL).'");
+ await query("DELETE FROM public.prestacao_logs WHERE descricao LIKE 'Estorno integral do encaminhamento #% (PostgreSQL).'");
+
  await query('DELETE FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE cheque_encaminha_cod=ANY($1::int[])',[[enc.codigo,enc2.codigo]]);
  await query('DELETE FROM erp_operacional.cheques_encaminhamentos_v2 WHERE codigo=ANY($1::int[])',[[enc.codigo,enc2.codigo]]);
  await query('DELETE FROM erp_operacional.pagamentos_v2_operacoes WHERE requisicao_id=ANY($1::uuid[])',[[est.requisicaoId,liq.requisicaoId]]);
@@ -296,5 +306,6 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  process.env.PAGAMENTOS_V2_ESCRITA='0';
  res=await req(path+'/baixa-credito','POST',baixa,auth);assert.equal(res.status,409);assert.equal((await res.json()).codigoErro,'PAGAMENTOS_V2_DESABILITADO');
 });
+
 
 
