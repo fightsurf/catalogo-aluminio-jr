@@ -1,27 +1,10 @@
-const legadoBridgeService = require('../legado/legadoBridge.service');
-
-async function listar(nome, ativo) {
-  return legadoBridgeService.get('/api/funcionarios', { nome, ativo });
+'use strict';
+const leitura=require('../legado/postgres-leitura/funcionarios.service');
+const escrita=require('./funcionario-escrita.service');
+async function listar(nome,ativo){return leitura.listar({nome,ativo,incluirVersao:true});}
+async function buscarPorId(id){
+ const result=await leitura.buscarPorId(id,true);
+ if(!result)throw Object.assign(new Error('Funcionário não encontrado.'),{status:404});
+ return result;
 }
-
-async function buscarPorId(id) {
-  return legadoBridgeService.get(`/api/funcionarios/${encodeURIComponent(id)}`);
-}
-
-async function criar(nome) {
-  return legadoBridgeService.post('/api/funcionarios', { nome });
-}
-
-async function atualizar(id, nome, ativo) {
-  return legadoBridgeService.put(`/api/funcionarios/${encodeURIComponent(id)}`, { nome, ativo });
-}
-
-async function alterarStatus(id, ativo) {
-  return legadoBridgeService.patch(`/api/funcionarios/${encodeURIComponent(id)}/status`, { ativo });
-}
-
-async function remover(id) {
-  return legadoBridgeService.delete(`/api/funcionarios/${encodeURIComponent(id)}`);
-}
-
-module.exports = { listar, buscarPorId, criar, atualizar, alterarStatus, remover };
+module.exports={listar,buscarPorId,criar:escrita.criar,atualizar:escrita.atualizar,alterarStatus:escrita.alterarStatus,remover:escrita.remover,habilitado:escrita.habilitado};
