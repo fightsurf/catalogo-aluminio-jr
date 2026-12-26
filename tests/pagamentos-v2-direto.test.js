@@ -25,8 +25,8 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  CREATE TABLE ${schema}."GEORGE_VENDAS_PGTO"("CODIGO" integer PRIMARY KEY,"COD_VENDA" integer,"EMPRESA" integer,"SAIDA" integer,"PDV" integer);
  INSERT INTO public.clientes(id,favorecido_firebird,nome,cidade,uf) VALUES(42,42,'CLIENTE TESTE','CIDADE','PB'),(43,43,'OUTRO CLIENTE','CIDADE','PB');
  INSERT INTO public.vendedores VALUES(7,'VENDEDOR','',0,true);
- INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,total,favorecido,situacao,saida_compat) VALUES(20215,'0020215',100,42,'N',NULL),(20216,'0020216',80,43,'N',300001),(20217,'0020217',50,42,'N',300002);
- INSERT INTO erp_operacional.carradas_pedidos_v2 VALUES(20215,1717);
+ INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,total,favorecido,situacao,saida_compat) VALUES(20215,'0020215',100,42,'N',NULL),(20216,'0020216',80,43,'N',300001),(20217,'0020217',50,42,'N',300002),(20218,'0020218',75,42,'N',300003);
+ INSERT INTO erp_operacional.carradas_pedidos_v2 VALUES(20215,1717),(20217,1718),(20218,1718);
  INSERT INTO erp_operacional.mapa_numero_pedido VALUES(20215,271974,-1,0,'0020215');
  INSERT INTO erp_operacional.pagamentos_v2 VALUES(100,20215,42,'V',NULL,'S','2026-12-24',20,'','','','direto'),(101,NULL,NULL,'V',NULL,'S','2026-12-24',5,'','','','revisar');
  INSERT INTO ${schema}."GEORGE_VENDAS_PGTO" VALUES(100,NULL,-1,271974,0),(101,NULL,NULL,NULL,NULL);
@@ -48,6 +48,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  assert.ok(rollback.inclusaoIdempotente&&rollback.edicaoIdempotente&&rollback.exclusaoIdempotente&&rollback.semPersistencia);
  const rb=await svc.testarBaixaCredito(ref);assert.ok(rb.saldoConfirmado&&rb.baixaIdempotente&&rb.semPersistencia);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,0);
+ const dist=await svc.testarDistribuicao([{empresa:-1,saida:300002,pdv:0},{empresa:-1,saida:300003,pdv:0}]);assert.ok(dist.distribuicaoIdempotente&&dist.semPersistencia);
  const novo=await svc.operarDireto('incluir',null,payload);
  assert.equal(novo.detalhe.resumo.totalPago,30);assert.equal(novo.detalhe.pedido.carradaAtual.codigo,1717);
  assert.equal(novo.detalhe.resumo.saldoRestante,70);
@@ -120,6 +121,19 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(delPath,'DELETE',null,auth);assert.equal(res.status,200);
  res=await req(delPath,'DELETE',null,auth);assert.equal(res.status,200);assert.equal((await res.json()).data.reutilizada,true);
  assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.pagamentos_v2 WHERE codigo IN (100,101)')).rows[0].n,2);
+ const ds={favorecido:42,valor:'60.00',dataPgto:'2026-12-25',observacao:'TESTE DIST',requisicaoId:uuid(),pedidos:[{empresa:-1,saida:300002,pdv:0,saldoEsperado:'50.00'},{empresa:-1,saida:300003,pdv:0,saldoEsperado:'75.00'}]};
+ assert.equal((await req(path+'/distribuir','POST',ds)).status,401);
+ assert.equal((await req(path+'/distribuir','POST',ds,{cookie,origin:'https://outro.site'})).status,403);
+ res=await req(path+'/distribuir','POST',{...ds,prestacaoId:1},auth);assert.equal(res.status,409);
+ res=await req(path+'/distribuir','POST',{...ds,valor:'126.00'},auth);assert.equal(res.status,409);
+ res=await req(path+'/distribuir','POST',{...ds,pedidos:[ds.pedidos[0],{empresa:-1,saida:300001,pdv:0,saldoEsperado:'80.00'}]},auth);assert.equal(res.status,409);
+ res=await req(path+'/distribuir','POST',{...ds,pedidos:[ds.pedidos[0],ds.pedidos[0]]},auth);assert.equal(res.status,400);
+ assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.pagamentos_v2 WHERE numero_pedido IN (20217,20218)')).rows[0].n,0);
+ res=await req(path+'/distribuir','POST',ds,auth);assert.equal(res.status,201);const rd=(await res.json()).data;
+ assert.deepEqual(rd.aplicacoes.map(x=>x.valorAplicado),[50,10]);
+ res=await req(path+'/distribuir','POST',ds,auth);assert.equal(res.status,200);assert.deepEqual((await res.json()).data.reciboOperacao,rd.reciboOperacao);
+ const linhasDistribuidas=(await query('SELECT codigo,versao_operacao FROM erp_operacional.pagamentos_v2 WHERE numero_pedido IN (20217,20218)')).rows;
+ assert.equal(linhasDistribuidas.length,2);assert.ok(linhasDistribuidas.every(x=>x.versao_operacao===null));
  const baixa={...ref,saldoEsperado:'80,00',observacao:'TESTE BAIXA',requisicaoId:uuid()};
  assert.equal((await req(path+'/baixa-credito','POST',baixa)).status,401);
  assert.equal((await req(path+'/baixa-credito','POST',baixa,{cookie,origin:'https://outro.site'})).status,403);
