@@ -162,7 +162,15 @@ async function inserirComRequisicaoNaTransacao(c,solicitacao,preparar){
   if(e.isValidation)Object.assign(e,{pedidoNaoGravado:true,code:'REQUISICAO_NAO_GRAVADA'});
   throw e;
  }
- const resultado=await inserirNaTransacao(c,dados,{valorEmbutido:solicitacao.valorEmbutido??null});
+ let resultado;
+ try{
+  resultado=await inserirNaTransacao(c,dados,{valorEmbutido:solicitacao.valorEmbutido??null});
+ }catch(e){
+  // A validação do valor embutido marca explicitamente que nenhuma escrita
+  // aconteceu. Como o recibo foi consultado sob o lock, o cliente pode corrigir.
+  if(e.isValidation&&e.pedidoNaoGravado)e.code='REQUISICAO_NAO_GRAVADA';
+  throw e;
+ }
  const r=await c.query('UPDATE '+H+' SET requisicao_id=$2::uuid,requisicao_hash=$3,requisicao_resultado=$4::jsonb WHERE numero_pedido=$1 RETURNING numero_pedido',[resultado.pedido.numero,identidade.requisicaoId,identidade.hash,JSON.stringify(resultado)]);
  if(r.rowCount!==1)throw new Error('Não foi possível guardar o recibo da requisição.');
  return {...resultado,reutilizada:false};
