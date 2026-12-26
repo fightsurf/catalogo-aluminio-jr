@@ -200,6 +200,16 @@ const schemas = {
     somente_leitura: booleano, instrucao: texto
   }, ['filtros', 'total_encontrado', 'exibindo', 'pagina', 'limite', 'tem_mais',
     'proxima_pagina', 'necessita_escolha_carrada', 'carradas', 'somente_leitura', 'instrucao']),
+  consultar_producao_carrada: objeto({
+    filtros, total_encontrado: contagem, ...paginacao,
+    necessita_escolha_carrada: booleano, carradas: lista(carrada),
+    somente_leitura: booleano, instrucao: texto,
+    resumo: anulavel(objeto({
+      quantidade_itens: numero, quantidade_itens_prontos: numero,
+      quantidade_itens_a_produzir: numero, quantidade_pedidos: contagem,
+      quantidade_pedidos_prontos: contagem, quantidade_pedidos_a_produzir: contagem
+    }, ['quantidade_itens', 'quantidade_itens_prontos', 'quantidade_itens_a_produzir']))
+  }, ['total_encontrado', 'carradas', 'resumo', 'somente_leitura']),
   consultar_pedidos: objeto({
     filtros, cliente: pessoa, cliente_encontrado: booleano,
     necessita_escolha_cliente: booleano, total_clientes: contagem, clientes: lista(pessoa),
