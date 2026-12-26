@@ -16,8 +16,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE SCHEMA fbw_9d6c6c740c584d28;
  CREATE TABLE public.clientes(id integer PRIMARY KEY, ativo boolean, nome text, cidade text, uf text, telefone_principal text);
  CREATE TABLE public.vendedores(id integer PRIMARY KEY, ativo boolean, nome text);
- CREATE TABLE public.produtos(item_legado integer, preco numeric, ativo boolean);
- INSERT INTO public.produtos VALUES(104635,36,true);
+ CREATE TABLE public.produtos(id integer PRIMARY KEY,nome text,item_legado integer, preco numeric, ativo boolean);
+ INSERT INTO public.produtos VALUES(1,'PRODUTO',104635,36,true);
  CREATE TABLE erp_operacional.pedido_valor_embutido_v2(numero_pedido integer,valor_embutido jsonb);
  CREATE TABLE public.cliente_credito_lancamentos(origem_saida bigint,numero_pedido varchar);
  CREATE TABLE public.prestacao_pagamentos(origem_saida bigint);
@@ -89,6 +89,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.equal(antes.itens[0].sequencia,4);
  const testResult=await service.testarCicloCarradas(payload,1717,20215);
  assert.ok(testResult.sequenciaSemReuso && testResult.numeroComercial && testResult.historicoProtegido);
+ const idempotencia=await service.testarCicloInsercaoIdempotente(payload);
+ assert.ok(idempotencia.reenvioMesmaChave && idempotencia.conflitoBloqueado && idempotencia.comprovanteImutavel && idempotencia.semPersistencia);
  const impreciso=await service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:1,preco:1.005}]},{testeReversao:true});
  assert.equal(impreciso.pedido.total,1.01);
  await assert.rejects(()=>service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:0.0000001,preco:35}]},{testeReversao:true}),/Precisão/);
@@ -185,6 +187,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const legacyPath=require.resolve('../src/services/legado/pedido/pedidosLegado.service');
  const routePath=require.resolve('../src/routes/legado/pedido/pedidosLegado.routes');
  const insercaoPath=require.resolve('../src/routes/legado/pedidos-insercao-v2/pedidos-insercao-v2.routes');
+ const insercaoServicePath=require.resolve('../src/services/legado/pedidos-insercao-v2/pedidos-insercao-v2.service');
+ let avisosInsercao=0;
  const antigoLoad=Module._load;
  let router,legado,routerInsercao;
  const mocked={
@@ -197,7 +201,12 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   Module._load=function(request,parent,isMain){
    if(parent?.filename===legacyPath&&Object.hasOwn(mocked,request))return mocked[request];
    if(parent?.filename===routePath&&/resumo-pedido-(ia|voz-config)\.service/.test(request))return {};
-   if(parent?.filename===insercaoPath&&request.includes('pedidos-insercao-v2.controller'))return {inserirPedido:(_req,res)=>res.status(201).json({teste:true})};
+   if(parent?.filename===insercaoServicePath){
+     if(request==='../../produto/produto.service')return {};
+     if(request==='../clientes/clientes.service')return {buscarCliente:async()=>({nome:'CLIENTE TESTE',telefonePrincipal:'5583999999999'})};
+     if(request==='../../whatsapp/envio-whatsapp.service')return {enviarMensagem:async()=>{avisosInsercao++;}};
+     if(request==='../../whatsapp/central-controle.service')return {comFuncionalidade:async(_f,fn)=>fn()};
+   }
    return antigoLoad.call(this,request,parent,isMain);
   };
   legado=require(legacyPath);router=require(routePath);routerInsercao=require(insercaoPath);
@@ -225,7 +234,19 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const auth={cookie,origin:base};
  res=await req('/api/legado/pedidos-insercao-v2','POST',{});assert.equal(res.status,401);
  res=await req('/api/legado/pedidos-insercao-v2','POST',{},{cookie,origin:'https://outro.dominio'});assert.equal(res.status,403);
- res=await req('/api/legado/pedidos-insercao-v2','POST',{},auth);assert.equal(res.status,201);
+ res=await req('/api/legado/pedidos-insercao-v2','POST',{},auth);assert.equal(res.status,400);
+ const insercao={...payload,itens:[{produto_id:1,quantidade:2,preco:35}],requisicaoId:require('node:crypto').randomUUID(),aviso_whatsapp_carrada:true};
+ res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,201);
+ const original=await res.json();assert.equal(original.avisoWhatsappCarrada.status,'aceito_pelo_provedor');
+ assert.equal(avisosInsercao,1);
+ const totalInsercao=(await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n;
+ await query("UPDATE public.produtos SET ativo=false WHERE id=1");
+ res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,200);
+ const reenvio=await res.json();assert.equal(reenvio.reutilizada,true);assert.deepEqual(reenvio.pedido,original.pedido);
+ assert.equal(avisosInsercao,1);
+ assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n,totalInsercao);
+ res=await req('/api/legado/pedidos-insercao-v2','POST',{...insercao,obs:'OUTRO'},auth);assert.equal(res.status,409);
+ await query("UPDATE public.produtos SET ativo=true WHERE id=1");
  res=await req(path+'/itens');
  assert.equal(res.status,200);
  const consulta=(await res.json()).data;
