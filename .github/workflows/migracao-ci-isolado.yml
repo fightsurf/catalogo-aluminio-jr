@@ -43,3 +43,13 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
           node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js tests/pedidos-v2-vinculos.test.js tests/carradas-v2-cabecalho.test.js tests/carradas-v2-operacoes.test.js
+      - name: Regressao integrada de progresso, logistica e MCP (mocks sem envio)
+        run: |
+          node --check src/services/legado/carradas-progresso/carradas-progresso.service.js
+          node --check src/services/legado/carradas-progresso/carradas-status-resumo.service.js
+          node --check src/services/integracao/mcpPedidoGestao.service.js
+          node --check tests/progresso-etiqueta-logistica.test.js
+          node --check tests/progresso-local-entrega-sem-disparo.test.js
+          node --check tests/mcp-pedido-gestao.test.js
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js
