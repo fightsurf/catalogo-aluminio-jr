@@ -120,8 +120,8 @@ async function criarSemana(payload, {testeReversao = false, proximaSemHistorico 
       }
       if (inicio !== esperada) throw conflito('Próxima semana mudou; confira o intervalo antes de criar.');
     }
-    const conflito = await c.query('SELECT id FROM public.semanas WHERE data_inicial <= $2::date AND data_final >= $1::date',[inicio,fim]);
-    if (conflito.rows.length) throw conflito('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
+    const sobreposicao = await c.query('SELECT id FROM public.semanas WHERE data_inicial <= $2::date AND data_final >= $1::date',[inicio,fim]);
+    if (sobreposicao.rows.length) throw conflito('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
     const existentes = await c.query('SELECT codigo,data::date::text AS dia FROM '+C+' WHERE data >= $1::date AND data < $2::date+1 ORDER BY codigo',[inicio,fim]);
     const porDia = new Map();
     for (const row of existentes.rows) {
