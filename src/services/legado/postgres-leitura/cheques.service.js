@@ -44,8 +44,9 @@ function mapCheque(row) {
   return {
     codigo: row.codigo ?? null,
     versaoOperacao: row.versao_operacao ?? null,
-    disponivelEncaminhamento: Boolean(row.versao_operacao && row.pago==='N' && row.data_pgto==null && row.cheque_encaminha_cod==null && row.numero && row.favorecido),
+    disponivelEncaminhamento: Boolean(row.versao_operacao && row.pago==='N' && row.data_pgto==null && row.cheque_encaminha_cod==null && (row.numero||row.classificacao_v2==='financeiro_cliente') && row.favorecido),
     codVenda: row.cod_venda ?? null,
+    classificacao:row.classificacao_v2??null,
     condicao: limparTexto(row.condicao),
     dataVencimento: row.data_vencimento ?? null,
     pago: limparTexto(row.pago),
@@ -124,7 +125,7 @@ async function listarCheques(filtros = {},tx=db) {
 
   const numeroPedido = limparTexto(filtros.numeroPedido || filtros.numero_pedido);
   if (numeroPedido) {
-    condicoes.push('STRPOS(UPPER(TRIM(COALESCE(GV.NUMERO, S.NUMERO, \'\'))), UPPER(?)) > 0');
+    condicoes.push("COALESCE(GVP.CLASSIFICACAO_V2,'')<>'financeiro_cliente' AND STRPOS(UPPER(TRIM(COALESCE(GV.NUMERO, S.NUMERO, ''))), UPPER(?)) > 0");
     parametros.push(numeroPedido);
   }
 
@@ -220,6 +221,7 @@ async function listarCheques(filtros = {},tx=db) {
     SELECT
       GVP.CODIGO,
       GVP.VERSAO_OPERACAO,
+      GVP.CLASSIFICACAO_V2,
       GVP.COD_VENDA,
       GVP.CONDICAO,
       GVP.DATA_VENCIMENTO,
@@ -228,7 +230,7 @@ async function listarCheques(filtros = {},tx=db) {
       GVP.VALOR,
       GVP.TITULAR_CHEQUE,
       GVP.NUMERO_CHEQUE,
-      COALESCE(GV.NUMERO,S.NUMERO) AS NUMERO,
+      CASE WHEN GVP.CLASSIFICACAO_V2='financeiro_cliente' THEN NULL ELSE COALESCE(GV.NUMERO,S.NUMERO) END AS NUMERO,
       TRIM(COALESCE(F1.NOME, '')) AS FAVORECIDO,
       TRIM(COALESCE(F2.NOME, '')) AS VENDEDOR,
       TRIM(COALESCE(GCEN.FORNECEDOR_NOME_NATIVO, F3.NOME, '')) AS FORNECEDOR_ENCAMINHAMENTO,
@@ -241,7 +243,7 @@ async function listarCheques(filtros = {},tx=db) {
     LEFT JOIN SAIDAS S ON GVP.COD_VENDA IS NULL AND GVP.VERSAO_OPERACAO IS NOT NULL
       AND S.EMPRESA=GVP.EMPRESA AND S.SAIDA=GVP.SAIDA AND S.PDV=GVP.PDV
     LEFT JOIN FAVORECIDOS F1
-      ON COALESCE(GV.FAVORECIDO,S.FAVORECIDO) = F1.FAVORECIDO
+      ON COALESCE(GVP.CLIENTE_ID_CREDITO,GV.FAVORECIDO,S.FAVORECIDO) = F1.FAVORECIDO
     LEFT JOIN FAVORECIDOS F2
       ON COALESCE(GV.VENDEDOR,S.VENDEDOR) = F2.FAVORECIDO
     LEFT JOIN GEORGE_CHEQUES_ESCOLHA GCES
