@@ -1093,7 +1093,35 @@ async function criarSemana(payload) {
 }
 
 
+async function criarProximaSemanaV2(payload) {
+  if (process.env.CARRADAS_V2_ESCRITA !== '1' || process.env.PEDIDOS_V2_PROJECAO !== '1' || process.env.PEDIDOS_V2_ESCRITA !== '1') {
+    throw criarErro('Criação de semanas v2 ainda não habilitada.', 503);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      Object.keys(payload).some(k=>!['dataInicial','dataFinal','requisicaoId'].includes(k))) {
+    throw criarErro('Informe o intervalo confirmado e a chave de requisição.', 400);
+  }
+  const {dataInicial,dataFinal,requisicaoId} = payload;
+  const datasValidas = [dataInicial,dataFinal].every(d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+    Number.isFinite(Date.parse(d+'T00:00:00Z')) && new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d && !d.startsWith('0000'));
+  if (!datasValidas || somarDiasIso(dataInicial,6)!==dataFinal || !ehSegunda(dataInicial)) {
+    throw criarErro('Informe uma semana de segunda a domingo.',400);
+  }
+  if (typeof requisicaoId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requisicaoId)) throw criarErro('UUID obrigatório.',400);
+  await garantirTabelasSemana();
+  const dias = Array.from({length:7},(_,i)=>{
+    const data=somarDiasIso(dataInicial,i);
+    return {data,descricao:descricaoCarradaAutomatica(data)};
+  });
+  return require('../carradas/carradas-v2-cabecalho.service').criarSemana({
+    dataInicial,dataFinal,requisicaoId,dias,descricao:gerarDescricaoIntervaloSemana(dataInicial,dataFinal)
+  },{proximaSemHistorico:proximaSegundaIso(new Date())});
+}
+
 async function criarProximaSemana() {
+  if (process.env.PEDIDOS_V2_PROJECAO === '1' || process.env.CARRADAS_V2_ESCRITA === '1') {
+    throw criarErro('Utilize a criação v2 com intervalo explícito e UUID. Gravação antiga bloqueada.',409);
+  }
   await garantirTabelasSemana();
 
   const ultimaSemana = await buscarUltimaSemana();
@@ -1173,11 +1201,12 @@ async function atualizarSemana(id, payload) {
   try {
     await client.query('BEGIN');
 
-    const existe = await client.query('SELECT id FROM semanas WHERE id = $1 FOR UPDATE', [semanaId]);
+    const existe = await client.query("SELECT id,to_jsonb(semanas)->>'requisicao_id' AS requisicao_id FROM semanas WHERE id = $1 FOR UPDATE", [semanaId]);
     if (!existe.rows.length) {
       throw criarErro('Semana não encontrada.', 404);
     }
 
+    if (existe.rows[0].requisicao_id) throw criarErro('Semana v2 protegida; edição ainda não migrada.',409);
     await validarConflitoCarradas(dados.carradas, semanaId, client);
 
     await client.query(
@@ -1219,10 +1248,14 @@ async function excluirSemana(id) {
   const semanaId = parseId(id, 'Semana');
 
   const result = await pool.query(
-    'DELETE FROM semanas WHERE id = $1 RETURNING id, data_inicial, data_final, descricao',
+    "DELETE FROM semanas s WHERE id = $1 AND to_jsonb(s)->>'requisicao_id' IS NULL RETURNING id, data_inicial, data_final, descricao",
     [semanaId]
   );
 
+  if (!result.rows.length) {
+    const protegida = await pool.query("SELECT id FROM semanas s WHERE id=$1 AND to_jsonb(s)->>'requisicao_id' IS NOT NULL",[semanaId]);
+    if (protegida.rows.length) throw criarErro('Semana v2 protegida; exclusão ainda não migrada.',409);
+  }
   return result.rows[0] || null;
 }
 
@@ -1321,6 +1354,7 @@ module.exports = {
   buscarResumoSemana,
   criarSemana,
   criarProximaSemana,
+  criarProximaSemanaV2,
   atualizarSemana,
   excluirSemana,
   enviarWhatsappSemanaLote,
