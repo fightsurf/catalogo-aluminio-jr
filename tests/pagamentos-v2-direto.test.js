@@ -24,7 +24,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  INSERT INTO public.fornecedores VALUES(1,'SUPPLIER TESTE',301),(2,'SUPPLIER NATIVO',NULL);
  INSERT INTO public.prestacoes(id,fornecedor_id,titulo,status,total_material,total_pago,saldo_restante) VALUES(182,1,'PRESTACAO TESTE','ABERTA',100,0,100),(9,1,'FECHADA','CONCLUIDA',0,0,0),(190,2,'PRESTACAO NATIVA','ABERTA',100,0,100);
  INSERT INTO public.prestacao_itens(prestacao_id,total_item) VALUES(182,100),(190,100);
- CREATE TABLE public.cliente_credito_lancamentos(id bigserial PRIMARY KEY,favorecido integer,cliente_nome_snapshot text,data_lancamento date,descricao text,numero_pedido text,valor_debito numeric(14,2),valor_credito numeric(14,2),observacao text,origem_tipo text,origem_id text,tipo text,cancelado_em timestamp,origem_empresa integer,origem_saida bigint,origem_pdv integer);
+ CREATE TABLE public.cliente_credito_lancamentos(id bigserial PRIMARY KEY,favorecido integer,cliente_nome_snapshot text,data_lancamento date,descricao text,numero_pedido text,valor_debito numeric(14,2),valor_credito numeric(14,2),observacao text,origem_tipo text,origem_id text,tipo text,cancelado_em timestamp,origem_empresa integer,origem_saida bigint,origem_pdv integer,created_at timestamp DEFAULT now(),updated_at timestamp DEFAULT now());
  CREATE UNIQUE INDEX uq_cliente_credito_baixa_pedido ON public.cliente_credito_lancamentos(origem_empresa,origem_saida,origem_pdv) WHERE tipo='BAIXA_PARA_CREDITO' AND cancelado_em IS NULL;
  CREATE TABLE erp_operacional.pedidos_v2(numero_pedido integer PRIMARY KEY,numero text,total numeric,favorecido integer,situacao text,saida_compat integer);
  CREATE TABLE erp_operacional.carradas_pedidos_v2(numero_pedido integer,codigo_carrada integer);
@@ -48,12 +48,14 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  for(const nome of ['GEORGE_CHEQUES_ENCAMINHA','GEORGE_CHEQUES_ESCOLHA'])await db.exec('CREATE TABLE '+schema+'."'+nome+'"('+cols(nome).join(',')+')');
  const query=async(sql,params)=>{
    const r=await db.query(sql.replace(/'LATIN1'/g,"'UTF8'"),params??[]);
-   if(sql.startsWith('SELECT origem_pagamento_codigo AS codigo,origem_empresa AS empresa'))for(const x of r.rows){x.codigo=String(x.codigo);x.saida=String(x.saida);}
+   if(sql.startsWith('SELECT origem_pagamento_codigo AS codigo,origem_empresa AS empresa'))for(const x of r.rows){x.codigo=String(x.codigo);if(x.saida!=null)x.saida=String(x.saida);}
    return {...r,rowCount:r.rows.length};
  };
  require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:{query,connect:async()=>({query,release(){}})}};
  const svc=require(servicePath);
+ await query("UPDATE public.clientes SET tipofavorecido=1,desativado='N'");
  await svc.prepararSequencia();
+ const cred=await svc.testarCreditoCliente(42);assert.ok(cred.avista&&cred.cheque&&cred.edicaoAtomica&&cred.semPersistencia);
  const ref={empresa:-1,saida:271974,pdv:0},payload={...ref,condicao:'V',valor:'10,00',dataPgto:'2026-12-25',observacao:'TESTE',requisicaoId:uuid()};
  const rollback=await svc.testarFluxoDireto(ref);
  assert.ok(rollback.inclusaoIdempotente&&rollback.edicaoIdempotente&&rollback.exclusaoIdempotente&&rollback.semPersistencia);
@@ -61,6 +63,11 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  await query("INSERT INTO erp_operacional.pagamentos_v2(codigo,condicao,pago,valor,classificacao) VALUES(102,'C','N',3,'revisar')");
  await query('INSERT INTO '+schema+'."GEORGE_VENDAS_PGTO"("CODIGO") VALUES(102)');
  const pq=require('../src/services/legado/postgres-leitura/query'),tx={query:async(sql,params=[])=>{const q=pq.prepare(sql,params,schema,{v2:true,vendedores:true,cheques:true});return (await query(q.text,q.values)).rows;}};
+ await query("INSERT INTO erp_operacional.pagamentos_v2(codigo,cliente_id,condicao,pago,valor,classificacao) VALUES(103,42,'C','D',3,'financeiro_cliente')");
+ await query('INSERT INTO '+schema+'."GEORGE_VENDAS_PGTO"("CODIGO") VALUES(103)');
+ const histCred=(await require('../src/services/legado/postgres-leitura/cheques.service').listarCheques({codigo:103,pago:'D'},tx))[0];assert.equal(histCred.cliente,'CLIENTE TESTE');assert.equal(histCred.numeroPedido,'');assert.equal(histCred.disponivelEncaminhamento,false);assert.equal(histCred.classificacao,'financeiro_cliente');
+ await query('DELETE FROM '+schema+'."GEORGE_VENDAS_PGTO" WHERE "CODIGO"=103');
+ await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=103');
  const orf=await require('../src/services/legado/postgres-leitura/cheques.service').listarCheques({codigo:102,pago:'N'},tx);
  assert.equal(orf.length,1);assert.equal(orf[0].cliente,'');assert.equal(orf[0].numeroPedido,'');assert.equal(orf[0].disponivelEncaminhamento,false);
  const ce=await svc.testarEncaminhamentoCheque(ref);assert.ok(ce.encaminhado&&ce.statusC&&ce.duplicidadeBloqueada&&ce.semPersistencia);
@@ -114,12 +121,13 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const Module=require('node:module'),express=require('express'),{once}=require('node:events');
  const legacyPath=require.resolve('../src/services/legado/pagamentos/pagamentos.service'),controllerPath=require.resolve('../src/controllers/legado/pagamentos/pagamentos.controller');
  const oldLoad=Module._load;
- let router,routerCheques;
+ let router,routerCheques,routerCredito;
  try{
   Module._load=function(request,parent,isMain){
     if(parent?.filename===legacyPath&&request==='../clientes-creditos/clientes-creditos.service')return {aplicarBaixaEmDetalhe:async d=>d};
     if(parent?.filename===legacyPath&&request==='../../prestacao_contas/prestacao_contas.service')return {listarVinculosPagamentosPedido:async()=>[]};
     if(parent?.filename===controllerPath&&request==='../../../services/legado/carradas-progresso/carradas-status-resumo.service')return {recalcularStatusCarrada:async()=>{}};
+    if(request.endsWith('/clientes-creditos-whatsapp.service'))return {};
     if(parent?.filename.endsWith('/cheques.routes.js')){
       if(request.endsWith('/cheques.controller'))return {listarCheques:async(req,res)=>{const dados=await require('../src/services/legado/postgres-leitura/cheques.service').listarCheques(req.query,tx);res.json({success:true,dados});}};
       if(request.endsWith('/postgres-leitura/query'))return tx;
@@ -129,11 +137,13 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
   };
   router=require('../src/routes/legado/pagamentos/pagamentos.routes');
   routerCheques=require('../src/routes/legado/cheques/cheques.routes');
+  routerCredito=require('../src/routes/legado/clientes-creditos/clientes-creditos.routes');
+  require('../src/services/legado/clientes-creditos/clientes-creditos.service')._ensureSchema=async()=>{};
  }finally{Module._load=oldLoad;}
  const vars={ADMIN_USER:'teste-fin',ADMIN_PASSWORD:'senha-ficticia',ADMIN_SESSION_SECRET:'chave-ficticia',PAGAMENTOS_V2_ESCRITA:'0',PEDIDOS_V2_PROJECAO:'1'};
  const anteriores=Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));Object.assign(process.env,vars);
  t.after(()=>{for(const [k,v] of Object.entries(anteriores)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
- const app=express();app.use(express.json());app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);app.use('/api/legado/pagamentos',router);app.use('/api/legado/cheques',routerCheques);
+ const app=express();app.use(express.json());app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);app.use('/api/legado/pagamentos',router);app.use('/api/legado/cheques',routerCheques);app.use('/api/legado/clientes-creditos',routerCredito);
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.closeAllConnections();server.close();});
  const base='http://127.0.0.1:'+server.address().port,path='/api/legado/pagamentos';
  const req=(u,method,body,headers={})=>fetch(base+u,{method,headers:{'Content-Type':'application/json',...headers},...(body==null?{}:{body:JSON.stringify(body)})});
@@ -143,7 +153,23 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const cookie=login.headers.get('set-cookie').split(';')[0],auth={cookie,origin:base};
  assert.equal((await req(path,'POST',http,{cookie,origin:'https://outro.site'})).status,403);
  let res=await req(path,'POST',http,auth);assert.equal(res.status,409);assert.equal((await res.json()).codigoErro,'PAGAMENTOS_V2_DESABILITADO');
+ {
+ const cp='/api/legado/clientes-creditos/42',creq={valor:'1,25',condicao:'V',dataPgto:'2026-12-25',saldoEsperado:'0.00',autorizarExcedente:true,requisicaoId:uuid()};
+ assert.equal((await req(cp+'/pagamentos','POST',creq)).status,401);
+ assert.equal((await req(cp+'/pagamentos','POST',creq,{cookie,origin:'https://outro.site'})).status,403);
+ assert.equal((await req(cp+'/pagamentos','POST',creq,auth)).status,409);
  process.env.PAGAMENTOS_V2_ESCRITA='1';
+ res=await req(cp+'/pagamentos','POST',{...creq,autorizarExcedente:false},auth);assert.equal(res.status,409);
+ res=await req(cp+'/pagamentos','POST',creq,auth);assert.equal(res.status,201);const cr=(await res.json()).data;assert.equal(cr.lancamento.valorCredito,1.25);
+ res=await req(cp+'/pagamentos','POST',creq,auth);assert.equal(res.status,200);assert.equal((await res.json()).data.codigo,cr.codigo);
+ res=await req(cp+'/extrato','GET',null,auth);assert.equal(res.status,200);const extrato=(await res.json()).data;assert.equal(extrato.resumo.saldo,-1.25);assert.equal(extrato.lancamentos[0].editavel,true);
+ const ce={requisicaoId:uuid(),versaoOperacao:cr.pagamento.versao_operacao,valor:'2,35',dataLancamento:'2026-12-25',descricao:'TESTE',observacao:'TESTE',saldoEsperado:'-1.25',autorizarExcedente:true};
+ res=await req(cp+'/lancamentos/'+cr.lancamento.id,'PUT',ce,auth);assert.equal(res.status,200);const cr2=(await res.json()).data;assert.equal(cr2.saldoApos,-2.35);
+ res=await req(cp+'/lancamentos/'+cr.lancamento.id,'PUT',ce,auth);assert.equal(res.status,200);assert.equal((await res.json()).data.reutilizada,true);
+ await query('DELETE FROM public.cliente_credito_lancamentos WHERE id=$1',[cr.lancamento.id]);
+ await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=$1',[cr.codigo]);
+ await query('DELETE FROM erp_operacional.pagamentos_v2_operacoes WHERE codigo=$1',[cr.codigo]);
+ }
  res=await req(path,'POST',http,auth);assert.equal(res.status,201);const a=(await res.json()).data;
  res=await req(path,'POST',http,auth);assert.equal(res.status,200);const b=(await res.json()).data;assert.deepEqual(a.reciboOperacao,b.reciboOperacao);
  const pgto=b.pagamentos.find(p=>p.codigo===a.codigo),versaoOperacao=pgto.versaoOperacao;
