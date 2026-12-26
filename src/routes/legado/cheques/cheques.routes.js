@@ -163,7 +163,7 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
       JOIN george_vendas_pgto gvp ON gc.carrada_pedidos_pgto_cod = gvp.codigo
       LEFT JOIN george_vendas gv ON gvp.cod_venda = gv.codigo
       LEFT JOIN saidas s ON gvp.cod_venda IS NULL AND gvp.versao_operacao IS NOT NULL AND s.empresa=gvp.empresa AND s.saida=gvp.saida AND s.pdv=gvp.pdv
-      LEFT JOIN favorecidos f ON COALESCE(gv.favorecido,s.favorecido) = f.favorecido
+      LEFT JOIN favorecidos f ON COALESCE(gvp.cliente_id_credito,gv.favorecido,s.favorecido) = f.favorecido
       WHERE gc.cheque_encaminha_cod = ${codigo}
       ORDER BY gvp.data_vencimento ASC NULLS FIRST, gc.codigo LIMIT ${DETAIL_SIZE + 1} OFFSET ${offset}
     `);
