@@ -78,3 +78,10 @@ test('distribuição vinculada mantém prestação escolhida ao reenviar',async(
  const a=ambiente(new Map(),'distribuir'),calls=[];a.run("estado.adicionarPrestacao=true;estado.prestacaoSelecionadaId='182';estado.prestacoesAbertas=[{id:182,titulo:'Teste'}]");
  a.sandbox.fetch=async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});throw Error('resposta perdida');};await a.run('confirmar()');const p=a.read('pagamentoPendente()');assert.equal(p.payload.prestacaoId,182);assert.equal(p.payload.adicionarPrestacao,true);assert.equal(calls.length,1);
 });
+
+test('estorno de grupo conserva recibo original e confirmação entre desktop e mobile',async()=>{
+ const a=ambiente(),chamadas=[];a.run("estado.pagamentos=[{codigo:123,distribuicaoNativa:{id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',valor:60,quantidade:2,prestacaoId:182}}]");
+ a.sandbox.fetch=async(url,o)=>{chamadas.push({url,body:JSON.parse(o.body)});throw Error('resposta perdida');};await a.run('estornarDistribuicao(123)');const p=a.read('pagamentoPendente()');assert.equal(p.payload.distribuicaoId,'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa');assert.equal(p.payload.confirmarEstorno,true);
+ const b=ambiente(a.storage,true);b.sandbox.fetch=async(url,o)=>{chamadas.push({url,body:JSON.parse(o.body)});return {ok:true,json:async()=>({success:true,data:{reciboOperacao:{requisicaoId:p.payload.requisicaoId,codigo:123},reutilizada:true}})}};
+ await b.run('executarPagamentoPendente(pagamentoPendente(),true)');assert.deepEqual(chamadas[0],chamadas[1]);assert.equal(b.read('pagamentoPendente()'),null);
+});
