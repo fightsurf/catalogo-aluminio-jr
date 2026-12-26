@@ -443,6 +443,7 @@
     </div>
 
     <div id="status" class="status"></div>
+    <div id="pagamentoPendenteAviso" class="status show warning" style="display:none"><strong>Há uma operação financeira pendente nesta aba.</strong> <button type="button" id="btnReenviarPagamento" class="btn-secondary">Conferir / reenviar operação</button></div>
 
     <section class="panel">
       <div class="panel-header">
@@ -507,6 +508,7 @@
   </div>
 
   <script src="/js/pagamentos-whatsapp-mensagem.js"></script>
+  <script src="/js/pedido-requisicao.js"></script>
   <script>
     function envioEmergencialPagamentosAtivo() {
       // Regra válida apenas em 18/11/2026, no horário de Brasília.
@@ -551,12 +553,61 @@
       painelPedidoSelecionado: document.getElementById('painelPedidoSelecionado')
     };
 
+    const controlePagamento=PedidoRequisicao.criar(window,'ajr.pagamentos.v2.pendente');
+    let pagamentoEmProcessamento=false;
+    function pagamentoPendente(){
+      try{return controlePagamento.obter();}catch(error){mostrarStatus('error','Não foi possível conferir a operação pendente. '+error.message);return {invalido:true};}
+    }
+    function atualizarPagamentoPendente(){
+      const pendente=pagamentoPendente();
+      document.getElementById('pagamentoPendenteAviso').style.display=pendente?'block':'none';
+      document.getElementById('btnReenviarPagamento').disabled=pagamentoEmProcessamento||Boolean(pendente?.invalido);
+    }
+    function bloquearNovaOperacao(){
+      if(pagamentoEmProcessamento||pagamentoPendente()){
+        atualizarPagamentoPendente();
+        mostrarStatus('warning','Confira a operação financeira pendente antes de gravar outra.');
+        return true;
+      }
+      return false;
+    }
+    async function executarPagamentoPendente(pendente,reenvio=false){
+      if(pagamentoEmProcessamento)return;
+      if(!pendente||pendente.invalido)return;
+      const {payload,contexto}=pendente;
+      if(reenvio&&!confirm('Conferir/reenviar exatamente a operação original? Se ainda não tiver sido confirmada, será gravada agora.'))return;
+      pagamentoEmProcessamento=true;
+      atualizarPagamentoPendente();
+      let concluido=false;
+      try{
+        const options={method:contexto.method};
+        let url=contexto.url;
+        if(contexto.method==='DELETE')url+='?'+new URLSearchParams(payload).toString();
+        else Object.assign(options,{headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        const data=await request(url,options);
+        const recibo=data?.reciboOperacao;
+        if(recibo?.requisicaoId!==payload.requisicaoId||!Number.isSafeInteger(Number(recibo?.codigo))||Number(recibo.codigo)<=0)throw Error('Resposta não confirmou o recibo financeiro.');
+        controlePagamento.concluir(payload.requisicaoId);
+        concluido=true;
+        if(data?.pedido&&data?.resumo)aplicarDetalhePedido(data);
+        mostrarStatus('success',data.reutilizada?'Operação original recuperada; nenhuma gravação duplicada.':'Operação financeira confirmada.');
+      }catch(error){
+        if(!concluido&&error.pagamentoNaoGravado&&(!reenvio||error.codigoErro==='REQUISICAO_NAO_GRAVADA')){
+          try{controlePagamento.concluir(payload.requisicaoId);concluido=true;}catch(_){}
+        }
+        mostrarStatus('error',(concluido?'':'Resultado não confirmado. Confira/reenvie a operação original. ')+error.message);
+      }finally{pagamentoEmProcessamento=false;atualizarPagamentoPendente();}
+    }
+
     async function request(url, options = {}) {
       const response = await fetch(url, options);
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok || data.success === false) {
-        throw new Error(data.error || data.message || 'Falha na requisição.');
+        const erro=new Error(data.error || data.message || data.erro || 'Falha na requisição.');
+        erro.pagamentoNaoGravado=data.pagamentoNaoGravado===true;
+        erro.codigoErro=data.codigoErro;
+        throw erro;
       }
 
       return data.data;
@@ -1278,6 +1329,7 @@
     }
 
     async function baixarPedidoParaCredito() {
+      if(bloquearNovaOperacao())return;
       if (!estado.pedidoSelecionado || !estado.resumo) return;
 
       const saldo = Number(estado.resumo.saldoRestante || 0);
@@ -1357,37 +1409,21 @@
 
     async function salvarPagamento(evento) {
       evento.preventDefault();
-
-      try {
-        const payload = montarPayloadFormulario();
-        let data;
-        let mensagemSucesso;
-        let prestacaoWhatsappId = null;
-
-        if (estado.modoFormulario === 'edicao' && estado.pagamentoEmEdicao?.codigo) {
-          data = await request(`/api/legado/pagamentos/${encodeURIComponent(estado.pagamentoEmEdicao.codigo)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          mensagemSucesso = 'Pagamento atualizado com sucesso.';
-        } else {
-          data = await request('/api/legado/pagamentos', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          prestacaoWhatsappId = Number(payload.prestacaoId) || null;
-          mensagemSucesso = prestacaoWhatsappId
-            ? 'Pagamento criado e incluído na prestação com sucesso.'
-            : 'Pagamento criado com sucesso.';
+      if(bloquearNovaOperacao())return;
+      try{
+        const payload=montarPayloadFormulario();
+        const editando=estado.modoFormulario==='edicao'&&estado.pagamentoEmEdicao?.codigo;
+        if(editando)payload.versaoOperacao=estado.pagamentoEmEdicao.versaoOperacao;
+        const valor=Number(String(payload.valor).replace(',','.'));
+        const anterior=editando?Number(estado.pagamentoEmEdicao.valor||0):0;
+        const saldo=Number(estado.resumo?.saldoRestante||0);
+        if(valor-anterior>saldo&&valor>anterior){
+          if(!confirm('O pagamento ultrapassa o valor do pedido. Confirma o excedente?'))return;
+          payload.autorizarExcedente=true;
         }
-
-        aplicarDetalhePedido(data, { prestacaoWhatsappId });
-        mostrarStatus('success', mensagemSucesso);
-      } catch (error) {
-        mostrarStatus('error', error.message || 'Falha ao salvar pagamento.');
-      }
+        const pendente=controlePagamento.iniciar(payload,{method:editando?'PUT':'POST',url:'/api/legado/pagamentos'+(editando?'/'+encodeURIComponent(estado.pagamentoEmEdicao.codigo):'')});
+        await executarPagamentoPendente(pendente);
+      }catch(error){mostrarStatus('error',error.message||'Falha antes de preparar pagamento.');atualizarPagamentoPendente();}
     }
 
     function iniciarEdicaoPagamento(codigo) {
@@ -1417,26 +1453,14 @@
     }
 
     async function excluirPagamento(codigo) {
-      if (!confirm('Deseja realmente excluir este pagamento?')) {
-        return;
-      }
-
-      try {
-        const params = new URLSearchParams({
-          empresa: estado.pedidoSelecionado.empresa,
-          saida: estado.pedidoSelecionado.saida,
-          pdv: estado.pedidoSelecionado.pdv
-        });
-
-        const data = await request(`/api/legado/pagamentos/${encodeURIComponent(codigo)}?${params.toString()}`, {
-          method: 'DELETE'
-        });
-
-        mostrarStatus('success', 'Pagamento excluído com sucesso.');
-        aplicarDetalhePedido(data);
-      } catch (error) {
-        mostrarStatus('error', error.message || 'Falha ao excluir pagamento.');
-      }
+      if(bloquearNovaOperacao())return;
+      if(!confirm('Deseja realmente excluir este pagamento?'))return;
+      try{
+        const pagamento=estado.pagamentos.find(p=>Number(p.codigo)===Number(codigo));
+        const payload={empresa:estado.pedidoSelecionado.empresa,saida:estado.pedidoSelecionado.saida,pdv:estado.pedidoSelecionado.pdv,versaoOperacao:pagamento?.versaoOperacao||''};
+        const pendente=controlePagamento.iniciar(payload,{method:'DELETE',url:'/api/legado/pagamentos/'+encodeURIComponent(codigo)});
+        await executarPagamentoPendente(pendente);
+      }catch(error){mostrarStatus('error',error.message);atualizarPagamentoPendente();}
     }
 
     function aplicarDetalhePedido(data, { prestacaoWhatsappId = null } = {}) {
@@ -1600,6 +1624,8 @@
       }
     });
 
+    document.getElementById('btnReenviarPagamento').addEventListener('click',()=>executarPagamentoPendente(pagamentoPendente(),true));
+    atualizarPagamentoPendente();
     inicializarPorQueryString();
   </script>
 </body>
