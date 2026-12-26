@@ -128,6 +128,16 @@ async function distribuirPagamento(req, res) {
   }
 }
 
+async function estornarDistribuicao(req,res){
+  try {
+    const data=await pagamentosService.estornarDistribuicao(req.body);
+    for(const a of data.aplicacoes||[])await atualizarStatusCarradaSemQuebrar(a.codigoCarrada?{pedido:{carradaAtual:{codigo:a.codigoCarrada}}}:null,a);
+    return res.status(200).json({success:true,data});
+  } catch(error) {
+    return res.status(error.statusCode||500).json({success:false,message:'Erro ao estornar distribuição.',error:error.message,codigoErro:error.code,pagamentoNaoGravado:error.pagamentoNaoGravado===true});
+  }
+}
+
 async function criarPagamento(req, res) {
   try {
     const data = await pagamentosService.criarPagamento(req.body);
@@ -167,6 +177,7 @@ module.exports = {
   buscarPedidoComPagamentos,
   baixarPedidoParaCredito,
   distribuirPagamento,
+  estornarDistribuicao,
   criarPagamento,
   atualizarPagamento,
   excluirPagamento
