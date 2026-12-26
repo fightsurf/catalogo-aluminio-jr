@@ -12,6 +12,7 @@ router.put('/:id/fornecedores', requireAuth, controller.salvarFornecedoresResumo
 router.get('/:id/fornecedores/:fornecedorId/whatsapp', requireAuth, controller.visualizarWhatsappFornecedor);
 router.post('/:id/fornecedores/:fornecedorId/whatsapp', requireAuth, controller.enviarWhatsappFornecedor);
 router.post('/:id/whatsapp/lote', controller.enviarWhatsappSemanaLote);
+router.get('/proxima-v2', requireAuth, controller.preverProximaSemanaV2);
 router.get('/:id', controller.buscarSemanaPorId);
 router.get('/', controller.listarSemanas);
 router.post('/proxima-v2', requireAuth, (req,res,next)=>{
