@@ -80,6 +80,9 @@ function insercao(opcoes = {}) {
   const t = armazenamento(opcoes);
   const chamadasBridge = [];
   const service = carregar('src/services/legado/pedidos-insercao-v2/pedidos-insercao-v2.service.js', {
+    // Isola a lógica histórica com bridge fictício. O bloqueio real de escrita
+    // Firebird não é modificado e é exercitado em testes separados.
+    '../postgres-leitura/dispatcher': { assertReadOnly() {} },
     '../../produto/produto.service': { buscar: async id => ({ item_legado: id * 10, nome: 'Produto ' + id }) },
     '../clientes/clientes.service': {}, '../../whatsapp/envio-whatsapp.service': {},
     '../../whatsapp/central-controle.service': {}, '../pedido/valor-embutido.service': t.service
