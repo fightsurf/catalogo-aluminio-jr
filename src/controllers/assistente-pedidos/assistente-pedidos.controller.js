@@ -38,8 +38,8 @@ async function detalhe(req, res) {
   catch (error) { return responderErro(res, error, 404); }
 }
 async function confirmar(req, res) {
-  try { return res.json({ success: true, data: await service.confirmarPrePedido(req.params.id) }); }
-  catch (error) { return responderErro(res, error, 500); }
+  try { return res.json({ success: true, data: await service.confirmarPrePedido(req.params.id, req.body || {}) }); }
+  catch (error) { return responderErro(res, error, error.status || 500); }
 }
 
 module.exports = { gerarLink, contexto, produtos, datas, transportadoras, concluir, listar, detalhe, confirmar };
