@@ -718,6 +718,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(resultado=>console.log('[cheques-v2-movimentos]', JSON.stringify(resultado)))
         .then(()=>require('./src/services/pedidos/pagamentos-v2-escrita.service').testarMovimentosCheque({empresa:-1,saida:271974,pdv:0},true))
         .then(resultado=>console.log('[cheques-v2-prestacao]', JSON.stringify(resultado)))
+        .then(()=>require('./src/services/pedidos/pagamentos-v2-escrita.service').testarMovimentosCheque({empresa:-1,saida:271974,pdv:0},'nativa'))
+        .then(resultado=>console.log('[cheques-v2-fornecedor-postgres]', JSON.stringify(resultado)))
         .catch(err => console.error('[pagamentos-v2-ciclo] falhou', err.code || 'ERRO', err.message));
     });
   } catch (err) {
