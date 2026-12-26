@@ -989,31 +989,100 @@ async function buscarIndicadoresDetalhe(codigoCarradaParam) {
   };
 }
 
-async function buscarMatriz(codigoCarradaParam) {
-  await garantirTabelasModulo();
+// A matriz só precisa dos totais financeiros e do cliente já presente no
+// cabeçalho. Reutiliza a leitura indexada do detalhe: não carrega prestações,
+// distribuições e histórico de pagamentos para cada linha.
+function chaveFinanceiraMatriz(pedido, numero = pedido?.numero) {
+  const empresa = pedido?.empresa;
+  const saida = pedido?.saida;
+  const pdv = pedido?.pdv;
+  if (![empresa, saida, pdv].every(Number.isInteger) || saida <= 0 || !limparTexto(numero)) return null;
+  return JSON.stringify([empresa, saida, pdv, limparTexto(numero)]);
+}
 
-  const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
-  const carrada = await carradasService.buscarResumoCarrada(codigoCarrada);
+async function buscarPagamentosMatriz(codigoCarrada, pedidos) {
+  if (!pedidos.length) return new Map();
 
-  if (!carrada) {
-    throw criarErro('Carrada não encontrada.', 404);
+  const financeiro = require('../postgres-leitura/pagamentos.service');
+  const creditos = require('../clientes-creditos/clientes-creditos.service');
+  const referencias = await require('../postgres-leitura/carradas.service').listarReferenciasDaCarrada(codigoCarrada);
+  const saldos = await creditos.aplicarBaixasEmPedidos(await financeiro.enriquecerPedidosComResumo(referencias));
+  const porChave = new Map();
+
+  // Nunca associar por posição entre a carrada e o financeiro, nem apenas
+  // pelo número comercial. Preservar inclusive os zeros do vínculo histórico.
+  if (referencias.length !== saldos.length || referencias.length !== pedidos.length) {
+    throw criarErro('Não foi possível confirmar os saldos da carrada. Atualize a tela.', 503);
   }
-  const pedidos = Array.isArray(carrada?.pedidos) ? carrada.pedidos : [];
+  for (let i = 0; i < referencias.length; i++) {
+    const ref = referencias[i];
+    const saldo = saldos[i];
+    const chave = chaveFinanceiraMatriz(ref, ref.numeroCarrada);
+    if (!chave || !saldo || chave !== chaveFinanceiraMatriz(saldo, saldo.numeroCarrada) ||
+        !Number.isFinite(saldo.totalPago) || !Number.isFinite(saldo.saldoRestante) ||
+        !Number.isFinite(saldo.totalVenda) || saldo.total !== ref.total || saldo.numero !== ref.numero ||
+        saldo.chavePedidoV2 !== ref.chavePedidoV2) {
+      throw criarErro('Não foi possível confirmar os saldos da carrada. Atualize a tela.', 503);
+    }
+    // Um vínculo repetido com a mesma identidade mantém o mesmo saldo; uma
+    // divergência não pode ser resolvida escolhendo arbitrariamente uma linha.
+    const anterior = porChave.get(chave);
+    if (anterior && JSON.stringify(anterior) !== JSON.stringify(saldo)) {
+      throw criarErro('Referências financeiras divergentes na carrada. Atualize a tela.', 503);
+    }
+    porChave.set(chave, saldo);
+  }
 
-  const [booleanRowsMap, etiquetasMap, localEntregaMap] = await Promise.all([
-    buscarBooleanRowsDosPedidos(pedidos),
-    buscarEtiquetasRowsDosPedidos(pedidos),
-    buscarLocalEntregaRowsDosPedidos(pedidos)
+  const resultado = new Map();
+  for (const pedido of pedidos) {
+    const resumo = porChave.get(chaveFinanceiraMatriz(pedido));
+    if (!resumo || resumo.total !== Number(pedido.total)) {
+      throw criarErro('Não foi possível confirmar os saldos da carrada. Atualize a tela.', 503);
+    }
+    resultado.set(chaveFinanceiraMatriz(pedido), { pedido: { total: resumo.total, cliente: pedido.cliente }, resumo });
+  }
+  return resultado;
+}
+
+async function buscarMatriz(codigoCarradaParam) {
+  const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
+  const reader = require('../postgres-leitura/carradas.service');
+  const [, carradaBase] = await Promise.all([
+    garantirTabelasModulo(),
+    reader.buscarDetalheCarrada(codigoCarrada)
   ]);
 
+  if (!carradaBase) {
+    throw criarErro('Carrada não encontrada.', 404);
+  }
+  const pedidosBase = Array.isArray(carradaBase.pedidos) ? carradaBase.pedidos : [];
   const volumesHabilitados = ['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA'].every(k=>process.env[k]==='1');
-  const versoesVolumes = volumesHabilitados
-    ? await require('./volumes-v2.service').buscarVersoesDaCarrada(pool,codigoCarrada)
-    : [];
-  const pagamentoEntries = await Promise.all(
-    pedidos.map(async (pedido) => [String(pedido.numero), await buscarDetalhePagamentoDoPedido(pedido)])
-  );
-  const pagamentoMap = new Map(pagamentoEntries);
+
+  // As consultas independentes não precisam esperar umas pelas outras.
+  // A fase PEDIDO_PRONTO e o status final já serão calculados aqui, evitando
+  // o enriquecimento redundante de resumo de produção/bloqueio de vendas.
+  const [booleanRowsMap, etiquetasMap, localEntregaMap, versoesVolumes, pagamentoMap, carradasComNomes] = await Promise.all([
+    buscarBooleanRowsDosPedidos(pedidosBase),
+    buscarEtiquetasRowsDosPedidos(pedidosBase),
+    buscarLocalEntregaRowsDosPedidos(pedidosBase),
+    volumesHabilitados ? require('./volumes-v2.service').buscarVersoesDaCarrada(pool,codigoCarrada) : [],
+    buscarPagamentosMatriz(codigoCarrada, pedidosBase),
+    require('../produtos-nomes-resumo.service').aplicarNomesPostgresEmCarradas([carradaBase])
+  ]);
+  const carrada = carradasComNomes[0];
+  const pedidos = Array.isArray(carrada.pedidos) ? carrada.pedidos : [];
+
+  const contagemNumeros = new Map();
+  const versoesPorNumero = new Map();
+  for (const pedido of pedidos) {
+    const numero = String(pedido.numero);
+    contagemNumeros.set(numero, (contagemNumeros.get(numero) || 0) + 1);
+  }
+  for (const versao of versoesVolumes) {
+    const lista = versoesPorNumero.get(versao.numero) || [];
+    lista.push(versao);
+    versoesPorNumero.set(versao.numero, lista);
+  }
 
   // Soma os saldos individuais já calculados pelo módulo de pagamentos.
   // Não compensa pedidos em aberto com pagamentos excedentes de outros pedidos.
@@ -1021,7 +1090,7 @@ async function buscarMatriz(codigoCarradaParam) {
   let saldoReceberCentavos = 0;
   let saldosIndisponiveis = 0;
   pedidos.forEach((pedido) => {
-    const saldo = pagamentoMap.get(String(pedido.numero))?.resumo?.saldoRestante;
+    const saldo = pagamentoMap.get(chaveFinanceiraMatriz(pedido))?.resumo?.saldoRestante;
     if (saldo === undefined || saldo === null || saldo === '' || !Number.isFinite(Number(saldo))) {
       saldosIndisponiveis += 1;
       return;
@@ -1032,7 +1101,7 @@ async function buscarMatriz(codigoCarradaParam) {
   const linhas = pedidos.map((pedido) => {
     const numeroPedido = String(pedido.numero);
     const chavePedido = criarChavePedido({ saida: pedido.saida, numero: numeroPedido });
-    const detalhePagamento = pagamentoMap.get(numeroPedido) || null;
+    const detalhePagamento = pagamentoMap.get(chaveFinanceiraMatriz(pedido)) || null;
     const resumoPedido = montarResumoPedido(pedido, detalhePagamento);
     const fases = montarFasesDoPedido({
       pedido,
@@ -1045,21 +1114,21 @@ async function buscarMatriz(codigoCarradaParam) {
     return {
       numero: numeroPedido,
       expedicaoIdentidade: (() => {
-        const rows=versoesVolumes.filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
+        const rows=(versoesPorNumero.get(numeroPedido) || []).filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
           v.saida===pedido.saida && v.empresa===pedido.empresa && v.pdv===pedido.pdv &&
           [v.saida,v.empresa,v.pdv].every(Number.isInteger) && typeof v.versao==='string' && v.versao &&
           limparTexto(v.data_expedicao)===limparTexto(pedido.dataExpedicao));
-        if(rows.length!==1 || pedidos.filter(p=>String(p.numero)===numeroPedido).length!==1)return null;
+        if(rows.length!==1 || contagemNumeros.get(numeroPedido)!==1)return null;
         const {saida,empresa,pdv,versao,data_expedicao}=rows[0];
         return {saida,empresa,pdv,versao,dataAnterior:limparTexto(data_expedicao)};
       })(),
       volumesIdentidade: (() => {
-        const rows=versoesVolumes.filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
+        const rows=(versoesPorNumero.get(numeroPedido) || []).filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
           v.saida===pedido.saida && v.empresa===pedido.empresa && v.pdv===pedido.pdv &&
           Number(v.qtde_volume??0)===Number(pedido.qtdeVolume??pedido.volumes??0) &&
           (v.fases===0 || (v.fases===1 && typeof v.fase==='boolean')) && Boolean(v.fase)===Boolean(fases.QTDE_VOLUMES.concluido) &&
           [v.saida,v.empresa,v.pdv].every(Number.isInteger) && typeof v.versao==='string' && v.versao);
-        if(rows.length!==1 || pedidos.filter(p=>String(p.numero)===numeroPedido).length!==1)return null;
+        if(rows.length!==1 || contagemNumeros.get(numeroPedido)!==1)return null;
         const {saida,empresa,pdv,versao}=rows[0];
         return {saida,empresa,pdv,versao};
       })(),
