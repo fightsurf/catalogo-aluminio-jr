@@ -169,23 +169,29 @@ class PrestacaoContasService {
     }
   }
 
-  async atualizar(id, data) {
+  // O cabeçalho e os itens usam a mesma trava da integração financeira.
+  async _transacaoPrestacaoAberta(id, executar) {
     await this._ensureSchema();
-    await this._assertAberta(id);
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await this._assertAberta(id,client);
+      const result=await executar(client);
+      await client.query('COMMIT');
+      return result;
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
 
-    const { titulo, data_referencia, fornecedor_id } = data;
-    const result = await pool.query(`
-      UPDATE prestacoes
-      SET titulo = $1, data_referencia = $2, fornecedor_id = $3
-      WHERE id = $4
-      RETURNING *
-    `, [titulo, this._parseDate(data_referencia), fornecedor_id, id]);
-
-    const prestacao = result.rows[0] || null;
-    if (prestacao) {
-      await this._registrarLog(id, 'ATUALIZAR_PRESTACAO', `Prestação atualizada: ${titulo}`);
-    }
-    return prestacao;
+  async atualizar(id, data) {
+    return this._transacaoPrestacaoAberta(id,async client=>{
+      const { titulo, data_referencia, fornecedor_id } = data;
+      const result=await client.query(`
+        UPDATE prestacoes SET titulo=$1,data_referencia=$2,fornecedor_id=$3 WHERE id=$4 RETURNING *
+      `,[titulo,this._parseDate(data_referencia),fornecedor_id,id]);
+      const prestacao=result.rows[0]||null;
+      if(prestacao)await this._registrarLog(id,'ATUALIZAR_PRESTACAO',`Prestação atualizada: ${titulo}`,client);
+      return prestacao;
+    });
   }
 
   async deletar(id) {
@@ -356,51 +362,38 @@ class PrestacaoContasService {
   // ─── ITENS ────────────────────────────────────────────────────
 
   async criarItem(prestacao_id, data) {
-    await this._ensureSchema();
-    await this._assertAberta(prestacao_id);
-
-    const itemValidado = this._validarItemMaterial(data);
-    const result = await pool.query(`
-      INSERT INTO prestacao_itens (prestacao_id, descricao_material, peso_kg, preco_por_kg, unidade, total_item)
-      VALUES ($1, $2, $3, $4, $5, ROUND($3::numeric * $4::numeric, 2))
-      RETURNING *
-    `, [prestacao_id, itemValidado.material, itemValidado.quantidade, itemValidado.preco, itemValidado.unidade]);
-
-    const item = result.rows[0];
-    await this._recalcular(prestacao_id);
-    await this._registrarLog(prestacao_id, 'CRIAR_ITEM', `Item adicionado: ${itemValidado.material}`);
-    return item;
+    const itemValidado=this._validarItemMaterial(data);
+    return this._transacaoPrestacaoAberta(prestacao_id,async client=>{
+      const result=await client.query(`
+        INSERT INTO prestacao_itens(prestacao_id,descricao_material,peso_kg,preco_por_kg,unidade,total_item)
+        VALUES($1,$2,$3,$4,$5,ROUND($3::numeric*$4::numeric,2)) RETURNING *
+      `,[prestacao_id,itemValidado.material,itemValidado.quantidade,itemValidado.preco,itemValidado.unidade]);
+      await this._recalcular(prestacao_id,client);
+      await this._registrarLog(prestacao_id,'CRIAR_ITEM',`Item adicionado: ${itemValidado.material}`,client);
+      return result.rows[0];
+    });
   }
 
-  async atualizarItem(prestacao_id, itemId, data) {
-    await this._ensureSchema();
-    await this._assertAberta(prestacao_id);
-
-    const itemValidado = this._validarItemMaterial(data);
-    const result = await pool.query(`
-      UPDATE prestacao_itens
-      SET descricao_material = $1, peso_kg = $2, preco_por_kg = $3,
-          unidade = $4, total_item = ROUND($2::numeric * $3::numeric, 2), movimentado_em = NOW()
-      WHERE id = $5 AND prestacao_id = $6
-      RETURNING *
-    `, [itemValidado.material, itemValidado.quantidade, itemValidado.preco, itemValidado.unidade, itemId, prestacao_id]);
-
-    const item = result.rows[0] || null;
-    if (item) {
-      await this._recalcular(prestacao_id);
-      await this._registrarLog(prestacao_id, 'ATUALIZAR_ITEM', `Item atualizado: ${itemValidado.material}`);
-    }
-    return item;
+  async atualizarItem(prestacao_id,itemId,data){
+    const itemValidado=this._validarItemMaterial(data);
+    return this._transacaoPrestacaoAberta(prestacao_id,async client=>{
+      const result=await client.query(`
+        UPDATE prestacao_itens SET descricao_material=$1,peso_kg=$2,preco_por_kg=$3,unidade=$4,
+        total_item=ROUND($2::numeric*$3::numeric,2),movimentado_em=NOW()
+        WHERE id=$5 AND prestacao_id=$6 RETURNING *
+      `,[itemValidado.material,itemValidado.quantidade,itemValidado.preco,itemValidado.unidade,itemId,prestacao_id]);
+      const item=result.rows[0]||null;
+      if(item){await this._recalcular(prestacao_id,client);await this._registrarLog(prestacao_id,'ATUALIZAR_ITEM',`Item atualizado: ${itemValidado.material}`,client);}
+      return item;
+    });
   }
 
-  async deletarItem(prestacao_id, itemId) {
-    await this._ensureSchema();
-    await this._assertAberta(prestacao_id);
-
-    await pool.query(`DELETE FROM prestacao_itens WHERE id = $1 AND prestacao_id = $2`, [itemId, prestacao_id]);
-    await this._recalcular(prestacao_id);
-    await this._registrarLog(prestacao_id, 'DELETAR_ITEM', `Item removido: id=${itemId}`);
-    return true;
+  async deletarItem(prestacao_id,itemId){
+    return this._transacaoPrestacaoAberta(prestacao_id,async client=>{
+      await client.query('DELETE FROM prestacao_itens WHERE id=$1 AND prestacao_id=$2',[itemId,prestacao_id]);
+      await this._recalcular(prestacao_id,client);await this._registrarLog(prestacao_id,'DELETAR_ITEM',`Item removido: id=${itemId}`,client);
+      return true;
+    });
   }
 
   // Importação revisada: transação única, sem importação parcial ou edição de prestação concluída.
