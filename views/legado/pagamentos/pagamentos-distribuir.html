@@ -287,8 +287,8 @@
           const aplicacoes=recibo.aplicacoes||[],texto=aplicacoes.map(a=>`Pedido ${a.numero}: ${moeda(a.valorAplicado)}`).join(' | ');
           el('valorPagamento').value='';el('observacao').value='';
           await selecionarCliente({favorecido:recibo.cliente.favorecido,nome:recibo.cliente.nome});
-          mostrarEnvios({favorecido:recibo.cliente.favorecido,nome:recibo.cliente.nome,prestacaoId:null,chaves:aplicacoes.map(chavePedido)});
-          status((data.reutilizada?'Distribuição original recuperada. ':'Pagamento distribuído com sucesso. ')+texto,'success');
+          mostrarEnvios({favorecido:recibo.cliente.favorecido,nome:recibo.cliente.nome,prestacaoId:recibo.prestacaoVinculada?.id??null,chaves:aplicacoes.map(chavePedido)});
+          status((data.reutilizada?'Distribuição original recuperada. ':'Pagamento distribuído com sucesso. ')+texto+(recibo.prestacaoVinculada?' | Prestação '+recibo.prestacaoVinculada.titulo+' vinculada.':''),'success');
         }else{
           if(estado.cliente)await selecionarCliente(estado.cliente);
           status('Operação financeira confirmada; nenhum lançamento duplicado.','success');
@@ -674,7 +674,6 @@
 
     async function confirmar() {
       if(pagamentoEmProcessamento||pagamentoPendente()){atualizarPagamentoPendente();return status('Confira a operação financeira pendente antes de gravar outra.','error');}
-      if(estado.adicionarPrestacao)return status('Distribuição vinculada à prestação ainda não integrada.','error');
       const selecionados = pedidosOrdenados().filter(p => estado.selecionados.has(chavePedido(p)));
       const calc = calcularPreview();
       const saldo = Number(selecionados.reduce((t, p) => t + Number(p.saldoRestante || 0), 0).toFixed(2));
@@ -710,6 +709,7 @@
           observacao: el('observacao').value.trim(),
           pedidos: selecionados.map(p => ({ empresa: p.empresa ?? -1, saida: p.saida, pdv: p.pdv ?? 0, saldoEsperado:Number(p.saldoRestante).toFixed(2) }))
         };
+        if(estado.adicionarPrestacao){payload.adicionarPrestacao=true;payload.prestacaoId=Number(estado.prestacaoSelecionadaId);}
         const pendente=controlePagamento.iniciar(payload,{method:'POST',url:'/api/legado/pagamentos/distribuir'});
         await executarPagamentoPendente(pendente);
       } catch (e) {
