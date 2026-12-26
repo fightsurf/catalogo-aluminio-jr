@@ -481,145 +481,17 @@ async function distribuirPagamento(payload = {}) {
 }
 
 async function criarPagamento(payload = {}) {
-  const { payloadLegado, prestacaoId } = separarPayloadPrestacao(payload);
-  const response = await request('/api/pagamentos', {
-    method: 'POST',
-    body: JSON.stringify(payloadLegado)
-  });
-
-  const detalhe = response.dado || null;
-  if (!prestacaoId) {
-    return enriquecerVinculosPrestacao(await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe));
-  }
-
-  const codigo = Number(detalhe?.codigo);
-  const pagamento = localizarPagamento(detalhe, codigo);
-
-  try {
-    const dadosVinculo = montarDadosVinculo(prestacaoId, codigo, detalhe, pagamento);
-    await prestacaoContasService.criarPagamentoVinculadoPedido(dadosVinculo);
-  } catch (error) {
-    let rollbackConcluido = false;
-    try {
-      if (Number.isInteger(codigo) && codigo > 0 && detalhe?.pedido?.saida) {
-        await excluirPagamentoLegado(codigo, {
-          empresa: detalhe.pedido.empresa,
-          saida: detalhe.pedido.saida,
-          pdv: detalhe.pedido.pdv
-        });
-        rollbackConcluido = true;
-      }
-    } catch (rollbackError) {
-      console.error('Falha ao desfazer pagamento do pedido após erro no vínculo com prestação:', rollbackError);
-    }
-
-    if (!rollbackConcluido) {
-      error.message = `${error.message} O pagamento foi criado no pedido, mas não foi possível desfazê-lo automaticamente. Verifique o pagamento de código ${codigo || 'desconhecido'}.`;
-    }
-    throw error;
-  }
-
-  return enriquecerVinculosPrestacao(await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe));
+  const response=await request('/api/pagamentos',{method:'POST',body:JSON.stringify(payload)});
+  return enriquecerVinculosPrestacao(response.dado);
 }
 
 async function atualizarPagamento(codigo, payload = {}) {
-  const { payloadLegado } = separarPayloadPrestacao(payload);
-  const vinculo = await prestacaoContasService.buscarPagamentoVinculadoPedido(codigo);
-  let pagamentoAnterior = null;
-
-  if (vinculo) {
-    if (String(vinculo.prestacao_status || '').trim().toUpperCase().startsWith('CONCLU')) {
-      throw criarErro('Este pagamento está ligado a uma prestação concluída. Reabra a prestação antes de editar o pagamento.', 409);
-    }
-
-    const detalheAnterior = await buscarDetalheLegado({
-      empresa: payloadLegado.empresa,
-      saida: payloadLegado.saida,
-      pdv: payloadLegado.pdv
-    });
-    pagamentoAnterior = localizarPagamento(detalheAnterior, codigo);
-  }
-
-  const response = await request(`/api/pagamentos/${encodeURIComponent(codigo)}`, {
-    method: 'PUT',
-    body: JSON.stringify(payloadLegado)
-  });
-  const detalheAtualizado = response.dado || null;
-
-  if (vinculo) {
-    const pagamentoAtualizado = localizarPagamento(detalheAtualizado, codigo);
-    try {
-      const dadosVinculo = montarDadosVinculo(vinculo.prestacao_id, codigo, detalheAtualizado, pagamentoAtualizado);
-      await prestacaoContasService.atualizarPagamentoVinculadoPedido(codigo, dadosVinculo);
-    } catch (error) {
-      const payloadRollback = montarPayloadLegadoDoPagamento(pagamentoAnterior, payloadLegado);
-      try {
-        if (payloadRollback) {
-          await request(`/api/pagamentos/${encodeURIComponent(codigo)}`, {
-            method: 'PUT',
-            body: JSON.stringify(payloadRollback)
-          });
-        }
-      } catch (rollbackError) {
-        console.error('Falha ao restaurar pagamento do pedido após erro de sincronização:', rollbackError);
-        error.message = `${error.message} A edição foi gravada no pedido, mas não foi sincronizada com a prestação. Corrija antes de continuar.`;
-      }
-      throw error;
-    }
-  }
-
-  return enriquecerVinculosPrestacao(await clientesCreditosService.aplicarBaixaEmDetalhe(detalheAtualizado));
+  const response=await request('/api/pagamentos/'+encodeURIComponent(codigo),{method:'PUT',body:JSON.stringify(payload)});
+  return enriquecerVinculosPrestacao(response.dado);
 }
 
 async function excluirPagamento(codigo, filtros = {}) {
-  const vinculo = await prestacaoContasService.buscarPagamentoVinculadoPedido(codigo);
-
-  if (vinculo && String(vinculo.prestacao_status || '').trim().toUpperCase().startsWith('CONCLU')) {
-    throw criarErro('Este pagamento está ligado a uma prestação concluída. Reabra a prestação antes de excluir o pagamento.', 409);
-  }
-
-  const detalheAnterior = vinculo
-    ? await buscarDetalheLegado({
-        empresa: filtros.empresa ?? vinculo.vinculo_origem_empresa ?? vinculo.origem_empresa ?? -1,
-        saida: filtros.saida ?? vinculo.vinculo_origem_saida ?? vinculo.origem_saida,
-        pdv: filtros.pdv ?? vinculo.vinculo_origem_pdv ?? vinculo.origem_pdv ?? 0
-      })
-    : null;
-  const pagamentoAnterior = vinculo ? localizarPagamento(detalheAnterior, codigo) : null;
-
-  const detalhe = await excluirPagamentoLegado(codigo, filtros);
-
-  if (vinculo) {
-    try {
-      await prestacaoContasService.deletarPagamentoVinculadoPedido(codigo);
-    } catch (error) {
-      try {
-        const payloadRestauracao = montarPayloadLegadoDoPagamento(pagamentoAnterior, filtros);
-        if (payloadRestauracao) {
-          const restaurado = await request('/api/pagamentos', {
-            method: 'POST',
-            body: JSON.stringify(payloadRestauracao)
-          });
-          const novoCodigo = Number(restaurado?.dado?.codigo);
-          const novoPagamento = localizarPagamento(restaurado?.dado, novoCodigo);
-          if (Number.isInteger(novoCodigo) && novoCodigo > 0 && novoPagamento) {
-            await prestacaoContasService.atualizarOrigemPagamentoVinculado(codigo, {
-              novoCodigoPagamento: novoCodigo,
-              empresa: novoPagamento.empresa ?? payloadRestauracao.empresa,
-              saida: novoPagamento.saida ?? payloadRestauracao.saida,
-              pdv: novoPagamento.pdv ?? payloadRestauracao.pdv
-            });
-          }
-        }
-      } catch (rollbackError) {
-        console.error('Falha ao restaurar pagamento excluído após erro de sincronização:', rollbackError);
-        error.message = `${error.message} O pagamento foi excluído do pedido, mas permaneceu na prestação. Corrija antes de continuar.`;
-      }
-      throw error;
-    }
-  }
-
-  return enriquecerVinculosPrestacao(await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe));
+  return enriquecerVinculosPrestacao(await excluirPagamentoLegado(codigo,filtros));
 }
 
 module.exports = {
