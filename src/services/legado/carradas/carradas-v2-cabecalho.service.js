@@ -73,10 +73,12 @@ async function criar(payload, {testeReversao = false} = {}) {
 // A rota/UI ainda deve fornecer o intervalo confirmado pelo operador.
 async function criarSemana(payload, {testeReversao = false} = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
-      Object.keys(payload).some(k => !['dataInicial','dataFinal','descricao','dias'].includes(k)) ||
+      Object.keys(payload).some(k => !['dataInicial','dataFinal','descricao','dias','requisicaoId'].includes(k)) ||
       !Array.isArray(payload.dias) || payload.dias.length !== 7) {
     throw new Error('Informe uma semana completa de sete dias.');
   }
+  const id = String(payload.requisicaoId ?? '').toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) throw new Error('UUID de requisição obrigatório.');
   const dias = payload.dias.map(d => normalizar({...d,requisicaoId:randomUUID()}));
   const inicio = dias[0].data, fim = dias[6].data;
   const inicioMs = Date.parse(inicio + 'T00:00:00Z');
@@ -87,10 +89,21 @@ async function criarSemana(payload, {testeReversao = false} = {}) {
   }
   const descricao = String(payload.descricao ?? '').trim();
   if (!descricao || descricao.length > 255 || /[\x00-\x1f\x7f]/.test(descricao)) throw new Error('Descrição da semana inválida.');
+  const hash = createHash('sha256').update(JSON.stringify([inicio,fim,descricao,dias.map(d=>[d.data,d.descricao])])).digest('hex');
   await preparar();
+  // Preparo separado da transação comercial; não altera nenhuma semana histórica.
+  await transacao(async c => {
+    await c.query('ALTER TABLE public.semanas ADD COLUMN IF NOT EXISTS requisicao_id uuid, ADD COLUMN IF NOT EXISTS requisicao_hash text, ADD COLUMN IF NOT EXISTS requisicao_resultado jsonb');
+    await c.query('CREATE UNIQUE INDEX IF NOT EXISTS semanas_requisicao_v2_idx ON public.semanas(requisicao_id) WHERE requisicao_id IS NOT NULL');
+  });
   return transacao(async c => {
     await c.query('LOCK TABLE public.semanas IN SHARE ROW EXCLUSIVE MODE');
     await c.query('LOCK TABLE public.semana_carradas IN SHARE ROW EXCLUSIVE MODE');
+    const anterior = await c.query('SELECT requisicao_hash,requisicao_resultado FROM public.semanas WHERE requisicao_id=$1::uuid',[id]);
+    if (anterior.rows.length) {
+      if (anterior.rows[0].requisicao_hash !== hash || !anterior.rows[0].requisicao_resultado) throw new Error('Requisição reutilizada com dados diferentes ou recibo indisponível.');
+      return {...anterior.rows[0].requisicao_resultado,reutilizada:true};
+    }
     const conflito = await c.query('SELECT id FROM public.semanas WHERE data_inicial <= $2::date AND data_final >= $1::date',[inicio,fim]);
     if (conflito.rows.length) throw new Error('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
     const existentes = await c.query('SELECT codigo,data::date::text AS dia FROM '+C+' WHERE data >= $1::date AND data < $2::date+1 ORDER BY codigo',[inicio,fim]);
@@ -110,7 +123,9 @@ async function criarSemana(payload, {testeReversao = false} = {}) {
       await c.query('INSERT INTO public.semana_carradas(semana_id,codigo_carrada,ordem) VALUES ($1,$2,$3)',[semana.id,codigo,codigos.length]);
       codigos.push(codigo);
     }
-    return {id:semana.id,codigos};
+    const recibo = {id:semana.id,codigos};
+    await c.query('UPDATE public.semanas SET requisicao_id=$1::uuid,requisicao_hash=$2,requisicao_resultado=$3::jsonb WHERE id=$4',[id,hash,JSON.stringify(recibo),semana.id]);
+    return {...recibo,reutilizada:false};
   },testeReversao);
 }
 
