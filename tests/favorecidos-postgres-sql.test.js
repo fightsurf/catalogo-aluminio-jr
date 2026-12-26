@@ -62,6 +62,13 @@ test('FAVORECIDOS read services execute against a real PostgreSQL engine', async
     assert.equal(detail.cliente.favorecido, 101);
     assert.equal(detail.carradaAtual.codigo, 20);
     assert.equal(detail.total, 100);
+    const first = fixture.calls.length;
+    const somenteItens = await s.buscarDetalheEdicaoPedido(10, undefined, { somenteItens: true });
+    assert.deepEqual(plain(somenteItens), plain({ itens: detail.itens, carradaAtual: detail.carradaAtual }));
+    assert.equal(fixture.calls.slice(first).filter(c => /^WITH /.test(c.sql)).length, 2);
+    assert.ok(fixture.calls.slice(first).filter(c => /^WITH /.test(c.sql)).every(c => !c.sql.includes('favorecidos AS')));
+    assert.equal(await s.buscarDetalheEdicaoPedido(999, undefined, { somenteItens: true }), null);
+
     assert.equal((await s.buscarPedidoPorId(999)), null);
     assert.ok((await s.listarCarradasDisponiveisParaPedido(10)).carradas.some(item => item.codigo === 20));
   });

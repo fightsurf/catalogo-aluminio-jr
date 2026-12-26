@@ -381,7 +381,7 @@ async function listarPedidosPorNumero(numero) {
   `;
 
   const rows = await database.query(sql, [EMPRESA_PADRAO, PDV_PADRAO, `${texto.toUpperCase()}%`], {
-    carradasV2: v2 ? 'pedidos-financeiro' : null
+    carradasV2: v2 ? 'pedidos-financeiro' : null, leituraCompacta: true
   });
   const pedidos = rows.map(row => v2 ? { ...mapPedido(row), chavePedidoV2: row.chave_pedido_v2 } : mapPedido(row));
   const resumidos = await enriquecerPedidosComResumo(pedidos);
@@ -477,7 +477,8 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
       GVP.CODIGO DESC NULLS LAST
   `;
   const rows = await tx.query(sql, [JSON.stringify(referencias), EPSILON_TOTAL], {
-    carradasV2: porChaveV2 ? 'indicadores' : null
+    carradasV2: porChaveV2 ? 'indicadores' : null,
+    leituraCompacta: porChaveV2
   });
   const porPedido = pedidos.map(() => []);
   for (const row of rows) {

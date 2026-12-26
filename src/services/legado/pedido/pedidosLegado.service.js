@@ -281,7 +281,7 @@ async function buscarResumoPagamentoPorNumero(numeroPedido, pedidoBase) {
   }
 }
 
-async function enriquecerPedidosComPagamentos(pedidos) {
+async function enriquecerPedidosComPagamentos(pedidos, resumoFinanceiro = null) {
   const mapaResumoPorNumero = new Map();
   const pedidosNormalizados = Array.isArray(pedidos) ? pedidos : [];
 
@@ -293,7 +293,14 @@ async function enriquecerPedidosComPagamentos(pedidos) {
         return;
       }
 
-      const resumo = await buscarResumoPagamentoPorNumero(numeroPedido, pedido);
+      // A referência originou-se da mesma consulta do cabeçalho. Confirme
+      // a identidade antes de reutilizar; qualquer caso não elegível usa o
+      // fluxo financeiro original.
+      const reutilizar = pedidosNormalizados.length === 1 && resumoFinanceiro &&
+        resumoFinanceiro.numero === numeroPedido && String(resumoFinanceiro.saida) === String(pedido.idMestre) &&
+        resumoFinanceiro.empresa === pedido.empresa && resumoFinanceiro.pdv === pedido.pdv;
+      const resumo = reutilizar ? normalizarResumoPagamento(resumoFinanceiro, numeroPedido)
+        : await buscarResumoPagamentoPorNumero(numeroPedido, pedido);
       mapaResumoPorNumero.set(numeroPedido, resumo);
     })
   );
@@ -320,13 +327,14 @@ async function pesquisarPedidos(filtros = {}) {
   const response = await legadoBridgeService.get('/api/legado/pedidos', {
     numero: filtros.numero,
     cliente: filtros.cliente,
-    data: filtros.data
+    data: filtros.data,
+    comResumoFinanceiro: true
   });
 
   const dados = Array.isArray(response.data) ? response.data : [];
   const pedidos = dados.map(normalizarPedido);
 
-  return enriquecerPedidosComPagamentos(pedidos);
+  return enriquecerPedidosComPagamentos(pedidos, response.resumoFinanceiro);
 }
 
 async function buscarItensPedido(idMestre) {

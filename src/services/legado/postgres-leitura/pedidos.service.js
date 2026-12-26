@@ -100,19 +100,22 @@ async function buscarCarradaAtualDoPedido(numeroPedido, executor = database) {
       ORDER BY G.CODIGO DESC NULLS LAST
       LIMIT 1
     `,
-    [numero]
+    [numero], { leituraCompacta: true }
   );
 
   return mapCarradaAtual(rows[0]);
 }
 
-async function pesquisarPedidos(filtros = {}) {
+async function pesquisarPedidos(filtros = {}, { referenciaFinanceira = false } = {}) {
   const numero = textoOuVazio(filtros.numero);
   const cliente = textoOuVazio(filtros.cliente);
   const data = textoOuVazio(filtros.data);
 
+  const porNumeroPedido = /^\d{6,}$/.test(numero);
+  const chavePedidoV2 = referenciaFinanceira && porNumeroPedido && database.projecaoV2Ativa?.() === true;
   let sql = `
     SELECT
+      ${chavePedidoV2 ? 'T.CHAVE_PEDIDO_V2,' : ''}
       T.SAIDA AS IDMESTRE,
       T.SAIDA,
       T.EMPRESA,
@@ -164,7 +167,7 @@ async function pesquisarPedidos(filtros = {}) {
 
   sql += ` ORDER BY T.DATA DESC NULLS LAST, T.NUMERO DESC NULLS LAST`;
 
-  return database.query(sql, params);
+  return database.query(sql, params, { porNumeroPedido, chavePedidoV2, leituraCompacta: true });
 }
 
 async function buscarPedidoPorId(idMestre, executor = database) {
@@ -200,7 +203,7 @@ async function buscarPedidoPorId(idMestre, executor = database) {
     WHERE T.SAIDA = ?
   `;
 
-  const rows = await executor.query(sql, [id], { porSaidaPedido: true });
+  const rows = await executor.query(sql, [id], { porSaidaPedido: true, leituraCompacta: true });
   return rows[0] || null;
 }
 
@@ -221,7 +224,7 @@ async function buscarItensPedido(idMestre, executor = database) {
     ORDER BY T.SEQUENCIA NULLS FIRST
   `;
 
-  const rows = await executor.query(sql, [id], { porSaidaPedido: true });
+  const rows = await executor.query(sql, [id], { porSaidaPedido: true, leituraCompacta: true });
   return rows.map(mapItemPedido);
 }
 
@@ -270,13 +273,35 @@ async function listarCarradasDisponiveisParaPedido(idMestre, executor = database
   };
 }
 
-async function buscarDetalheEdicaoPedido(idMestre, executor = database) {
-  const pedidoRow = await buscarPedidoPorId(idMestre, executor);
-
-  if (!pedidoRow) {
-    return null;
+async function buscarDetalheEdicaoPedido(idMestre, executor = database, { somenteItens = false } = {}) {
+  // /itens não devolve cliente, vendedor ou outros dados do cabeçalho.
+  // Para números usuais, localize a carrada e os itens sem reler cadastros.
+  // O caminho anterior continua para números incomuns e identidades ambíguas.
+  if (somenteItens && executor === database) {
+    const id = normalizarInteiroPositivo(idMestre, 'idMestre');
+    const sql = `
+      SELECT T.NUMERO, C.CODIGO, C.DATA, C.DESCRICAO
+      FROM SAIDAS T
+      LEFT JOIN LATERAL (
+        SELECT G.CODIGO, G.DATA, TRIM(COALESCE(G.MOTORISTA, '')) AS DESCRICAO
+        FROM GEORGE_CARRADA_PEDIDOS GCP
+        INNER JOIN GEORGE_CARRADA G ON G.CODIGO = GCP.CODIGO_CARRADA
+        WHERE GCP.NUMERO = TRIM(T.NUMERO) AND TRIM(T.NUMERO) <> ''
+        ORDER BY G.CODIGO DESC NULLS LAST LIMIT 1
+      ) C ON TRUE
+      WHERE T.SAIDA = ?
+    `;
+    const [rows, itens] = await Promise.all([
+      executor.query(sql, [id], { porSaidaPedido: true, leituraCompacta: true }),
+      buscarItensPedido(id, executor)
+    ]);
+    if (!rows.length) return null;
+    if (rows.length === 1 && /^ *\d+ *$/.test(String(rows[0].numero ?? ''))) {
+      return { itens, carradaAtual: mapCarradaAtual(rows[0]) };
+    }
   }
-
+  const pedidoRow = await buscarPedidoPorId(idMestre, executor);
+  if (!pedidoRow) return null;
   const pedido = mapPedidoBase(pedidoRow);
   const [itens, carradaAtual] = executor === database
     ? await Promise.all([
@@ -284,12 +309,7 @@ async function buscarDetalheEdicaoPedido(idMestre, executor = database) {
         buscarCarradaAtualDoPedido(pedido.numero, executor)
       ])
     : [await buscarItensPedido(idMestre, executor), await buscarCarradaAtualDoPedido(pedido.numero, executor)];
-
-  return {
-    ...pedido,
-    carradaAtual,
-    itens
-  };
+  return { ...pedido, carradaAtual, itens };
 }
 
 module.exports = {

@@ -127,14 +127,26 @@ function favorecidosProjection(edits = {}) {
     const original = `(o.dados->>'${name}')::${type}`;
     fields.push(`${native ? `CASE WHEN c.id IS NOT NULL THEN c.${native} ELSE ${original} END` : original} AS ${name.toLowerCase()}`);
   }
-  const base = `SELECT ${fields.join(', ')} FROM erp_legado.favorecidos_origem o
-    FULL JOIN public.clientes c ON c.favorecido_firebird = o.favorecido`;
-  if (!edits.vendedores) return `favorecidos AS NOT MATERIALIZED (${base})`;
+  // Na consulta individual, limite a projeção aos favorecidos do cabeçalho.
+  // Inclua ambos os lados da correspondência de origem: um cliente pode ter
+  // id diferente do favorecido Firebird. O FULL JOIN e a precedência mantêm
+  // exatamente o comportamento anterior, inclusive cadastros sem vínculo.
+  const escopo = edits.escopoFavorecidosPedido === true;
+  const ids = 'SELECT id FROM refs_favorecidos_pedido';
+  const origem = escopo ? `(SELECT o.* FROM erp_legado.favorecidos_origem o WHERE o.favorecido IN (${ids})
+    OR o.favorecido IN (SELECT c.favorecido_firebird FROM public.clientes c WHERE c.id IN (${ids})))` : 'erp_legado.favorecidos_origem';
+  const clientes = escopo ? `(SELECT c.* FROM public.clientes c WHERE c.id IN (${ids}) OR c.favorecido_firebird IN (${ids}))` : 'public.clientes';
+  const base = `SELECT ${fields.join(', ')} FROM ${origem} o
+    FULL JOIN ${clientes} c ON c.favorecido_firebird = o.favorecido${escopo ? ` WHERE COALESCE(c.id,o.favorecido) IN (${ids})` : ''}`;
+  const refs = escopo ? 'refs_favorecidos_pedido AS MATERIALIZED (SELECT favorecido AS id FROM saidas UNION SELECT vendedor FROM saidas), ' : '';
+  if (!edits.vendedores) return `${refs}favorecidos AS ${escopo ? '' : 'NOT '}MATERIALIZED (${base})`;
   const columns = ['favorecido', ...TEXT_FIELDS.map(n=>n.toLowerCase()), ...Object.keys(NUMBER_FIELDS).map(n=>n.toLowerCase())];
   const native = {favorecido:'v.id',nome:'v.nome',codigo:'v.codigo',comissao:'v.comissao',desativado:"CASE WHEN v.ativo THEN 'N' ELSE 'S' END",isvendedor:"'S'"};
   const projection = columns.map(n=>`${native[n] || 'b.'+n} AS ${n}`).join(', ');
-  return `favorecidos AS NOT MATERIALIZED (SELECT ${columns.map(n=>'b.'+n).join(', ')} FROM (${base}) b WHERE NOT EXISTS (SELECT 1 FROM public.vendedores v WHERE v.id=b.favorecido)
-    UNION ALL SELECT ${projection} FROM public.vendedores v LEFT JOIN (${base}) b ON b.favorecido=v.id)`;
+  const baseRef = escopo ? 'base_favorecidos_pedido' : `(${base})`;
+  const materializacao = escopo ? `base_favorecidos_pedido AS MATERIALIZED (${base}), ` : '';
+  return `${refs}${materializacao}favorecidos AS ${escopo ? '' : 'NOT '}MATERIALIZED (SELECT ${columns.map(n=>'b.'+n).join(', ')} FROM ${baseRef} b WHERE NOT EXISTS (SELECT 1 FROM public.vendedores v WHERE v.id=b.favorecido)
+    UNION ALL SELECT ${projection} FROM public.vendedores v LEFT JOIN ${baseRef} b ON b.favorecido=v.id${escopo ? ` WHERE v.id IN (${ids})` : ''})`;
 }
 
 function projecaoV2Ativa() {
@@ -217,10 +229,10 @@ function tableProjection(name, schema, edits = {}) {
     const escopo = edits.porSaidaPedido ? ` WHERE v.numero_pedido IN (
       SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1
       UNION SELECT numero_pedido FROM erp_operacional.pedidos_v2 WHERE saida_compat=$1
-    )` : '';
-    if(header && edits.carradasV2==='pedidos-financeiro') columns.push('v.numero_pedido AS chave_pedido_v2');
+    )` : header && edits.porNumeroPedido ? " WHERE UPPER(COALESCE(m.numero_original,v.numero)) LIKE $1 ESCAPE ''"  : '';
+    if(header && (edits.carradasV2==='pedidos-financeiro' || edits.chavePedidoV2)) columns.push('v.numero_pedido AS chave_pedido_v2');
     const normal=`SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'}${escopo}`;
-    if(header)return `${name.toLowerCase()} AS NOT MATERIALIZED (${normal})`;
+    if(header)return `${name.toLowerCase()} AS ${edits.escopoFavorecidosPedido ? '' : 'NOT '}MATERIALIZED (${normal})`;
     // Itens sem cabeçalho mapeado fazem parte da cópia de origem.
     // Mantém SAIDA/EMPRESA/PDV e demais campos originais sem inventar associação.
     if(!/^fbw_[0-9a-f]{16}$/.test(schema||''))throw unavailable('SCHEMA_LEITURA_INVALIDO');
@@ -283,8 +295,14 @@ function prepare(sql, params, schema, edits = {}) {
   if (edits.porSaidaPedido && (params.length !== 1 || !Number.isSafeInteger(params[0]) || params[0] <= 0 || !/\bWHERE\s+T\.SAIDA\s*=\s*\$1\b/i.test(inspected.sql))) {
     throw unavailable('SQL_PARAMETROS_INVALIDOS');
   }
-  const ctes = inspected.tables.map(name => name === 'FAVORECIDOS'
-    ? favorecidosProjection(edits) : tableProjection(name, schema, edits));
+  if (edits.porNumeroPedido && (typeof params[0] !== 'string' || !/^\d+%$/.test(params[0]) || !/\bUPPER\(T\.NUMERO\)\s+LIKE\s+\$1\b/i.test(inspected.sql))) {
+    throw unavailable('SQL_PARAMETROS_INVALIDOS');
+  }
+  const escopoFavorecidosPedido = Boolean(edits.v2 && (edits.porSaidaPedido || edits.porNumeroPedido) && inspected.tables.includes('SAIDAS') && inspected.tables.includes('FAVORECIDOS'));
+  const options = { ...edits, escopoFavorecidosPedido };
+  const tabelas = escopoFavorecidosPedido ? ['SAIDAS', ...inspected.tables.filter(name => name !== 'SAIDAS')] : inspected.tables;
+  const ctes = tabelas.map(name => name === 'FAVORECIDOS'
+    ? favorecidosProjection(options) : tableProjection(name, schema, options));
   const original = inspected.sql.trim();
   const text = /^WITH\b/i.test(original)
     ? `WITH ${ctes.join(', ')}, ${original.replace(/^WITH\s+/i, '')}`
@@ -310,23 +328,35 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false } = {}) {
+  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, chavePedidoV2 = false, leituraCompacta = false } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
       client = await (pool || require('../../../../db/connection')).connect();
       await client.query('BEGIN READ ONLY');
-      await client.query("SET LOCAL statement_timeout = '30s'");
-      await client.query("SET LOCAL DateStyle = 'ISO, YMD'");
-      await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
+      const verificaProjecao = inspected.tables.some(name => ['GEORGE_VENDAS_PGTO','FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS','GEORGE_CHEQUES_ESCOLHA','GEORGE_CHEQUES_ENCAMINHA'].includes(name));
+      const projecoes = "(to_regclass('erp_operacional.cheques_encaminhamentos_v2') IS NOT NULL AND to_regclass('erp_operacional.cheques_encaminhamentos_itens_v2') IS NOT NULL) AS cheques, to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos";
+      let resultadoCompacto;
+      if (leituraCompacta) {
+        // Configura a transação e verifica as projeções na mesma chamada.
+        // A consulta de negócio continua protegida pelo timeout e read-only.
+        const configuracao = "SELECT set_config('statement_timeout','30s',true), set_config('DateStyle','ISO, YMD',true), set_config('TimeZone','America/Fortaleza',true)";
+        resultadoCompacto = await client.query(configuracao + (verificaProjecao ? ', ' + projecoes : ''));
+      } else {
+        await client.query("SET LOCAL statement_timeout = '30s'");
+        await client.query("SET LOCAL DateStyle = 'ISO, YMD'");
+        await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
+      }
       const schema = await metadata(client, inspected.tables);
       let edits = {};
-      if (inspected.tables.some(name => ['GEORGE_VENDAS_PGTO','FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS','GEORGE_CHEQUES_ESCOLHA','GEORGE_CHEQUES_ENCAMINHA'].includes(name))) {
-        const result = await client.query("SELECT (to_regclass('erp_operacional.cheques_encaminhamentos_v2') IS NOT NULL AND to_regclass('erp_operacional.cheques_encaminhamentos_itens_v2') IS NOT NULL) AS cheques, to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
+      if (verificaProjecao) {
+        const result = leituraCompacta ? resultadoCompacto : await client.query('SELECT ' + projecoes);
         edits = result.rows[0] || {};
         edits.v2 = projecaoV2Ativa();
         edits.carradasV2 = carradasV2;
         edits.porSaidaPedido = porSaidaPedido;
+        edits.porNumeroPedido = porNumeroPedido;
+        edits.chavePedidoV2 = chavePedidoV2;
       }
       if(inspected.tables.includes('FUNCIONARIOS')) {
         const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe");

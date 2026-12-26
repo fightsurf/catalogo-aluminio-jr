@@ -49,3 +49,122 @@ test('pesquisa financeira usa a chave V2 sem expor nem alterar o contrato', asyn
 test('escopo individual rejeita parâmetros de outros filtros', () => {
   assert.throws(() => prepare('SELECT T.SAIDA FROM SAIDAS T WHERE T.NUMERO = ?', ['0020215'], schema, { v2: true, porSaidaPedido: true }), /consultar os dados/);
 });
+
+test('busca exata reaproveita o resumo somente para identidade e situação elegíveis', async () => {
+  const { createDispatcher } = require('../src/services/legado/postgres-leitura/dispatcher');
+  const base = { saida: 271974, empresa: -1, pdv: 0, numero: '0020215', situacao: 'N',
+    chave_pedido_v2: 20215, total: 100, favorecido: 10, vendedor: 11, data: '2026-12-23' };
+  let rows = [base], calls = 0, falhar = false, recebeu = false;
+  const dispatcher = createDispatcher({ services: {
+    pedidos: {
+      pesquisarPedidos: async (_, options) => { recebeu = options.referenciaFinanceira; return rows; },
+      mapPedidoBase: ({ chave_pedido_v2, ...r }) => ({ ...r, idMestre: r.saida })
+    },
+    pagamentos: {
+      enriquecerPedidosComResumo: async p => {
+        calls++;
+        assert.equal(p[0].chavePedidoV2, 20215);
+        if (falhar) throw new Error('Falha de leitura');
+        return [{ ...p[0], totalPago: 40, saldoRestante: 60 }];
+      }
+    }
+  } });
+  const buscar = (numero = '0020215', comResumoFinanceiro = true) => dispatcher.dispatch('GET', '/api/legado/pedidos', { query: { numero, comResumoFinanceiro } });
+  const normal = await buscar();
+  assert.equal(recebeu, true);
+  assert.equal(calls, 1);
+  assert.deepEqual(normal.resumoFinanceiro, { numero: '0020215', saida: 271974, empresa: -1, pdv: 0, totalPago: 40, saldoRestante: 60 });
+  assert.doesNotMatch(JSON.stringify(normal), /chavePedidoV2|chave_pedido_v2/);
+  assert.equal((await buscar('002021')).resumoFinanceiro, undefined);
+  assert.equal((await buscar('0020215', false)).resumoFinanceiro, undefined);
+  rows = [{ ...base, situacao: 'C' }];
+  assert.equal((await buscar()).resumoFinanceiro, undefined);
+  rows = [{ ...base, empresa: 3 }];
+  assert.equal((await buscar()).resumoFinanceiro, undefined);
+  rows = [base, { ...base, saida: 271975 }];
+  assert.equal((await buscar()).resumoFinanceiro, undefined);
+  assert.equal(calls, 1);
+  rows = [base];
+  falhar = true;
+  assert.equal((await buscar()).resumoFinanceiro, undefined);
+  assert.equal(calls, 2);
+});
+
+test('cabeçalhos V2 limitam os cadastros sem alterar mapeamento de identidades', async t => {
+  const { createFixture } = require('./helpers/favorecidosPg.fixture');
+  const contract = require('../src/services/admin/migracao-firebird/contrato.json');
+  const f = await createFixture();
+  const oldFlag = process.env.PEDIDOS_V2_PROJECAO;
+  process.env.PEDIDOS_V2_PROJECAO = '1';
+  t.after(async () => {
+    if (oldFlag === undefined) delete process.env.PEDIDOS_V2_PROJECAO; else process.env.PEDIDOS_V2_PROJECAO = oldFlag;
+    await f.close();
+  });
+  const cols = contract.tabelas.find(x=>x.nome==='SAIDAS').colunas
+    .filter(x=>!['EMPRESA','SAIDA','PDV','NUMERO'].includes(x.nome))
+    .map(x=>'"'+x.nome.toLowerCase()+'" '+(x.codec==='bytes'?'text':x.tipo_pg)).join(',');
+  await f.pg.exec(`
+    CREATE SCHEMA erp_operacional;
+    CREATE TABLE erp_operacional.pedidos_v2 (numero_pedido integer PRIMARY KEY, numero text, saida_compat int, ${cols});
+    CREATE TABLE erp_operacional.mapa_numero_pedido (numero_pedido integer PRIMARY KEY, numero_original text, empresa_origem int, saida_origem int, pdv_origem int);
+    CREATE TABLE public.vendedores (id int PRIMARY KEY, nome text, codigo text, comissao numeric, ativo boolean);
+    INSERT INTO public.vendedores VALUES (201, 'Vendedor atualizado', '201', 9, true), (999, 'Vendedor nativo', '999', 8, true);
+    UPDATE public.clientes SET id=1001 WHERE id=101;
+    INSERT INTO public.clientes(id,nome) VALUES(1002,'Novo sem origem');
+    INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,saida_compat,tipopadrao,situacao,favorecido,vendedor,total)
+    VALUES (10,'0020215',NULL,1,'N',1001,201,100),
+           (11,'0020216',NULL,1,'N',101,201,100),
+           (12,'0020217',212,1,'N',1002,999,100),
+           (13,'0020218',NULL,1,'C',301,202,100),
+           (14,'0020219',NULL,1,'N',9999,NULL,100),
+           (15,'OUTRO',NULL,1,'N',102,201,20);
+    INSERT INTO erp_operacional.mapa_numero_pedido VALUES
+      (10,'0020215',-1,210,0),(11,'0020216',-1,211,0),(13,'0020218',-1,213,0),(14,'0020219',-1,214,0),(15,'0020220',-1,215,0);
+  `);
+  const base = 'SELECT T.SAIDA,T.NUMERO,F.NOME,F.RAZAO,F.CIDADE,V.NOME AS V_NOME FROM SAIDAS T LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO=T.FAVORECIDO LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO=T.VENDEDOR';
+  for (const numero of ['002021%', '0020215%', '0020220%', '999999%']) {
+    const sql = base + " WHERE UPPER(T.NUMERO) LIKE ? ESCAPE '' ORDER BY T.SAIDA";
+    assert.deepEqual(await f.executor.query(sql,[numero],{porNumeroPedido:true,leituraCompacta:true}), await f.executor.query(sql,[numero]));
+  }
+  for (const id of [210,211,212,213,214,215,99999]) {
+    const sql = base + ' WHERE T.SAIDA = ?';
+    const first = f.calls.length;
+    const scoped = await f.executor.query(sql,[id],{porSaidaPedido:true,leituraCompacta:true});
+    const calls = f.calls.slice(first).map(c=>c.sql);
+    assert.equal(calls.filter(s=>s.startsWith('SELECT set_config')).length,1);
+    assert.ok(calls.some(s=>s.includes('refs_favorecidos_pedido')));
+    assert.equal(calls.filter(s=>s.startsWith('SET LOCAL')).length,0);
+    assert.deepEqual(scoped,await f.executor.query(sql,[id]));
+  }
+  const rows = await f.loadService('pedidos').pesquisarPedidos({numero:'0020215'},{referenciaFinanceira:true});
+  assert.equal(rows[0].chave_pedido_v2, 10);
+  assert.equal(rows[0].f_nome,'José %_D\'Ávila');
+  assert.equal(rows[0].v_nome,'Vendedor atualizado');
+});
+
+test('serviço da tela evita a segunda busca de cabeçalho e preserva fallback', async () => {
+  const filename = path.resolve(__dirname, '../src/services/legado/pedido/pedidosLegado.service.js');
+  const mod = new Module(filename, module);
+  let calls = [], resumoFinanceiro;
+  const resumo = { numero: '0020215', saida: 271974, empresa: -1, pdv: 0, totalPago: 40, saldoRestante: 60 };
+  const bridge = { async get(url, filters) {
+    calls.push(url);
+    if (url === '/api/legado/pedidos') {
+      assert.equal(filters.comResumoFinanceiro, true);
+      return { data: [{ idMestre: 271974, saida: 271974, empresa: -1, pdv: 0, numero: '0020215', total: 100 }], resumoFinanceiro };
+    }
+    return { dados: [resumo] };
+  } };
+  mod.require = id => id === '../legadoBridge.service' ? bridge : {};
+  mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+  resumoFinanceiro = resumo;
+  const otimizado = await mod.exports.pesquisarPedidos({numero:'0020215'});
+  assert.deepEqual(calls, ['/api/legado/pedidos']);
+  assert.equal(otimizado[0].totalPago, 40);
+  assert.equal(otimizado[0].saldoRestante, 60);
+  calls = [];
+  resumoFinanceiro = { ...resumo, saida: 9999 };
+  const anterior = await mod.exports.pesquisarPedidos({numero:'0020215'});
+  assert.deepEqual(calls, ['/api/legado/pedidos','/api/pagamentos/pedidos/por-numero']);
+  assert.deepEqual(anterior, otimizado);
+});

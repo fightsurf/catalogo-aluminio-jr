@@ -56,6 +56,7 @@ async function fixture() {
     await db.exec(`CREATE TABLE "${table.nome.toLowerCase()}" (${columns.join(', ')})`);
   }
   await db.exec(`
+    ALTER TABLE george_vendas_pgto ADD COLUMN versao_operacao text;
     CREATE TABLE favorecidos (
       favorecido integer, nome text, razao text, cidade text, uf text, fone1 text
     );
