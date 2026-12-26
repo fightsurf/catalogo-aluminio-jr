@@ -468,8 +468,8 @@
               ${pagamento.numeroCheque || pagamento.titularCheque || pagamento.observacao ? `<div class="meta">${escapeHtml([pagamento.numeroCheque, pagamento.titularCheque, pagamento.observacao].filter(Boolean).join(' | '))}</div>` : ''}
               ${pagamento.prestacaoVinculada ? `<div class="meta" style="color:#1d4ed8; margin-top:5px;">Prestação: ${escapeHtml(pagamento.prestacaoVinculada.fornecedor_nome || '')} — ${escapeHtml(pagamento.prestacaoVinculada.prestacao_titulo || `#${pagamento.prestacaoVinculada.prestacao_id}`)}</div>` : ''}
               <div class="linha-acoes">
-                <button type="button" class="sec" data-editar="${escapeHtml(pagamento.codigo)}">Editar</button>
-                <button type="button" class="danger" data-excluir="${escapeHtml(pagamento.codigo)}">Excluir</button>
+                ${estado.financeiroV2&&pagamento.distribuicaoNativa? `<button type="button" class="danger" data-estornar-distribuicao="${escapeHtml(pagamento.codigo)}" ${pagamento.prestacaoVinculada?.prestacao_status==='CONCLUIDA'?'disabled':''}>Excluir distribuição completa</button>` : estado.financeiroV2&&pagamento.versaoOperacao? `<button type="button" class="sec" data-editar="${escapeHtml(pagamento.codigo)}">Editar</button>
+                <button type="button" class="danger" data-excluir="${escapeHtml(pagamento.codigo)}">Excluir</button>` : '<span class="muted">Somente leitura</span>'}
               </div>
             </div>
           `).join('') : '<div class="vazio">Nenhum pagamento lançado.</div>'}
@@ -508,6 +508,8 @@
       document.getElementById('btnBaixaCredito')?.addEventListener('click', baixarPedidoParaCredito);
       document.getElementById('btnCancelarEdicao')?.addEventListener('click', cancelarEdicao);
       document.getElementById('btnLimparForm')?.addEventListener('click', limparFormularioNovo);
+      document.querySelectorAll('[data-estornar-distribuicao]').forEach(botao=>botao.addEventListener('click',()=>estornarDistribuicao(Number(botao.dataset.estornarDistribuicao))));
+
       document.querySelectorAll('[data-editar]').forEach((botao) => botao.addEventListener('click', () => iniciarEdicao(botao.dataset.editar)));
       document.querySelectorAll('[data-excluir]').forEach((botao) => botao.addEventListener('click', () => excluirPagamento(botao.dataset.excluir)));
     }
@@ -661,6 +663,18 @@
       estado.prestacaoSelecionadaId = '';
       estado.prestacaoWhatsappPosSalvamentoId = null;
       renderPainel();
+    }
+
+    async function estornarDistribuicao(codigo){
+      if(bloquearNovaOperacao())return;
+      const pagamento=estado.pagamentos.find(p=>Number(p.codigo)===Number(codigo)),grupo=pagamento?.distribuicaoNativa;
+      if(!grupo||!estado.pedido)return;
+      const texto=`Excluir a distribuição completa de ${formatarMoeda(grupo.valor)}, em ${grupo.quantidade} pagamento(s)?`+(grupo.prestacaoId?`\nA prestação ${grupo.prestacaoTitulo||grupo.prestacaoId} também será atualizada.`:'')+'\n\nNenhuma parcela será excluída separadamente.';
+      if(!confirm(texto))return;
+      try{
+        const pendente=controlePagamento.iniciar({distribuicaoId:grupo.id,codigo:Number(codigo),empresa:estado.pedido.empresa,saida:estado.pedido.saida,pdv:estado.pedido.pdv,confirmarEstorno:true},{method:'POST',url:'/api/legado/pagamentos/distribuir/estornar'});
+        await executarPagamentoPendente(pendente);
+      }catch(error){setMensagem(error.message,'erro');atualizarPagamentoPendente();}
     }
 
     async function excluirPagamento(codigo) {
