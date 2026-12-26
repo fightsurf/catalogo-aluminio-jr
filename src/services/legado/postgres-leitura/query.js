@@ -184,7 +184,7 @@ function projecaoCarradasV2(name, schema, detalhe) {
 }
 
 function tableProjection(name, schema, edits = {}) {
-  if (edits.v2 && edits.carradasV2) {
+  if (edits.v2 && edits.carradasV2 && edits.carradasV2 !== 'pedidos-financeiro') {
     const projection = projecaoCarradasV2(name, schema, edits.carradasV2 === 'detalhe');
     if (projection) return projection;
   }
@@ -212,7 +212,14 @@ function tableProjection(name, schema, edits = {}) {
       const special={EMPRESA:'COALESCE(m.empresa_origem,-1)',PDV:'COALESCE(m.pdv_origem,0)',SAIDA:'COALESCE(m.saida_origem,'+mestre+'.saida_compat)',NUMERO:'COALESCE(m.numero_original,'+mestre+'.numero)',SAIDAITEM:'COALESCE(i.saidaitem_origem,v.saidaitem_compat)',SEQUENCIA:'CASE WHEN i.linha_origem IS NULL THEN v.sequencia ELSE i.sequencia_original END'};
       return (special[n]||('v.'+quote(n.toLowerCase())))+' AS '+quote(n.toLowerCase());
     });
-    const normal=`SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'}`;
+    // O filtro externo por SAIDA continua sendo aplicado. Antes dele,
+    // localize as chaves operacionais possíveis sem varrer todos os itens.
+    const escopo = edits.porSaidaPedido ? ` WHERE v.numero_pedido IN (
+      SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1
+      UNION SELECT numero_pedido FROM erp_operacional.pedidos_v2 WHERE saida_compat=$1
+    )` : '';
+    if(header && edits.carradasV2==='pedidos-financeiro') columns.push('v.numero_pedido AS chave_pedido_v2');
+    const normal=`SELECT ${columns.join(', ')} FROM erp_operacional.${target} v LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido ${header?'':'LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.mapa_itens_pedido i ON i.numero_pedido=v.numero_pedido AND i.sequencia_nova=v.sequencia'}${escopo}`;
     if(header)return `${name.toLowerCase()} AS NOT MATERIALIZED (${normal})`;
     // Itens sem cabeçalho mapeado fazem parte da cópia de origem.
     // Mantém SAIDA/EMPRESA/PDV e demais campos originais sem inventar associação.
@@ -223,7 +230,14 @@ function tableProjection(name, schema, edits = {}) {
       const value=col.codec==='bytes'&&col.tipo===14?`CAST(${decoded} AS char(${col.comprimento_caracteres||col.comprimento_bytes}))`:decoded;
       return `${value} AS ${quote(col.nome.toLowerCase())}`;
     });
-    return `${name.toLowerCase()} AS NOT MATERIALIZED (${normal} UNION ALL SELECT ${orfaos.join(', ')} FROM ${quote(schema)}."SAIDASITENS" src JOIN erp_operacional.mapa_itens_pedido mi ON mi.saidaitem_origem=src."SAIDAITEM" WHERE mi.numero_pedido IS NULL)`;
+    // O mapa foi construído pela linha física da cópia imutável. Na busca
+    // individual, os órfãos são localizados por essa PK, inclusive quando
+    // não existe uma chave operacional; o filtro histórico permanece.
+    const vinculoOrfao = edits.porSaidaPedido
+      ? 'mi.linha_origem=src."__fb_linha" AND mi.saidaitem_origem=src."SAIDAITEM"'
+      : 'mi.saidaitem_origem=src."SAIDAITEM"';
+    const escopoOrfao = edits.porSaidaPedido ? ' AND mi.saida_origem=$1 AND src."SAIDA"=$1' : '';
+    return `${name.toLowerCase()} AS NOT MATERIALIZED (${normal} UNION ALL SELECT ${orfaos.join(', ')} FROM ${quote(schema)}."SAIDASITENS" src JOIN erp_operacional.mapa_itens_pedido mi ON ${vinculoOrfao} WHERE mi.numero_pedido IS NULL${escopoOrfao})`;
   }
   // Compatibilidade temporária das consultas antigas: os campos não existem na tabela operacional.
   if (edits.pedidos && ['SAIDAS','SAIDASITENS'].includes(name)) {
@@ -266,6 +280,9 @@ function tableProjection(name, schema, edits = {}) {
 
 function prepare(sql, params, schema, edits = {}) {
   const inspected = inspect(sql, params);
+  if (edits.porSaidaPedido && (params.length !== 1 || !Number.isSafeInteger(params[0]) || params[0] <= 0 || !/\bWHERE\s+T\.SAIDA\s*=\s*\$1\b/i.test(inspected.sql))) {
+    throw unavailable('SQL_PARAMETROS_INVALIDOS');
+  }
   const ctes = inspected.tables.map(name => name === 'FAVORECIDOS'
     ? favorecidosProjection(edits) : tableProjection(name, schema, edits));
   const original = inspected.sql.trim();
@@ -293,7 +310,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { carradasV2 = null } = {}) {
+  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
@@ -309,6 +326,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         edits = result.rows[0] || {};
         edits.v2 = projecaoV2Ativa();
         edits.carradasV2 = carradasV2;
+        edits.porSaidaPedido = porSaidaPedido;
       }
       if(inspected.tables.includes('FUNCIONARIOS')) {
         const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe");

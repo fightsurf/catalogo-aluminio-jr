@@ -31,10 +31,10 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE TABLE fbw_9d6c6c740c584d28."ITENS"("ITEM" integer PRIMARY KEY);
  CREATE TABLE fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS"("CODIGO" integer PRIMARY KEY,"NUMERO" bytea,"SAIDA" integer,"EMPRESA" integer,"PDV" integer);
  CREATE TABLE fbw_9d6c6c740c584d28."SAIDAS"("SAIDA" integer);
- CREATE TABLE fbw_9d6c6c740c584d28."SAIDASITENS"("SAIDAITEM" integer);
+ CREATE TABLE fbw_9d6c6c740c584d28."SAIDASITENS"("SAIDAITEM" integer, "__fb_linha" bigint PRIMARY KEY);
  CREATE TABLE fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO"("CODIGO" integer,"COD_VENDA" integer,"EMPRESA" integer,"SAIDA" integer,"PDV" integer);
  CREATE TABLE erp_operacional.mapa_numero_pedido(numero_pedido integer PRIMARY KEY,saida_origem integer,empresa_origem integer,pdv_origem integer,numero_original text);
- CREATE TABLE erp_operacional.mapa_itens_pedido(numero_pedido integer,sequencia_nova integer,saidaitem_origem integer,sequencia_original integer,linha_origem integer);
+ CREATE TABLE erp_operacional.mapa_itens_pedido(numero_pedido integer,sequencia_nova integer,saidaitem_origem integer,sequencia_original integer,linha_origem integer,saida_origem integer);
  CREATE TABLE erp_operacional.pagamentos_v2(codigo integer PRIMARY KEY,numero_pedido integer,condicao text,data_vencimento date,pago text,data_pgto date,valor numeric,titular_cheque text,observacao text,numero_cheque text);
  CREATE TABLE erp_operacional.pedidos_v2(numero_pedido integer PRIMARY KEY,numero text,data date,favorecido integer,vendedor integer,obs text,volumes numeric,total numeric,totalitens numeric,totalprodutos numeric,situacao text,tipopadrao integer,dataentregue date,datacancelamento date);
  CREATE TABLE erp_operacional.pedidos_itens_v2(numero_pedido integer REFERENCES erp_operacional.pedidos_v2,sequencia integer,item integer,descricao text,quantidade numeric,preco numeric,subtotalitem numeric,situacao text,PRIMARY KEY(numero_pedido,sequencia));
@@ -47,9 +47,9 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,situacao) VALUES (20215,'0020215','N');
  INSERT INTO erp_operacional.mapa_numero_pedido VALUES(20215,20216,5,3,'0020215');
  INSERT INTO erp_operacional.pedidos_itens_v2(numero_pedido,sequencia,item,descricao,quantidade,preco,subtotalitem,situacao) VALUES(20215,1,104635,'HISTÓRICO',2,35,70,'N');
- INSERT INTO erp_operacional.mapa_itens_pedido VALUES(20215,1,271976,4,1);
+ INSERT INTO erp_operacional.mapa_itens_pedido VALUES(20215,1,271976,4,1,20216);
  INSERT INTO fbw_9d6c6c740c584d28."SAIDAS" VALUES(20216),(271974);
- INSERT INTO fbw_9d6c6c740c584d28."SAIDASITENS" VALUES(271976);
+ INSERT INTO fbw_9d6c6c740c584d28."SAIDASITENS" VALUES(271976,1);
  INSERT INTO erp_operacional.carradas_v2 VALUES (1718,'2026-12-25',decode('4a6fe36f','hex')),(1717,'2026-12-26',decode('4a6f73e9','hex'));
  INSERT INTO fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" VALUES(16283,decode('30303230323135','hex'),999999,7,8);
  INSERT INTO erp_operacional.carradas_pedidos_v2(codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES (16283,1718,20215,1,'direto');
@@ -63,8 +63,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  // A projeção deve manter até os itens sem cabeçalho, com todos os campos originais.
  const origemCols=contrato.tabelas.find(x=>x.nome==='SAIDASITENS').colunas.filter(x=>x.nome!=='SAIDAITEM').map(x=>'ADD COLUMN IF NOT EXISTS "'+x.nome+'" '+x.tipo_pg).join(',');
  await db.exec('ALTER TABLE fbw_9d6c6c740c584d28."SAIDASITENS" '+origemCols);
- await db.exec('INSERT INTO fbw_9d6c6c740c584d28."SAIDASITENS"("SAIDAITEM","SAIDA","EMPRESA","PDV","SEQUENCIA","ITEM","DESCRICAO","QUANTIDADE","PRECO","SUBTOTALITEM") VALUES(271975,999999,7,8,3,104635,decode(\'4f5246414f\',\'hex\'),2,10,20)');
- await db.exec('INSERT INTO erp_operacional.mapa_itens_pedido(numero_pedido,sequencia_nova,saidaitem_origem,sequencia_original,linha_origem) VALUES(NULL,NULL,271975,3,2)');
+ await db.exec('INSERT INTO fbw_9d6c6c740c584d28."SAIDASITENS"("__fb_linha","SAIDAITEM","SAIDA","EMPRESA","PDV","SEQUENCIA","ITEM","DESCRICAO","QUANTIDADE","PRECO","SUBTOTALITEM") VALUES(2,271975,999999,7,8,3,104635,decode(\'4f5246414f\',\'hex\'),2,10,20)');
+ await db.exec('INSERT INTO erp_operacional.mapa_itens_pedido(numero_pedido,sequencia_nova,saidaitem_origem,sequencia_original,linha_origem,saida_origem) VALUES(NULL,NULL,271975,3,2,999999)');
  // PGlite não disponibiliza a conversão LATIN1. A fixture contém somente bytes ASCII
  // nos itens de origem; o SQL exato com LATIN1 é validado no PostgreSQL do Render.
  const query=async(sql,params)=>{const r=await db.query(sql.replace(/convert_from\((src\."[^"]+"), 'LATIN1'\)/g,"convert_from($1, 'UTF8')"),params??[]);return {...r,rowCount:r.rows.length};};
@@ -111,6 +111,17 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const lido=await leitor.consultarItensLegado(pedido.pedido.saidaCompat);
  assert.equal(lido.numero_pedido,20216);
  assert.equal(lido.itens[0].saidaItem,pedido.pedido.itens[0].saidaItem);
+ // O filtro deve selecionar a chave V2 antes de ler itens e a linha física
+ // para órfãos. Compare o contrato inteiro contra a projeção não otimizada.
+ const sqlItens='SELECT T.SAIDAITEM,T.SEQUENCIA,T.ITEM,T.DESCRICAO,T.QUANTIDADE,T.PRECO,T.SUBTOTALITEM FROM SAIDASITENS T WHERE T.SAIDA = ? ORDER BY T.SEQUENCIA NULLS FIRST';
+ for(const id of [20216,999999,pedido.pedido.saidaCompat,999998]){
+  const antiga=preparar(sqlItens,[id],'fbw_9d6c6c740c584d28',{v2:true});
+  const nova=preparar(sqlItens,[id],'fbw_9d6c6c740c584d28',{v2:true,porSaidaPedido:true});
+  assert.match(nova.text,/v\.numero_pedido IN/);
+  assert.match(nova.text,/mi\.linha_origem=src\."__fb_linha"/);
+  assert.deepEqual((await query(nova.text,nova.values)).rows,(await query(antiga.text,antiga.values)).rows);
+ }
+
  assert.equal((await leitor.consultarItensLegado(20216)).numero_pedido,20215);
  const detalhe=await leitor.consultarDetalheNativo(pedido.pedido.saidaCompat);
  assert.equal(detalhe.versao,pedido.pedido.versao);

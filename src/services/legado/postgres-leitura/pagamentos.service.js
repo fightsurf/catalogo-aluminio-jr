@@ -351,8 +351,10 @@ async function listarPedidosPorNumero(numero) {
     return [];
   }
 
+  const v2 = database.projecaoV2Ativa?.() === true;
   const sql = `
     SELECT
+      ${v2 ? "S.CHAVE_PEDIDO_V2," : ""}
       S.EMPRESA,
       S.SAIDA,
       S.PDV,
@@ -378,9 +380,12 @@ async function listarPedidosPorNumero(numero) {
     ORDER BY S.NUMERO NULLS FIRST
   `;
 
-  const rows = await database.query(sql, [EMPRESA_PADRAO, PDV_PADRAO, `${texto.toUpperCase()}%`]);
-  const pedidos = rows.map(mapPedido);
-  return enriquecerPedidosComResumo(pedidos);
+  const rows = await database.query(sql, [EMPRESA_PADRAO, PDV_PADRAO, `${texto.toUpperCase()}%`], {
+    carradasV2: v2 ? 'pedidos-financeiro' : null
+  });
+  const pedidos = rows.map(row => v2 ? { ...mapPedido(row), chavePedidoV2: row.chave_pedido_v2 } : mapPedido(row));
+  const resumidos = await enriquecerPedidosComResumo(pedidos);
+  return resumidos.map(({ chavePedidoV2, ...pedido }) => pedido);
 }
 
 async function buscarPedido(empresa, saida, pdv, tx = database) {

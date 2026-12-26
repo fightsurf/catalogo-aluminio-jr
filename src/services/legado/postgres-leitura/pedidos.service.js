@@ -200,7 +200,7 @@ async function buscarPedidoPorId(idMestre, executor = database) {
     WHERE T.SAIDA = ?
   `;
 
-  const rows = await executor.query(sql, [id]);
+  const rows = await executor.query(sql, [id], { porSaidaPedido: true });
   return rows[0] || null;
 }
 
@@ -221,7 +221,7 @@ async function buscarItensPedido(idMestre, executor = database) {
     ORDER BY T.SEQUENCIA NULLS FIRST
   `;
 
-  const rows = await executor.query(sql, [id]);
+  const rows = await executor.query(sql, [id], { porSaidaPedido: true });
   return rows.map(mapItemPedido);
 }
 
@@ -278,8 +278,12 @@ async function buscarDetalheEdicaoPedido(idMestre, executor = database) {
   }
 
   const pedido = mapPedidoBase(pedidoRow);
-  const itens = await buscarItensPedido(idMestre, executor);
-  const carradaAtual = await buscarCarradaAtualDoPedido(pedido.numero, executor);
+  const [itens, carradaAtual] = executor === database
+    ? await Promise.all([
+        buscarItensPedido(idMestre, executor),
+        buscarCarradaAtualDoPedido(pedido.numero, executor)
+      ])
+    : [await buscarItensPedido(idMestre, executor), await buscarCarradaAtualDoPedido(pedido.numero, executor)];
 
   return {
     ...pedido,
