@@ -949,6 +949,46 @@ function montarFasesDoPedido({ pedido, booleanRows = {}, etiquetaRow = null, loc
   };
 }
 
+// A tela de detalhe já tem os itens. Consultar fases e saldos em lote,
+// sem carregar etiquetas, volumes, prestações ou recalcular a matriz completa.
+async function buscarIndicadoresDetalhe(codigoCarradaParam) {
+  const codigo = parseCodigoCarrada(codigoCarradaParam);
+  const referencias = await require('../postgres-leitura/carradas.service').listarReferenciasDaCarrada(codigo);
+  if (!referencias.length) return { pedidos: [] };
+
+  const pedidos = referencias.map(p => ({ ...p, numero: p.numeroCarrada }));
+  const financeiro = require('../postgres-leitura/pagamentos.service');
+  const creditos = require('../clientes-creditos/clientes-creditos.service');
+  const [booleanos, saldos] = await Promise.all([
+    buscarBooleanRowsDosPedidos(pedidos),
+    financeiro.enriquecerPedidosComResumo(referencias).then(lista => creditos.aplicarBaixasEmPedidos(lista))
+  ]);
+
+  return {
+    pedidos: pedidos.map((pedido, indice) => {
+      const { numero, empresa, saida, pdv } = pedido;
+      const resumo = saldos[indice];
+      if (!Number.isFinite(resumo?.saldoRestante) || resumo.saida !== saida ||
+          resumo.empresa !== empresa || resumo.pdv !== pdv) {
+        throw criarErro('Não foi possível confirmar o saldo dos pedidos.', 503);
+      }
+      const fases = montarFasesDoPedido({
+        pedido,
+        booleanRows: booleanos.get(criarChavePedido(pedido)) || {},
+        detalhePagamento: { resumo }
+      });
+      return { numero, empresa, saida, pdv, fases: {
+        PEDIDO_PRONTO: { concluido: fases.PEDIDO_PRONTO.concluido },
+        DATA_EXPEDICAO: { dataExpedicao: fases.DATA_EXPEDICAO.dataExpedicao },
+        PAGAMENTO_QUITADO: {
+          concluido: fases.PAGAMENTO_QUITADO.concluido,
+          saldoRestante: fases.PAGAMENTO_QUITADO.saldoRestante
+        }
+      } };
+    })
+  };
+}
+
 async function buscarMatriz(codigoCarradaParam) {
   await garantirTabelasModulo();
 
@@ -3425,6 +3465,7 @@ async function enviarWhatsappCarradaLote({ codigoCarrada: codigoCarradaParam, me
 }
 
 module.exports = {
+  buscarIndicadoresDetalhe,
   FASES_MATRIZ,
   buscarMatriz,
   buscarResumoListaCarradas,

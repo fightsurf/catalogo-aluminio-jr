@@ -727,6 +727,10 @@ async function vincularPedidoNaCarrada(codigo, payload) {
   return { carrada, notificacao };
 }
 
+async function buscarVizinhas(codigo) {
+  return require('../postgres-leitura/carradas.service').buscarVizinhas(codigo);
+}
+
 async function listarCarradasDisponiveis(codigo, dias = 120) {
   const response = await legadoBridgeService.get(`/api/carradas/${codigo}/carradas-disponiveis`, { dias });
   return response.dados || [];
@@ -800,6 +804,7 @@ module.exports = {
   listarPedidosPorNumero,
   listarCarradas,
   listarCarradasDisponiveis,
+  buscarVizinhas,
   buscarCarrada,
   buscarResumoCarrada,
   buscarResumoCarradasSelecionadas,

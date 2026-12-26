@@ -141,10 +141,19 @@ function projecaoV2Ativa() {
   return process.env.PEDIDOS_V2_PROJECAO === '1';
 }
 
-// Apenas para o resumo de produção. Não reconstruir a relação histórica de
+// Apenas para as leituras de carradas. Não reconstruir a relação histórica de
 // todos os itens (inclusive órfãos) para depois procurar os de cada pedido.
-function projecaoResumoCarradasV2(name, schema) {
+function projecaoCarradasV2(name, schema, detalhe) {
   if (name === 'SAIDASITENS') {
+    if (detalhe) {
+      return `saidasitens AS NOT MATERIALIZED (
+        SELECT p.numero_pedido, p.item, p.descricao, p.quantidade, p.preco, p.subtotalitem, p.situacao,
+          CASE WHEN m.linha_origem IS NULL THEN p.sequencia ELSE m.sequencia_original END AS sequencia
+        FROM erp_operacional.pedidos_itens_v2 p
+        LEFT JOIN erp_operacional.mapa_itens_pedido m
+          ON m.numero_pedido = p.numero_pedido AND m.sequencia_nova = p.sequencia
+      )`;
+    }
     return `saidasitens AS NOT MATERIALIZED (
       SELECT numero_pedido, quantidade, situacao FROM erp_operacional.pedidos_itens_v2
     )`;
@@ -152,6 +161,7 @@ function projecaoResumoCarradasV2(name, schema) {
   if (name === 'SAIDAS') {
     return `saidas AS NOT MATERIALIZED (
       SELECT p.numero_pedido, p.total, p.situacao, COALESCE(m.numero_original, p.numero) AS numero,
+        ${detalhe ? 'p.data, p.obs, p.campo01, p.favorecido, p.vendedor,' : ''}
         COALESCE(m.empresa_origem, -1) AS empresa, COALESCE(m.pdv_origem, 0) AS pdv,
         COALESCE(m.saida_origem, p.saida_compat) AS saida
       FROM erp_operacional.pedidos_v2 p
@@ -164,6 +174,7 @@ function projecaoResumoCarradasV2(name, schema) {
     // totais. Manter o número exibido na origem para consultar a fase do pedido.
     return `george_carrada_pedidos AS NOT MATERIALIZED (
       SELECT v.codigo, v.codigo_carrada, v.numero_pedido,
+        ${detalhe ? "v.qtde_volume, v.observacao, convert_from(v.entrega, 'LATIN1') AS entrega, v.obs_entrega," : ''}
         src."CODIGO" IS NOT NULL AS historico, convert_from(src."NUMERO", 'LATIN1') AS numero
       FROM erp_operacional.carradas_pedidos_v2 v
       LEFT JOIN ${quote(schema)}."GEORGE_CARRADA_PEDIDOS" src ON src."CODIGO" = v.codigo
@@ -173,14 +184,15 @@ function projecaoResumoCarradasV2(name, schema) {
 }
 
 function tableProjection(name, schema, edits = {}) {
-  if (edits.v2 && edits.resumoCarradasV2) {
-    const projection = projecaoResumoCarradasV2(name, schema);
+  if (edits.v2 && edits.carradasV2) {
+    const projection = projecaoCarradasV2(name, schema, edits.carradasV2 === 'detalhe');
     if (projection) return projection;
   }
   // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
   if (edits.v2 && name === 'GEORGE_VENDAS_PGTO') {
     // COD_VENDA é mantido somente para consumidores históricos durante a transição.
-    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,to_jsonb(v)->>'versao_operacao' AS versao_operacao,CASE WHEN to_jsonb(v)->>'classificacao'='financeiro_cliente' THEN (to_jsonb(v)->>'cliente_id')::int ELSE NULL END AS cliente_id_credito,to_jsonb(v)->>'classificacao' AS classificacao_v2,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
+    const chavePedido = edits.carradasV2 === 'indicadores' ? 'v.numero_pedido,' : '';
+    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT ${chavePedido}v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,to_jsonb(v)->>'versao_operacao' AS versao_operacao,CASE WHEN to_jsonb(v)->>'classificacao'='financeiro_cliente' THEN (to_jsonb(v)->>'cliente_id')::int ELSE NULL END AS cliente_id_credito,to_jsonb(v)->>'classificacao' AS classificacao_v2,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
   }
   if (edits.v2 && name === 'GEORGE_CARRADA') {
     return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
@@ -281,7 +293,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { resumoCarradasV2 = false } = {}) {
+  async function query(sql, params = [], { carradasV2 = null } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
@@ -296,7 +308,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         const result = await client.query("SELECT (to_regclass('erp_operacional.cheques_encaminhamentos_v2') IS NOT NULL AND to_regclass('erp_operacional.cheques_encaminhamentos_itens_v2') IS NOT NULL) AS cheques, to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
         edits.v2 = projecaoV2Ativa();
-        edits.resumoCarradasV2 = resumoCarradasV2;
+        edits.carradasV2 = carradasV2;
       }
       if(inspected.tables.includes('FUNCIONARIOS')) {
         const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe");

@@ -294,7 +294,7 @@ async function listarCarradasComResumoProducao(opcoes = {}) {
     ORDER BY GC.CODIGO DESC NULLS LAST, GCP.CODIGO NULLS FIRST
   `;
 
-  const rows = await database.query(sql, params, { resumoCarradasV2 });
+  const rows = await database.query(sql, params, { carradasV2: resumoCarradasV2 ? 'resumo' : null });
   const mapa = new Map();
 
   rows.forEach((row) => {
@@ -524,19 +524,69 @@ async function buscarCarrada(codigo, tx = database) {
   return rows[0] ? mapCarrada(rows[0]) : null;
 }
 
-async function buscarPedidosDaCarrada(codigoCarrada, tx = database) {
+async function buscarVizinhas(codigo, tx = database) {
+  const id = normalizarInteiro(codigo, 'codigo');
+  const rows = await tx.query(`
+    SELECT
+      (SELECT C.CODIGO FROM GEORGE_CARRADA C WHERE C.DATA < A.DATA::date
+       ORDER BY C.DATA::date DESC, C.CODIGO DESC LIMIT 1) AS anterior,
+      (SELECT C.CODIGO FROM GEORGE_CARRADA C WHERE C.DATA >= A.DATA::date + 1
+       ORDER BY C.DATA::date, C.CODIGO LIMIT 1) AS proxima
+    FROM GEORGE_CARRADA A WHERE A.CODIGO = ?
+  `, [id]);
+  return rows[0] || null;
+}
+
+function vinculoDaCarrada(tx) {
+  if (tx.projecaoV2Ativa?.()) {
+    return {
+      opcoes: { carradasV2: 'detalhe' },
+      numero: 'CASE WHEN GCP.HISTORICO THEN GCP.NUMERO ELSE S.NUMERO END',
+      chave: 'S.NUMERO_PEDIDO',
+      join: 'S.NUMERO_PEDIDO = GCP.NUMERO_PEDIDO'
+    };
+  }
+  return {
+    opcoes: {}, numero: 'GCP.NUMERO', chave: 'S.SAIDA',
+    join: 'S.EMPRESA = GCP.EMPRESA AND S.SAIDA = GCP.SAIDA AND S.PDV = GCP.PDV'
+  };
+}
+
+// O financeiro usa o número do cabeçalho. Para as fases, preservar o número
+// exibido no vínculo da carrada, inclusive quando há zeros à esquerda.
+async function listarReferenciasDaCarrada(codigo, tx = database) {
+  const vinculo = vinculoDaCarrada(tx);
+  const rows = await tx.query(`
+    SELECT ${vinculo.opcoes.carradasV2 ? 'S.NUMERO_PEDIDO' : 'NULL'} AS CHAVE_PEDIDO_V2,
+      S.EMPRESA, S.SAIDA, S.PDV, S.NUMERO, S.DATA, S.TOTAL, S.FAVORECIDO, S.VENDEDOR,
+      S.CAMPO01 AS DATA_EXPEDICAO, ${vinculo.numero} AS NUMERO_CARRADA
+    FROM GEORGE_CARRADA_PEDIDOS GCP
+    JOIN SAIDAS S ON ${vinculo.join}
+    WHERE GCP.CODIGO_CARRADA = ? AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+    ORDER BY GCP.CODIGO NULLS FIRST
+  `, [normalizarInteiro(codigo, 'codigo')], vinculo.opcoes);
+  return rows.map(row => ({
+    chavePedidoV2: row.chave_pedido_v2, empresa: row.empresa, saida: row.saida, pdv: row.pdv,
+    numero: limparTexto(row.numero), numeroCarrada: limparTexto(row.numero_carrada),
+    data: row.data, total: Number(row.total ?? 0), favorecido: row.favorecido,
+    vendedor: row.vendedor, dataExpedicao: limparTexto(row.data_expedicao)
+  }));
+}
+
+async function buscarPedidosDaCarrada(codigoCarrada, tx, vinculo) {
   const codigo = normalizarInteiro(codigoCarrada, 'codigoCarrada');
 
   const sql = `
     SELECT
       GCP.CODIGO,
-      GCP.NUMERO,
+      ${vinculo.numero} AS NUMERO,
+      ${vinculo.chave} AS CHAVE_ITENS,
       GCP.QTDE_VOLUME,
       GCP.CODIGO_CARRADA,
       GCP.OBSERVACAO,
-      GCP.EMPRESA,
-      GCP.SAIDA,
-      GCP.PDV,
+      S.EMPRESA,
+      S.SAIDA,
+      S.PDV,
       GCP.ENTREGA,
       GCP.OBS_ENTREGA,
       S.DATA,
@@ -551,9 +601,7 @@ async function buscarPedidosDaCarrada(codigoCarrada, tx = database) {
       TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF
     FROM GEORGE_CARRADA_PEDIDOS GCP
     INNER JOIN SAIDAS S
-      ON S.EMPRESA = GCP.EMPRESA
-     AND S.SAIDA = GCP.SAIDA
-     AND S.PDV = GCP.PDV
+      ON ${vinculo.join}
      AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
     LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
     LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
@@ -561,9 +609,10 @@ async function buscarPedidosDaCarrada(codigoCarrada, tx = database) {
     ORDER BY GCP.CODIGO NULLS FIRST
   `;
 
-  const rows = await tx.query(sql, [codigo]);
+  const rows = await tx.query(sql, [codigo], vinculo.opcoes);
 
   return rows.map((row) => ({
+    chaveItens: row.chave_itens,
     codigo: row.codigo ?? null,
     numero: limparTexto(row.numero),
     qtdeVolume: row.qtde_volume ?? 0,
@@ -589,13 +638,14 @@ async function buscarPedidosDaCarrada(codigoCarrada, tx = database) {
   }));
 }
 
-async function buscarItensDosPedidos(saidas, tx = database) {
-  const ids = [...new Set(saidas.map(saida => normalizarInteiro(saida, 'saida')))];
-  const porSaida = new Map(ids.map(id => [id, []]));
-  if (!ids.length) return porSaida;
+async function buscarItensDosPedidos(pedidos, tx, vinculo) {
+  const ids = [...new Set(pedidos.map(p => p.chaveItens))];
+  const porPedido = new Map(ids.map(id => [id, []]));
+  if (!ids.length) return porPedido;
+  const chave = vinculo.opcoes.carradasV2 ? 'T.NUMERO_PEDIDO' : 'T.SAIDA';
   const sql = `
     SELECT
-      T.SAIDA,
+      ${chave} AS CHAVE_ITENS,
       T.ITEM,
       T.DESCRICAO AS DESCRICAO_SAIDA,
       TRIM(COALESCE(I.DESCRICAO, '')) AS DESCRICAO_ITEM_ORIGINAL,
@@ -604,14 +654,14 @@ async function buscarItensDosPedidos(saidas, tx = database) {
       T.SUBTOTALITEM
     FROM SAIDASITENS T
     LEFT JOIN ITENS I ON I.ITEM = T.ITEM
-    WHERE T.SAIDA IN (${ids.map(() => '?').join(', ')})
+    WHERE ${chave} IN (${ids.map(() => '?').join(', ')})
       AND COALESCE(TRIM(UPPER(T.SITUACAO)), '') <> 'C'
-    ORDER BY T.SAIDA NULLS FIRST, T.SEQUENCIA NULLS FIRST
+    ORDER BY ${chave} NULLS FIRST, T.SEQUENCIA NULLS FIRST
   `;
 
-  const rows = await tx.query(sql, ids);
+  const rows = await tx.query(sql, ids, vinculo.opcoes);
   for (const row of rows) {
-    const itens = porSaida.get(Number(row.saida));
+    const itens = porPedido.get(row.chave_itens);
     if (!itens) throw new Error('Itens incompatíveis com os pedidos da carrada.');
     itens.push({
       item: row.item ?? null,
@@ -622,7 +672,7 @@ async function buscarItensDosPedidos(saidas, tx = database) {
       subtotal: Number(row.subtotalitem ?? 0)
     });
   }
-  return porSaida;
+  return porPedido;
 }
 
 async function buscarDetalheCarrada(codigo, tx = database) {
@@ -632,14 +682,12 @@ async function buscarDetalheCarrada(codigo, tx = database) {
     return null;
   }
 
-  const pedidos = await buscarPedidosDaCarrada(codigo, tx);
-
-  // SAIDASITENS ainda não possui índice de negócio na cópia privada.
-  // Ler todos os itens da carrada de uma vez evita uma varredura por pedido.
-  const itensPorSaida = await buscarItensDosPedidos(pedidos.map(pedido => pedido.saida).filter(Boolean), tx);
-  const pedidosComItens = pedidos.map(pedido => ({
+  const vinculo = vinculoDaCarrada(tx);
+  const pedidos = await buscarPedidosDaCarrada(codigo, tx, vinculo);
+  const itensPorPedido = await buscarItensDosPedidos(pedidos, tx, vinculo);
+  const pedidosComItens = pedidos.map(({ chaveItens, ...pedido }) => ({
     ...pedido,
-    itens: (itensPorSaida.get(Number(pedido.saida)) || []).map(item => ({ ...item }))
+    itens: (itensPorPedido.get(chaveItens) || []).map(item => ({ ...item }))
   }));
 
   return {
@@ -650,6 +698,8 @@ async function buscarDetalheCarrada(codigo, tx = database) {
 }
 
 module.exports = {
+  buscarVizinhas,
+  listarReferenciasDaCarrada,
   listarPedidosPorCliente,
   listarPedidosPorData,
   listarPedidosPorNumero,

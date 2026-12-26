@@ -26,7 +26,9 @@ async function buscarResumoListaCarradas(req, res) {
 
 async function buscarMatriz(req, res) {
   try {
-    const data = await service.buscarMatriz(req.params.codigo);
+    const data = req.query?.indicadores === '1'
+      ? await service.buscarIndicadoresDetalhe(req.params.codigo)
+      : await service.buscarMatriz(req.params.codigo);
     return res.status(200).json({ success: true, data });
   } catch (error) {
     return responderErro(res, error, 'Erro ao carregar o progresso da carrada.');

@@ -423,8 +423,12 @@ async function buscarPedido(empresa, saida, pdv, tx = database) {
 // usa o pareamento histórico. Isso permite hash joins sem índices de negócio.
 async function listarPagamentosEmLote(pedidos, tx = database) {
   if (!pedidos.length) return [];
+  // Quando a carrada já identificou a chave operacional, o índice localiza os
+  // pagamentos diretos. A validação da origem e o ramo histórico permanecem.
+  const porChaveV2 = tx.projecaoV2Ativa?.() && pedidos.every(p => Number.isInteger(p.chavePedidoV2));
   const referencias = pedidos.map((pedido, indice) => ({
     indice,
+    chave_v2: porChaveV2 ? pedido.chavePedidoV2 : undefined,
     empresa: Number(pedido.empresa),
     saida: Number(pedido.saida),
     pdv: Number(pedido.pdv),
@@ -437,14 +441,15 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
   const sql = `
     WITH referencias AS MATERIALIZED (
       SELECT * FROM jsonb_to_recordset(?::jsonb) AS p(
-        indice integer, empresa integer, saida integer, pdv integer,
+        indice integer, chave_v2 integer, empresa integer, saida integer, pdv integer,
         numero text, data date, favorecido integer, vendedor integer, total numeric
       )
     ), correspondencias AS (
       SELECT r.INDICE, gvp.CODIGO
       FROM referencias r
       JOIN GEORGE_VENDAS_PGTO gvp
-        ON gvp.EMPRESA = r.EMPRESA AND gvp.SAIDA = r.SAIDA AND gvp.PDV = r.PDV
+        ON ${porChaveV2 ? 'gvp.NUMERO_PEDIDO = r.CHAVE_V2 AND' : ''}
+           gvp.EMPRESA = r.EMPRESA AND gvp.SAIDA = r.SAIDA AND gvp.PDV = r.PDV
       UNION ALL
       SELECT r.INDICE, gvp.CODIGO
       FROM referencias r
@@ -466,7 +471,9 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
       COALESCE(GVP.DATA_PGTO, GVP.DATA_VENCIMENTO) DESC NULLS LAST,
       GVP.CODIGO DESC NULLS LAST
   `;
-  const rows = await tx.query(sql, [JSON.stringify(referencias), EPSILON_TOTAL]);
+  const rows = await tx.query(sql, [JSON.stringify(referencias), EPSILON_TOTAL], {
+    carradasV2: porChaveV2 ? 'indicadores' : null
+  });
   const porPedido = pedidos.map(() => []);
   for (const row of rows) {
     const indice = Number(row.pedido_indice);
@@ -539,6 +546,7 @@ async function buscarDetalhePedidoComPagamentos({ empresa = EMPRESA_PADRAO, said
 }
 
 module.exports = {
+  enriquecerPedidosComResumo,
   listarPagamentosRealizados,
   listarPedidosPorCliente,
   listarPedidosPorData,

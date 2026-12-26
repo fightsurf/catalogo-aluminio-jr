@@ -86,6 +86,16 @@ async function moverPedidoEntreCarradas(req, res) {
   }
 }
 
+async function buscarVizinhas(req, res) {
+  try {
+    const data = await carradasService.buscarVizinhas(req.params.codigo);
+    if (!data) return res.status(404).json({ success: false, message: 'Carrada não encontrada.' });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao consultar as carradas vizinhas.' });
+  }
+}
+
 async function buscarCarrada(req, res) {
   try {
     const data = await carradasService.buscarCarrada(req.params.codigo);
@@ -157,6 +167,7 @@ module.exports = {
   listarCarradas,
   buscarResumoCarradasSelecionadas,
   listarCarradasDisponiveis,
+  buscarVizinhas,
   buscarCarrada,
   atualizarBloqueioVendas,
   criarCarrada,

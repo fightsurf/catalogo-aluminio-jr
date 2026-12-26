@@ -90,6 +90,15 @@
       flex-wrap: wrap;
       margin: 0 0 4px;
     }
+    .pedido-indicadores {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pedido-status-card.carregando {
+      background: #f3f4f6;
+      color: #4b5563;
+    }
     .pedido-status-card {
       display: inline-flex;
       align-items: center;
@@ -325,7 +334,7 @@
           <button class="btn-secondary" id="btnCarradaAnterior" disabled>Carrada anterior</button>
           <button class="btn-secondary" id="btnProximaCarrada" disabled>Próxima carrada</button>
         </div>
-        <a class="button btn-secondary" href="/legado/carradas">Voltar</a>
+        <a class="button btn-secondary" href="/carradas">Voltar</a>
         <button class="btn-secondary" id="btnResumoItens">Resumo de itens</button>
         <button class="btn-secondary" id="btnResumoProducao">Resumo para produção</button>
         <button class="btn-secondary" id="btnProgresso">Progresso</button>
@@ -436,7 +445,9 @@
     }
 
     async function carregarCarradasDisponiveis() {
-      return request(`/api/legado/carradas/${codigo}/carradas-disponiveis?dias=120`);
+      const destinos = await request(`/api/legado/carradas/${encodeURIComponent(codigo)}/carradas-disponiveis?dias=120`);
+      if (!Array.isArray(destinos)) throw new Error('Não foi possível carregar as carradas disponíveis.');
+      return destinos;
     }
 
     async function moverPedido(numero, codigoDestino, enviarWhatsapp = true) {
@@ -458,12 +469,53 @@
       return data.data;
     }
 
-    function criarMapaProgressoPedidos(matriz) {
-      const pedidos = Array.isArray(matriz?.pedidos) ? matriz.pedidos : [];
-      return new Map(pedidos.map((pedido) => [String(pedido?.numero ?? '').trim(), pedido]));
+    function associarIndicadores(pedidos, indicadores) {
+      const numero = (p) => String(p?.numero ?? '').trim();
+      const campos = ['empresa', 'saida', 'pdv'];
+      const valor = (p, campo) => String(p?.[campo] ?? '').trim();
+      const porNumero = new Map();
+      const contagem = new Map();
+      for (const pedido of pedidos) {
+        const chave = numero(pedido);
+        contagem.set(chave, (contagem.get(chave) || 0) + 1);
+      }
+      for (const linha of indicadores) {
+        const chave = numero(linha);
+        if (!chave) continue;
+        if (!porNumero.has(chave)) porNumero.set(chave, []);
+        porNumero.get(chave).push(linha);
+      }
+      return pedidos.map((pedido) => {
+        const chave = numero(pedido);
+        const linhas = porNumero.get(chave) || [];
+        // Sem a identidade completa, só aceitar um número único dos dois lados
+        // e sem divergência em nenhum dos campos disponíveis.
+        const unico = contagem.get(chave) === 1 && linhas.length === 1;
+        const correspondentes = linhas.filter((linha) => campos.every((campo) => {
+          const a = valor(pedido, campo);
+          const b = valor(linha, campo);
+          return a && b ? a === b : unico;
+        }));
+        return correspondentes.length === 1 ? correspondentes[0] : null;
+      });
     }
 
-    function montarCardsStatusPedido(pedido, progressoPedido) {
+    async function atualizarIndicadores(pedidos) {
+      let indicadores = [];
+      try {
+        const matriz = await request(`/api/legado/carradas-progresso/${encodeURIComponent(codigo)}?indicadores=1`);
+        if (Array.isArray(matriz?.pedidos)) indicadores = matriz.pedidos;
+      } catch (error) {
+        console.error('Não foi possível carregar os indicadores da carrada.', error);
+      }
+      const porPedido = associarIndicadores(pedidos, indicadores);
+      pedidos.forEach((pedido, indice) => {
+        const status = document.getElementById(`status-pedido-${indice}`);
+        if (status) status.innerHTML = montarCardsStatusPedido(pedido, porPedido[indice]);
+      });
+    }
+
+    function montarCardsStatusPedido(pedido, progressoPedido, carregando = false) {
       const fases = progressoPedido?.fases || {};
       const fasePronto = fases.PEDIDO_PRONTO;
       const faseExpedicao = fases.DATA_EXPEDICAO;
@@ -490,13 +542,17 @@
         cards.push(`<span class="pedido-status-card">🚚 EXPEDIÇÃO ${escapeHtml(formatarData(dataExpedicao))}</span>`);
       }
 
-      if (fasePagamento) {
-        if (fasePagamento.concluido) {
-          cards.push('<span class="pedido-status-card">💰 QUITADO</span>');
-        } else {
-          const saldoRestante = Number(fasePagamento.saldoRestante ?? 0);
-          cards.push(`<span class="pedido-status-card pendente">💰 FALTA PAGAR ${escapeHtml(formatarMoeda(Math.max(saldoRestante, 0)))}</span>`);
-        }
+      const saldo = fasePagamento?.saldoRestante;
+      const saldoConhecido = (typeof saldo === 'number' || (typeof saldo === 'string' && saldo.trim() !== ''))
+        && Number.isFinite(Number(saldo));
+      if (carregando) {
+        cards.push('<span class="pedido-status-card carregando">Consultando pagamento…</span>');
+      } else if (!saldoConhecido || typeof fasePagamento?.concluido !== 'boolean') {
+        cards.push('<span class="pedido-status-card pendente">Pagamento indisponível</span>');
+      } else if (fasePagamento.concluido) {
+        cards.push('<span class="pedido-status-card">💰 QUITADO</span>');
+      } else {
+        cards.push(`<span class="pedido-status-card pendente">💰 FALTA PAGAR ${escapeHtml(formatarMoeda(Math.max(Number(saldo), 0)))}</span>`);
       }
 
       return cards.join('');
@@ -548,8 +604,7 @@
       });
     }
 
-    function renderCarrada(carrada, matrizProgresso = null) {
-      const progressoPorPedido = criarMapaProgressoPedidos(matrizProgresso);
+    function renderCarrada(carrada) {
       document.getElementById('titulo').textContent = `Carrada ${carrada.codigo}`;
       document.getElementById('subtitulo').textContent = `Data: ${formatarData(carrada.data)} | Descrição: ${carrada.descricao || '-'}`;
 
@@ -564,7 +619,7 @@
       const resumo = calcularResumo(carrada);
 
       conteudo.innerHTML = `
-        ${pedidos.map((pedido) => {
+        ${pedidos.map((pedido, indice) => {
           const itens = Array.isArray(pedido.itens) ? pedido.itens : [];
           const quantidadePedido = itens.reduce((total, item) => total + Number(item.quantidade || 0), 0);
           const numeroPedido = String(pedido.numero ?? '').trim();
@@ -575,25 +630,28 @@
           const nomeClienteHtml = pedido.cliente?.favorecido
             ? `<a class="cliente-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent(pedido.cliente.favorecido)}" target="_blank" rel="noopener noreferrer">${nomeCliente}</a>`
             : nomeCliente;
-          const progressoPedido = progressoPorPedido.get(numeroPedido) || null;
-          const cardsStatus = montarCardsStatusPedido(pedido, progressoPedido);
+          const cardsStatus = montarCardsStatusPedido(pedido, null, true);
 
           return `
             <section class="card">
               <div class="pedido-header">
                 <div>
-                  <h2 class="pedido-titulo">${numeroPedidoHtml}${cardsStatus}</h2>
+                  <h2 class="pedido-titulo">
+                    ${numeroPedidoHtml}
+                    <span class="pedido-indicadores" id="status-pedido-${indice}">${cardsStatus}</span>
+                  </h2>
                   <div class="muted">Cliente: ${nomeClienteHtml} | Cidade: ${escapeHtml(((pedido.cliente?.cidade || '') + ((pedido.cliente?.uf || '') ? ' / ' + pedido.cliente.uf : '')).trim() || '-')} | Data: ${escapeHtml(formatarData(pedido.data))}</div>
                 </div>
                 <div class="pedido-acoes">
                   <button class="btn-secondary btn-mudar-carrada" data-numero="${escapeHtml(pedido.numero)}">Mudar de carrada</button>
-                  <div class="mover-carrada-box" id="mover-${escapeHtml(pedido.numero)}">
-                    <label for="select-${escapeHtml(pedido.numero)}">Carradas disponíveis</label>
-                    <select id="select-${escapeHtml(pedido.numero)}" data-numero="${escapeHtml(pedido.numero)}">
+                  <div class="mover-carrada-box" id="mover-${indice}">
+                    <label for="select-${indice}">Carradas disponíveis</label>
+                    <select id="select-${indice}" data-numero="${escapeHtml(pedido.numero)}">
                       <option value="">Carregando...</option>
                     </select>
-                    <label class="opcao-sem-whatsapp" for="sem-whatsapp-${escapeHtml(pedido.numero)}">
-                      <input type="checkbox" id="sem-whatsapp-${escapeHtml(pedido.numero)}" data-numero="${escapeHtml(pedido.numero)}" />
+                    <div class="muted erro-destinos" role="status"></div>
+                    <label class="opcao-sem-whatsapp" for="sem-whatsapp-${indice}">
+                      <input type="checkbox" id="sem-whatsapp-${indice}" data-numero="${escapeHtml(pedido.numero)}" />
                       <span>Não enviar mensagem no WhatsApp ao cliente</span>
                     </label>
                     <div class="mover-carrada-acoes">
@@ -818,44 +876,50 @@
     }
 
 
-    async function inicializarMoverCarrada() {
-      const carradasDisponiveis = await carregarCarradasDisponiveis();
-      const opcoes = Array.isArray(carradasDisponiveis) ? carradasDisponiveis : [];
+    function inicializarMoverCarrada() {
+      let consultaDestinos;
+      document.querySelectorAll('.pedido-acoes').forEach((acoes) => {
+        const abrir = acoes.querySelector('.btn-mudar-carrada');
+        const box = acoes.querySelector('.mover-carrada-box');
+        const select = box.querySelector('select');
+        const checkboxSemWhatsapp = box.querySelector('input[type="checkbox"]');
+        const erro = box.querySelector('.erro-destinos');
+        const botao = box.querySelector('.btn-salvar-mover');
 
-      document.querySelectorAll('.btn-mudar-carrada').forEach((botao) => {
-        botao.addEventListener('click', () => {
-          const numero = botao.dataset.numero;
-          const box = document.getElementById(`mover-${numero}`);
-          const select = document.getElementById(`select-${numero}`);
-          const checkboxSemWhatsapp = document.getElementById(`sem-whatsapp-${numero}`);
-          if (!box || !select) return;
-
-          select.innerHTML = `<option value="">Selecione uma carrada</option>` + opcoes.map((carrada) => (`
-            <option value="${String(carrada.codigo)}">${escapeHtml(montarLabelCarrada(carrada))}</option>
-          `)).join('');
-
-          if (checkboxSemWhatsapp) checkboxSemWhatsapp.checked = false;
+        abrir.addEventListener('click', async () => {
+          abrir.disabled = true;
+          botao.disabled = true;
+          select.disabled = true;
+          select.innerHTML = '<option value="">Carregando...</option>';
+          if (!box.classList.contains('ativo')) checkboxSemWhatsapp.checked = false;
+          erro.textContent = '';
           box.classList.add('ativo');
-        });
-      });
 
-      document.querySelectorAll('.btn-cancelar-mover').forEach((botao) => {
-        botao.addEventListener('click', () => {
-          const numero = botao.dataset.numero;
-          const box = document.getElementById(`mover-${numero}`);
-          const checkboxSemWhatsapp = document.getElementById(`sem-whatsapp-${numero}`);
-          if (checkboxSemWhatsapp) checkboxSemWhatsapp.checked = false;
-          if (box) box.classList.remove('ativo');
+          try {
+            // Compartilha a leitura apenas enquanto ela está em andamento.
+            consultaDestinos ??= carregarCarradasDisponiveis().finally(() => { consultaDestinos = null; });
+            const opcoes = await consultaDestinos;
+            select.innerHTML = '<option value="">Selecione uma carrada</option>' + opcoes.map((carrada) => (
+              `<option value="${escapeHtml(carrada.codigo)}">${escapeHtml(montarLabelCarrada(carrada))}</option>`
+            )).join('');
+            select.disabled = !opcoes.length;
+            botao.disabled = !opcoes.length;
+            if (!opcoes.length) erro.textContent = 'Nenhuma carrada disponível.';
+          } catch {
+            select.innerHTML = '<option value="">Falha ao carregar</option>';
+            erro.textContent = 'Clique em “Mudar de carrada” para tentar novamente.';
+          } finally {
+            abrir.disabled = false;
+          }
         });
-      });
 
-      document.querySelectorAll('.btn-salvar-mover').forEach((botao) => {
+        box.querySelector('.btn-cancelar-mover').addEventListener('click', () => {
+          checkboxSemWhatsapp.checked = false;
+          box.classList.remove('ativo');
+        });
+
         botao.addEventListener('click', async () => {
           const numero = botao.dataset.numero;
-          const select = document.getElementById(`select-${numero}`);
-          const box = document.getElementById(`mover-${numero}`);
-          const checkboxSemWhatsapp = document.getElementById(`sem-whatsapp-${numero}`);
-
           if (!select?.value) {
             alert('Selecione uma carrada de destino.');
             return;
@@ -878,61 +942,23 @@
       });
     }
 
-    function obterTimestampData(valor) {
-      if (!valor) return Number.NaN;
-      const iso = String(valor).match(/^(\d{4}-\d{2}-\d{2})(?:[T ]|$)/);
-      if (iso) return Date.parse(iso[1] + 'T00:00:00Z');
-      const data = new Date(valor);
-      if (Number.isNaN(data.getTime())) return Number.NaN;
-      return new Date(data.getFullYear(), data.getMonth(), data.getDate()).getTime();
-    }
-
-    async function inicializarNavegacaoCarradas(carradaAtual) {
-      const btnAnterior = document.getElementById('btnCarradaAnterior');
-      const btnProxima = document.getElementById('btnProximaCarrada');
-
-      if (!btnAnterior || !btnProxima || !carradaAtual) {
-        return;
-      }
-
-      const carradas = await request('/api/legado/carradas');
-      const lista = Array.isArray(carradas) ? carradas : [];
-      const dataAtualTs = obterTimestampData(carradaAtual.data);
-
-      if (Number.isNaN(dataAtualTs)) {
-        return;
-      }
-
-      const ordenadas = lista
-        .map((item) => ({
-          ...item,
-          _dataTs: obterTimestampData(item.data),
-          _codigo: Number(item.codigo || 0)
-        }))
-        .filter((item) => !Number.isNaN(item._dataTs))
-        .sort((a, b) => {
-          if (b._dataTs !== a._dataTs) return b._dataTs - a._dataTs;
-          return b._codigo - a._codigo;
-        });
-
-      const anterior = ordenadas.find((item) => item._dataTs < dataAtualTs);
-      const proxima = [...ordenadas].reverse().find((item) => item._dataTs > dataAtualTs);
-
-      if (anterior?.codigo) {
-        btnAnterior.disabled = false;
-        btnAnterior.addEventListener('click', () => {
-          window.location.href = `/legado/carradas/detalhe?codigo=${encodeURIComponent(anterior.codigo)}`;
-        });
-      }
-
-      if (proxima?.codigo) {
-        btnProxima.disabled = false;
-        btnProxima.addEventListener('click', () => {
-          window.location.href = `/legado/carradas/detalhe?codigo=${encodeURIComponent(proxima.codigo)}`;
-        });
+    async function inicializarNavegacaoCarradas() {
+      try {
+        const vizinhas = await request(`/api/legado/carradas/${encodeURIComponent(codigo)}/vizinhas`);
+        const ativar = (id, destino) => {
+          if (!Number.isSafeInteger(destino) || destino <= 0) return;
+          const botao = document.getElementById(id);
+          botao.disabled = false;
+          botao.addEventListener('click', () => {
+            window.location.href = `/carradas/detalhe?codigo=${encodeURIComponent(destino)}`;
+          });
+        };
+        ativar('btnCarradaAnterior', vizinhas?.anterior);
+        ativar('btnProximaCarrada', vizinhas?.proxima);
+      } catch (error) {
+        console.error('Não foi possível consultar as carradas vizinhas.', error);
       }
     }
-
 
     async function carregar() {
       if (!codigo) {
@@ -941,39 +967,35 @@
       }
 
       try {
-        const carrada = await request(`/api/legado/carradas/${codigo}`);
-        const matrizProgresso = await request(`/api/legado/carradas-progresso/${encodeURIComponent(codigo)}`)
-          .catch((error) => {
-            console.error('Não foi possível carregar os indicadores do progresso da carrada:', error);
-            return null;
-          });
-
-        renderCarrada(carrada, matrizProgresso);
+        const carrada = await request(`/api/legado/carradas/${encodeURIComponent(codigo)}`);
+        renderCarrada(carrada);
         estadoMudarCarradaLote.carrada = carrada;
-        elMudarCarradaLote.botao.disabled = !(Array.isArray(carrada?.pedidos) && carrada.pedidos.length);
-        await inicializarNavegacaoCarradas(carrada);
-        if (Array.isArray(carrada?.pedidos) && carrada.pedidos.length) {
-          await inicializarMoverCarrada();
+        const pedidos = Array.isArray(carrada.pedidos) ? carrada.pedidos : [];
+        elMudarCarradaLote.botao.disabled = !pedidos.length;
+        if (pedidos.length) {
+          inicializarMoverCarrada();
+          void atualizarIndicadores(pedidos);
         }
+        void inicializarNavegacaoCarradas();
       } catch (error) {
         document.getElementById('conteudo').innerHTML = `<div class="card">${escapeHtml(error.message)}</div>`;
       }
     }
 
     document.getElementById('btnResumoItens').addEventListener('click', () => {
-      window.location.href = `/legado/carradas/resumo-itens?codigo=${encodeURIComponent(codigo)}`;
+      window.location.href = `/carradas/resumo-itens?codigo=${encodeURIComponent(codigo)}`;
     });
 
     document.getElementById('btnResumoProducao').addEventListener('click', () => {
-      window.location.href = `/legado/carradas/resumo-producao?codigo=${encodeURIComponent(codigo)}`;
+      window.location.href = `/carradas/resumo-producao?codigo=${encodeURIComponent(codigo)}`;
     });
 
     document.getElementById('btnProgresso').addEventListener('click', () => {
-      window.location.href = `/legado/carradas/progresso?codigo=${encodeURIComponent(codigo)}`;
+      window.location.href = `/carradas/progresso?codigo=${encodeURIComponent(codigo)}`;
     });
 
     document.getElementById('btnEditar').addEventListener('click', () => {
-      window.location.href = `/legado/carradas?codigo=${codigo}`;
+      window.location.href = `/carradas?codigo=${codigo}`;
     });
 
     document.getElementById('btnExcluir').addEventListener('click', async () => {
@@ -983,7 +1005,7 @@
 
       try {
         await request(`/api/legado/carradas/${codigo}`, { method: 'DELETE' });
-        window.location.href = '/legado/carradas';
+        window.location.href = '/carradas';
       } catch (error) {
         alert(error.message);
       }
