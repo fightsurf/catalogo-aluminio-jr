@@ -22,8 +22,9 @@ async function contexto() {
   }
   const sandbox = {
     PedidoValorEmbutido: rateio,
+    PedidoRequisicao: require('../public/js/pedido-requisicao'),
     document: { getElementById: elemento, querySelectorAll: () => [], addEventListener() {} },
-    window: { addEventListener() {}, confirm: () => true, location: { origin: 'https://example.test', search: '' } },
+    window: { crypto: require('node:crypto').webcrypto, sessionStorage: (()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};})(), addEventListener() {}, confirm: () => true, location: { origin: 'https://example.test', search: '' } },
     URL, URLSearchParams, setTimeout, clearTimeout, console,
     fetch: async () => ({ok: true, status: 200, json: async () => ({data: [], dados: []})})
   };
@@ -207,4 +208,36 @@ test('prévia e salvamento de R$ 29 em 340 unidades mantêm R$ 0,09 em cada prod
   assert.equal(payload.valorEmbutido.totalDistribuido, 30.6);
   assert.equal(payload.valorEmbutido.diferenca, 1.6);
   assert.equal(Math.round(payload.total * 100), 523060);
+});
+
+test('reenvio explícito conserva exatamente o payload original e recupera o comprovante', async () => {
+  const ctx=await contexto();
+  const pedidos=[];
+  ctx.sandbox.fetch=async (_url,options)=>{
+    const p=JSON.parse(options.body);pedidos.push(p);
+    if(pedidos.length===1)throw new Error('Resposta perdida');
+    return {ok:true,status:200,json:async()=>({reutilizada:true,pedido:{idMestre:1003,numero:'TESTE003',total:p.total}})};
+  };
+  await ctx.run('salvarPedido()');
+  assert.equal(ctx.read('salvamentoIncerto'),true);
+  assert.match(pedidos[0].requisicaoId,/^[a-f0-9-]{36}$/);
+  assert.equal(ctx.elemento('btnReenviarPendente').hidden,false);
+  ctx.run("itensPedido=[]; clienteSelecionado=null; obsPedido.value='alterado'");
+  await ctx.run('salvarPedido(true)');
+  assert.deepEqual(pedidos[1],pedidos[0]);
+  assert.equal(ctx.read('ultimoPedidoSalvo.total'),pedidos[0].total);
+  assert.equal(ctx.read('salvamentoIncerto'),false);
+  assert.equal(ctx.read('controleRequisicao.obter()'),null);
+});
+test('reautenticação ou conflito não descarta solicitação pendente', async () => {
+  const ctx=await contexto();
+  ctx.sandbox.fetch=async()=>{throw Error('rede');};
+  await ctx.run('salvarPedido()');
+  const id=ctx.read('controleRequisicao.obter().payload.requisicaoId');
+  for(const status of [401,409,503]){
+    ctx.sandbox.fetch=async()=>({ok:false,status,json:async()=>({pedidoNaoGravado:status===503})});
+    await ctx.run('salvarPedido(true)');
+    assert.equal(ctx.read('salvamentoIncerto'),true);
+    assert.equal(ctx.read('controleRequisicao.obter().payload.requisicaoId'),id);
+  }
 });
