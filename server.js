@@ -714,6 +714,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(resultado=>console.log('[pagamentos-v2-cheque]', JSON.stringify(resultado)))
         .then(()=>require('./src/services/pedidos/pagamentos-v2-escrita.service').testarEncaminhamentoCheque({empresa:-1,saida:271974,pdv:0}))
         .then(resultado=>console.log('[cheques-v2-encaminhamento]', JSON.stringify(resultado)))
+        .then(()=>require('./src/services/pedidos/pagamentos-v2-escrita.service').testarMovimentosCheque({empresa:-1,saida:271974,pdv:0}))
+        .then(resultado=>console.log('[cheques-v2-movimentos]', JSON.stringify(resultado)))
         .catch(err => console.error('[pagamentos-v2-ciclo] falhou', err.code || 'ERRO', err.message));
     });
   } catch (err) {
@@ -732,4 +734,5 @@ require('./src/services/integracoes/youtube-fila.service').iniciar();
 require('./src/services/marketing/agendadorModulos.service').iniciar();
 // Consulta periodica ao Google Contatos apenas quando o bot esta ligado.
 require('./src/services/bot/google-contatos.service').iniciarSincronizador();
+
 
