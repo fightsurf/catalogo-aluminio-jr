@@ -27,7 +27,7 @@ async function preparar(){
    if(!indice.rows[0].existe)await c.query('CREATE UNIQUE INDEX '+spec.indice+' ON erp_operacional.'+spec.tabela+'('+spec.coluna+') WHERE '+spec.coluna+' IS NOT NULL');
   }
   // A mesma tabela do pedido guarda a chave da operação, sem tabela paralela.
-  for(const [coluna,tipo] of [['requisicao_id','uuid'],['requisicao_hash','text']]){
+  for(const [coluna,tipo] of [['requisicao_id','uuid'],['requisicao_hash','text'],['requisicao_resultado','jsonb']]){
    const existe=await c.query("SELECT 1 FROM information_schema.columns WHERE table_schema='erp_operacional' AND table_name='pedidos_v2' AND column_name=$1",[coluna]);
    if(!existe.rowCount)await c.query('ALTER TABLE erp_operacional.pedidos_v2 ADD COLUMN '+coluna+' '+tipo);
   }
