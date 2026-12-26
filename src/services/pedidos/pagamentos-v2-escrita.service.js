@@ -626,6 +626,9 @@ async function prepararEncaminhamentos(c){
   versao_anterior uuid NOT NULL
  )`);
  await c.query('ALTER TABLE '+ENCAM+' ADD COLUMN IF NOT EXISTS estornado_em timestamptz, ADD COLUMN IF NOT EXISTS estorno_requisicao_id uuid REFERENCES '+OPERACOES+'(requisicao_id), ADD COLUMN IF NOT EXISTS motivo_estorno text');
+ await c.query('ALTER TABLE '+ENCAM+' ADD COLUMN IF NOT EXISTS fornecedor_id integer REFERENCES public.fornecedores(id), ALTER COLUMN favorecido DROP NOT NULL');
+ const identidade=await c.query("SELECT 1 FROM pg_constraint WHERE conrelid='erp_operacional.cheques_encaminhamentos_v2'::regclass AND conname='cheques_enc_v2_fornecedor_exclusivo'");
+ if(!identidade.rowCount)await c.query('ALTER TABLE '+ENCAM+' ADD CONSTRAINT cheques_enc_v2_fornecedor_exclusivo CHECK ((favorecido IS NOT NULL) <> (fornecedor_id IS NOT NULL))');
  await c.query('ALTER TABLE '+ESCOLHAS+' ADD COLUMN IF NOT EXISTS estornado_em timestamptz, ADD COLUMN IF NOT EXISTS versao_encaminhada uuid, ADD COLUMN IF NOT EXISTS snapshot jsonb');
  await c.query('CREATE UNIQUE INDEX IF NOT EXISTS uq_cheque_enc_v2_ativo ON '+ESCOLHAS+'(carrada_pedidos_pgto_cod) WHERE estornado_em IS NULL');
  await c.query('ALTER TABLE '+ESCOLHAS+' DROP CONSTRAINT IF EXISTS cheques_encaminhamentos_itens_v2_carrada_pedidos_pgto_cod_key');
@@ -649,17 +652,18 @@ async function codigoEncaminhamento(c,t,orig,seq){
  return codigo;
 }
 function normalizarEncaminhamento(p){
- if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['data','fornecedorId','observacao','cheques','requisicaoId','prestacaoId','saldoEsperado','confirmarSemPrestacao'].includes(k))||!uuid.test(p.requisicaoId||''))throw erroDireto('Requisição UUID e dados do encaminhamento obrigatórios.');
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['data','fornecedorId','fornecedorPostgresId','observacao','cheques','requisicaoId','prestacaoId','saldoEsperado','confirmarSemPrestacao'].includes(k))||!uuid.test(p.requisicaoId||''))throw erroDireto('Requisição UUID e dados do encaminhamento obrigatórios.');
  const data=p.data,dt=new Date(data+'T00:00:00Z');
  if(typeof data!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isFinite(+dt)||dt.toISOString().slice(0,10)!==data||Number(data.slice(0,4))<1900)throw erroDireto('Data inválida.');
- const fornecedorId=inteiroExato(p.fornecedorId,'fornecedor',{positivo:true}),observacao=p.observacao??'';
+ if((p.fornecedorId!=null)===(p.fornecedorPostgresId!=null))throw erroDireto('Informe uma única identidade de fornecedor.');
+ const fornecedorId=p.fornecedorId!=null?inteiroExato(p.fornecedorId,'fornecedor',{positivo:true}):null,fornecedorPostgresId=p.fornecedorPostgresId!=null?inteiroExato(p.fornecedorPostgresId,'fornecedor PostgreSQL',{positivo:true}):null,observacao=p.observacao??'';
  if(typeof observacao!=='string'||observacao.length>100||!Array.isArray(p.cheques)||p.cheques.length<1||p.cheques.length>200)throw erroDireto('Informe de 1 a 200 cheques e observação de até 100 caracteres.');
  const cheques=p.cheques.map(x=>{
   if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>!['codigo','versaoOperacao','valorEsperado'].includes(k))||!uuid.test(x.versaoOperacao||''))throw erroDireto('Releia os cheques: versão obrigatória.',409);
   return {codigo:inteiroExato(x.codigo,'cheque',{positivo:true}),versao:x.versaoOperacao.toLowerCase(),centavos:centavosExatos(x.valorEsperado)};
  }).sort((a,b)=>a.codigo-b.codigo);
  if(new Set(cheques.map(x=>x.codigo)).size!==cheques.length)throw erroDireto('Cheques repetidos.');
- const d={data,fornecedorId,observacao,cheques};
+ const d=fornecedorPostgresId==null?{data,fornecedorId,observacao,cheques}:{data,fornecedorPostgresId,observacao,cheques};
  if(p.prestacaoId!=null){
   if(p.confirmarSemPrestacao!=null)throw erroDireto('Escolha apenas uma opção de prestação.');
   d.prestacaoId=inteiroExato(p.prestacaoId,'prestação',{positivo:true});d.saldoEsperado=centavosExatos(p.saldoEsperado);
@@ -672,9 +676,14 @@ function txConsultaCheque(c){
  return {query:async(sql,params=[])=>{const q=require('../legado/postgres-leitura/query').prepare(sql,params,ORIGEM,{v2:true,vendedores:true,cheques:true});return (await c.query(q.text,q.values)).rows;}};
 }
 const ORIGEM_CHEQUE='PEDIDO_LEGADO_CHEQUE';
-async function listarPrestacoesEncaminhamento(codigo){
+async function listarFornecedoresPostgresCheque(){
+ const r=await pool.query(`SELECT f.id,f.nome,count(p.id) FILTER(WHERE p.status='ABERTA')::int AS abertas FROM public.fornecedores f LEFT JOIN public.prestacoes p ON p.fornecedor_id=f.id
+ WHERE f.id>0 AND trim(coalesce(f.nome,''))<>'' GROUP BY f.id,f.nome ORDER BY (count(p.id) FILTER(WHERE p.status='ABERTA')>0) DESC,upper(f.nome),f.id`);
+ return r.rows.map(v=>({id:Number(v.id),nome:v.nome,abertas:Number(v.abertas)}));
+}
+async function listarPrestacoesEncaminhamento(codigo,nativo=false){
  const fornecedorId=inteiroExato(codigo,'fornecedor',{positivo:true});
- const r=await pool.query('SELECT id FROM public.fornecedores WHERE referencia_firebird=$1',[fornecedorId]);
+ const r=await pool.query(nativo?'SELECT id FROM public.fornecedores WHERE id=$1':'SELECT id FROM public.fornecedores WHERE referencia_firebird=$1',[fornecedorId]);
  if(r.rowCount!==1)return {mapeado:false,dados:[]};
  const x=await pool.query(`SELECT p.id,p.titulo,p.saldo_restante::text AS saldo FROM public.prestacoes p WHERE p.fornecedor_id=$1 AND p.status='ABERTA'
  AND p.saldo_restante>0 AND p.total_material=COALESCE((SELECT sum(i.total_item) FROM public.prestacao_itens i WHERE i.prestacao_id=p.id),0)
@@ -715,7 +724,9 @@ async function conferirVinculoCheque(c,g,p){
  const a=g.recibo.prestacaoVinculada;
  if(!a)return null;
  if(!p||Number(p.id)!==a.id||Number(p.fornecedor_id)!==a.fornecedorId)throw erroDireto('Fornecedor da prestação diverge do comprovante.',409);
- await conferirFornecedorPrestacao(c,p,g.favorecido);
+ if(g.fornecedor_id!=null){
+  if(Number(g.fornecedor_id)!==Number(p.fornecedor_id)||Number(g.recibo.fornecedorPostgres?.id)!==Number(g.fornecedor_id))throw erroDireto('Identidade PostgreSQL do fornecedor diverge do comprovante.',409);
+ }else await conferirFornecedorPrestacao(c,p,g.favorecido);
  const r=await c.query('SELECT *,data_pagamento::text AS data_iso FROM public.prestacao_pagamentos WHERE id=$1 FOR UPDATE',[a.pagamentoId]),x=r.rows[0];
  const m=await c.query('SELECT origem_pagamento_codigo AS codigo,origem_empresa AS empresa,origem_saida AS saida,origem_pdv AS pdv FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1 ORDER BY origem_pagamento_codigo',[a.pagamentoId]);
  const itens=await c.query('SELECT carrada_pedidos_pgto_cod AS codigo,valor FROM '+ESCOLHAS+' WHERE cheque_encaminha_cod=$1 AND estornado_em IS NULL ORDER BY carrada_pedidos_pgto_cod',[g.codigo]);
@@ -734,10 +745,21 @@ async function encaminharChequesNaTransacao(c,p){
  const prestacao=await bloquearPrestacao(c,d.prestacaoId);
  await bloquearDependenciasCheque(c);
  const antes=await conferirPrestacao(c,prestacao);
- if(prestacao){await conferirFornecedorPrestacao(c,prestacao,d.fornecedorId);if(antes.saldo!==d.saldoEsperado)throw erroDireto('Saldo da prestação mudou; releia.',409);}
+ if(prestacao){
+  if(d.fornecedorPostgresId!=null){if(Number(prestacao.fornecedor_id)!==d.fornecedorPostgresId)throw erroDireto('Prestação não pertence ao fornecedor selecionado.',409);}
+  else await conferirFornecedorPrestacao(c,prestacao,d.fornecedorId);
+  if(antes.saldo!==d.saldoEsperado)throw erroDireto('Saldo da prestação mudou; releia.',409);
+ }
  const tx=txConsultaCheque(c);
- const fornecedor=await tx.query("SELECT F.FAVORECIDO FROM FAVORECIDOS F WHERE F.FAVORECIDO=? AND F.TIPOFAVORECIDO=2 AND F.DESATIVADO='N'",[d.fornecedorId]);
- if(fornecedor.length!==1)throw erroDireto('Fornecedor não encontrado, inativo ou ambíguo.',409);
+ let fornecedorPostgres=null;
+ if(d.fornecedorPostgresId!=null){
+  const f=await c.query("SELECT id,nome FROM public.fornecedores WHERE id=$1 AND trim(coalesce(nome,''))<>'' FOR SHARE",[d.fornecedorPostgresId]);
+  if(f.rowCount!==1)throw erroDireto('Fornecedor PostgreSQL não encontrado.',409);
+  fornecedorPostgres={id:Number(f.rows[0].id),nome:f.rows[0].nome};
+ }else{
+  const fornecedor=await tx.query("SELECT F.FAVORECIDO FROM FAVORECIDOS F WHERE F.FAVORECIDO=? AND F.TIPOFAVORECIDO=2 AND F.DESATIVADO='N'",[d.fornecedorId]);
+  if(fornecedor.length!==1)throw erroDireto('Fornecedor não encontrado, inativo ou ambíguo.',409);
+ }
  const ids=d.cheques.map(x=>x.codigo);
  const r=await c.query(`SELECT p.* FROM erp_operacional.pagamentos_v2 p
  JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=p.numero_pedido AND h.favorecido=p.cliente_id AND h.situacao='N'
@@ -761,7 +783,8 @@ async function encaminharChequesNaTransacao(c,p){
  if(nomes.length!==clientes.length||new Set(nomes.map(x=>x.favorecido)).size!==clientes.length)throw erroDireto('Cadastro de cliente ambíguo ou ausente.',409);
  const codigo=await codigoEncaminhamento(c,ENCAM,'GEORGE_CHEQUES_ENCAMINHA','cheques_encaminhamentos_v2_codigo_seq');
  const recibo={codigo,quantidade:ids.length,valorTotal:soma/100,requisicaoId:id};
- await c.query('INSERT INTO '+ENCAM+'(codigo,data,descricao,favorecido,requisicao_id,hash,recibo) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)',[codigo,d.data,d.observacao,d.fornecedorId,id,hash,JSON.stringify(recibo)]);
+ if(fornecedorPostgres)recibo.fornecedorPostgres=fornecedorPostgres;
+ await c.query('INSERT INTO '+ENCAM+'(codigo,data,descricao,favorecido,requisicao_id,hash,recibo,fornecedor_id) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)',[codigo,d.data,d.observacao,d.fornecedorId??null,id,hash,JSON.stringify(recibo),d.fornecedorPostgresId??null]);
  for(const x of d.cheques){
   const p=r.rows.find(v=>v.codigo===x.codigo),versao=crypto.randomUUID();
   const snapshot={codigo:p.codigo,numeroCheque:p.numero_cheque,titularCheque:p.titular_cheque,dataVencimento:p.data_vencimento,cliente:nomes.find(v=>v.favorecido===p.cliente_id)?.nome,clienteId:p.cliente_id,numeroPedido:p.numero_pedido,valor:x.centavos/100};
@@ -938,11 +961,15 @@ async function testarMovimentosCheque(ref,comPrestacao=false){
   const tx=txConsultaCheque(c),ctl=require('../legado/postgres-leitura/cheques.service');
   const fornecedores=await tx.query("SELECT F.FAVORECIDO FROM FAVORECIDOS F WHERE F.TIPOFAVORECIDO=2 AND F.DESATIVADO='N' AND F.FAVORECIDO>0 ORDER BY F.FAVORECIDO LIMIT 1");
   assert.equal(fornecedores.length,1);
-  let selecao={confirmarSemPrestacao:true},saldoInicial=null,prestacaoTeste=false;
+  let selecao={confirmarSemPrestacao:true},saldoInicial=null,prestacaoTeste=false,identidadeFornecedor={fornecedorId:fornecedores[0].favorecido};
   if(comPrestacao){
-   const q=await c.query("SELECT p.id,p.saldo_restante::text AS saldo,f.referencia_firebird AS codigo FROM public.prestacoes p JOIN public.fornecedores f ON f.id=p.fornecedor_id WHERE p.status='ABERTA' AND p.saldo_restante>=3.60 AND f.referencia_firebird>0 AND (SELECT count(*) FROM public.fornecedores f2 WHERE f2.referencia_firebird=f.referencia_firebird)=1 ORDER BY p.id");
+   const nativo=comPrestacao==='nativa';
+   const q=await c.query(`SELECT p.id,p.saldo_restante::text AS saldo,f.referencia_firebird AS codigo,f.id AS fornecedor_id FROM public.prestacoes p JOIN public.fornecedores f ON f.id=p.fornecedor_id WHERE p.status='ABERTA' AND p.saldo_restante>=3.60
+    AND p.total_material=COALESCE((SELECT sum(total_item) FROM public.prestacao_itens WHERE prestacao_id=p.id),0) AND p.total_pago=COALESCE((SELECT sum(valor) FROM public.prestacao_pagamentos WHERE prestacao_id=p.id),0) AND p.saldo_restante=p.total_material-p.total_pago
+    AND NOT EXISTS(SELECT 1 FROM public.prestacao_creditos_fornecedor WHERE prestacao_origem_id=p.id AND status IN ('PENDENTE','UTILIZADO'))
+    ${nativo?'':'AND f.referencia_firebird>0 AND (SELECT count(*) FROM public.fornecedores f2 WHERE f2.referencia_firebird=f.referencia_firebird)=1'} ORDER BY p.id`);
    const ativos=await tx.query("SELECT F.FAVORECIDO FROM FAVORECIDOS F WHERE F.TIPOFAVORECIDO=2 AND F.DESATIVADO='N'");
-   let x=q.rows.find(v=>ativos.some(f=>f.favorecido===v.codigo));
+   let x=nativo?q.rows[0]:q.rows.find(v=>ativos.some(f=>f.favorecido===v.codigo));
    // Se não existir prestação real vinculada, o teste cria uma prestação
    // artificial na mesma transação obrigatoriamente revertida, sem remapear ninguém.
    if(!x){
@@ -950,9 +977,9 @@ async function testarMovimentosCheque(ref,comPrestacao=false){
     const f=m.rows.find(v=>ativos.some(a=>a.favorecido===v.codigo));assert.ok(f,'Fornecedor mapeado necessário para teste');
     const pp=await c.query("INSERT INTO public.prestacoes(titulo,data_referencia,fornecedor_id,status,total_material,total_pago,saldo_restante) VALUES('TESTE_REVERSAO_CHEQUE_PRESTACAO','2026-12-25',$1,'ABERTA',10,0,10) RETURNING id",[f.id]);
     await c.query("INSERT INTO public.prestacao_itens(prestacao_id,descricao_material,peso_kg,preco_por_kg,total_item) VALUES($1,'TESTE_REVERSAO',1,10,10)",[pp.rows[0].id]);
-    x={id:pp.rows[0].id,codigo:f.codigo,saldo:'10.00'};prestacaoTeste=true;
+    x={id:pp.rows[0].id,codigo:f.codigo,fornecedor_id:f.id,saldo:'10.00'};prestacaoTeste=true;
    }
-   fornecedores[0].favorecido=x.codigo;selecao={prestacaoId:x.id,saldoEsperado:x.saldo};saldoInicial=centavosBanco(x.saldo);
+   identidadeFornecedor=nativo?{fornecedorPostgresId:x.fornecedor_id}:{fornecedorId:x.codigo};selecao={prestacaoId:x.id,saldoEsperado:x.saldo};saldoInicial=centavosBanco(x.saldo);
   }
   const saldo=async()=>selecao.prestacaoId?(await totaisPrestacao(c,selecao.prestacaoId)).saldo:null;
   const ids=[],requisicoes=[],vinculos=[];
@@ -964,13 +991,13 @@ async function testarMovimentosCheque(ref,comPrestacao=false){
    const x=(await ctl.listarCheques({codigo},tx))[0];return {codigo,versaoOperacao:x.versaoOperacao,valorEsperado:x.valor.toFixed(2)};
   }));
   const totalAntes=(await c.query('SELECT sum(valor)::text AS total FROM erp_operacional.pagamentos_v2 WHERE codigo=ANY($1::int[])',[ids])).rows[0].total;
-  const enc={data:'2026-12-25',fornecedorId:fornecedores[0].favorecido,...selecao,observacao:'TESTE_ESTORNO',requisicaoId:crypto.randomUUID(),cheques:await cheques(ids.slice(0,2))};
+  const enc={data:'2026-12-25',...identidadeFornecedor,...selecao,observacao:'TESTE_ESTORNO',requisicaoId:crypto.randomUUID(),cheques:await cheques(ids.slice(0,2))};
   if(comPrestacao){
    await assert.rejects(()=>encaminharChequesNaTransacao(c,{...enc,saldoEsperado:((saldoInicial-1)/100).toFixed(2)}),/Saldo da prestação mudou/);
-   await assert.rejects(()=>encaminharChequesNaTransacao(c,{...enc,fornecedorId:2147483647}),/não pertence/);
+   await assert.rejects(()=>encaminharChequesNaTransacao(c,{...enc,...(comPrestacao==='nativa'?{fornecedorPostgresId:2147483647}:{fornecedorId:2147483647})}),/não pertence/);
   }
   const e=await encaminharChequesNaTransacao(c,enc);
-  if(comPrestacao){vinculos.push(e.prestacaoVinculada.pagamentoId);assert.equal(await saldo(),saldoInicial-360);assert.equal(e.prestacaoVinculada.origens.length,2);assert.equal((await encaminharChequesNaTransacao(c,enc)).reutilizada,true);assert.equal(await saldo(),saldoInicial-360);}
+  if(comPrestacao){if(comPrestacao==='nativa')assert.equal(e.fornecedorPostgres.id,identidadeFornecedor.fornecedorPostgresId);vinculos.push(e.prestacaoVinculada.pagamentoId);assert.equal(await saldo(),saldoInicial-360);assert.equal(e.prestacaoVinculada.origens.length,2);assert.equal((await encaminharChequesNaTransacao(c,enc)).reutilizada,true);assert.equal(await saldo(),saldoInicial-360);}
   const p={encaminhamentoId:enc.requisicaoId,quantidadeEsperada:2,valorEsperado:'3,60',motivo:'TESTE ESTORNO',confirmarEstorno:true,requisicaoId:crypto.randomUUID()};requisicoes.push(p.requisicaoId);
   await assert.rejects(()=>estornarEncaminhamentoNaTransacao(c,e.codigo,{...p,valorEsperado:'3,59'}),/divergente/);
   assert.equal((await estornarEncaminhamentoNaTransacao(c,e.codigo,p)).quantidade,2);
@@ -992,7 +1019,7 @@ async function testarMovimentosCheque(ref,comPrestacao=false){
   assert.equal((await liquidarChequeNaTransacao(c,y.codigo,ln)).encaminhamentoCodigo,null);
   const totalDepois=(await c.query('SELECT sum(valor)::text AS total FROM erp_operacional.pagamentos_v2 WHERE codigo=ANY($1::int[])',[ids])).rows[0].total;
   assert.equal(totalAntes,totalDepois);
-  return {grupos:[e.codigo,e2.codigo],pagamentos:ids,requisicoes,vinculos,prestacaoId:selecao.prestacaoId??null,prestacaoTeste,saldoInicial,abatimentoNoEncaminhamento:comPrestacao,estornoRestauraSaldo:comPrestacao,liquidacaoSemNovoAbatimento:comPrestacao,estornoIntegral:true,reciboOriginalPreservado:true,reenvioIdempotente:true,reencaminhamento:true,liquidacaoC:true,liquidacaoN:true,estornoAposLiquidacaoBloqueado:true,valorPedidoInalterado:true};
+  return {grupos:[e.codigo,e2.codigo],pagamentos:ids,requisicoes,vinculos,prestacaoId:selecao.prestacaoId??null,prestacaoTeste,saldoInicial,fornecedorPostgres:comPrestacao==='nativa',abatimentoNoEncaminhamento:Boolean(comPrestacao),estornoRestauraSaldo:Boolean(comPrestacao),liquidacaoSemNovoAbatimento:Boolean(comPrestacao),estornoIntegral:true,reciboOriginalPreservado:true,reenvioIdempotente:true,reencaminhamento:true,liquidacaoC:true,liquidacaoN:true,estornoAposLiquidacaoBloqueado:true,valorPedidoInalterado:true};
  },{testeReversao:true});
  const o=r.pagamento,v=await pool.query('SELECT (SELECT count(*) FROM '+ENCAM+' WHERE codigo=ANY($1::int[])) grupos,(SELECT count(*) FROM '+ESCOLHAS+' WHERE cheque_encaminha_cod=ANY($1::int[])) itens,(SELECT count(*) FROM erp_operacional.pagamentos_v2 WHERE codigo=ANY($2::int[])) pagamentos,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=ANY($3::uuid[])) recibos',[o.grupos,o.pagamentos,o.requisicoes]);
  assert.ok(Object.values(v.rows[0]).every(n=>Number(n)===0));
@@ -1082,7 +1109,7 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque,encaminharCheques,testarEncaminhamentoCheque,estornarEncaminhamento,consultarItensEstornados,liquidarCheque,testarMovimentosCheque,listarPrestacoesEncaminhamento};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque,encaminharCheques,testarEncaminhamentoCheque,estornarEncaminhamento,consultarItensEstornados,liquidarCheque,testarMovimentosCheque,listarPrestacoesEncaminhamento,listarFornecedoresPostgresCheque};
 
 
 
