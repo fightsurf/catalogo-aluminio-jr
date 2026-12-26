@@ -460,7 +460,7 @@ app.get('/frete', (req, res) => {
 });
 
 // 🔥 FUNCIONÁRIOS
-app.get('/admin-funcionarios', (req, res) => {
+app.get('/admin-funcionarios', requireAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'funcionario', 'admin-funcionario.html'));
 });
 
@@ -682,6 +682,13 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
 
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
+      // Funcionários usam uma sobreposição operacional; não mescla public.funcionarios.
+      const funcionariosEscrita = require('./src/services/funcionario/funcionario-escrita.service');
+      auditoriaLeitura.then(()=>funcionariosEscrita.preparar())
+        .then(resultado=>console.log('[funcionarios-postgres-preparo]',JSON.stringify(resultado)))
+        .then(()=>funcionariosEscrita.testarCiclo())
+        .then(resultado=>console.log('[funcionarios-postgres-ciclo]',JSON.stringify(resultado)))
+        .catch(err=>console.error('[funcionarios-postgres-ciclo] falhou',err.code||'ERRO',err.message));
       // Os pedidos e vínculos são testados após a estrutura local, sem chamar a ponte Firebird.
       const testePedidos = mapaPedidos
         .then(() => auditoriaLeitura)
