@@ -25,21 +25,39 @@
       margin: 0 auto;
       padding: 20px;
     }
-    .topbar {
+    .topbar { margin-bottom: 18px; }
+    .actions {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 18px;
+      flex-wrap: nowrap;
+      gap: 4px;
     }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-    .actions button, .actions a.button { gap: 6px; }
-    .nav-carradas {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
+    .topbar .actions > * {
+      flex: 1 0 auto;
+      height: 34px;
+      padding: 0 2px;
+      gap: 2px;
+      border-radius: 8px;
+      font-size: clamp(10.5px, 1.3vw, 12px);
+      white-space: nowrap;
+    }
+    /* Em telas estreitas, mantenha os sete atalhos e seus nomes acessíveis. */
+    @media (max-width: 767px) {
+      .actions .navegacao {
+        flex: 0 0 36px;
+        font-size: 0;
+        gap: 0;
+      }
+      .actions .navegacao span { font-size: 16px; }
+    }
+    @media (max-width: 619px) {
+      .topbar .actions > * {
+        flex: 1 1 0;
+        height: 40px;
+        padding: 0;
+        font-size: 0;
+        gap: 0;
+      }
+      .topbar .actions span { font-size: 17px; }
     }
     button, a.button {
       height: 42px;
@@ -329,15 +347,13 @@
         <p class="muted" id="subtitulo"></p>
       </div>
       <div class="actions">
-        <a class="button btn-secondary" href="/carradas"><span aria-hidden="true">↩️</span> Voltar</a>
-        <div class="nav-carradas">
-          <button class="btn-secondary" id="btnCarradaAnterior" disabled><span aria-hidden="true">⬅️</span> Carrada anterior</button>
-          <button class="btn-secondary" id="btnProximaCarrada" disabled><span aria-hidden="true">➡️</span> Próxima carrada</button>
-        </div>
-        <button class="btn-secondary" id="btnResumoItens"><span aria-hidden="true">📋</span> Resumo completo</button>
-        <button class="btn-secondary" id="btnResumoProducao"><span aria-hidden="true">🏭</span> Resumo para produção</button>
-        <button class="btn-secondary" id="btnProgresso"><span aria-hidden="true">📊</span> Progresso</button>
-        <button class="btn-primary" id="btnMudarCarradaLote" type="button" disabled><span aria-hidden="true">🚚</span> Modificar carrada dos pedidos</button>
+        <a class="button btn-secondary navegacao" href="/carradas" title="Voltar"><span aria-hidden="true">↩️</span> Voltar</a>
+        <button class="btn-secondary navegacao" id="btnCarradaAnterior" disabled title="Carrada anterior"><span aria-hidden="true">⬅️</span> Carrada anterior</button>
+        <button class="btn-secondary navegacao" id="btnProximaCarrada" disabled title="Próxima carrada"><span aria-hidden="true">➡️</span> Próxima carrada</button>
+        <button class="btn-secondary" id="btnResumoItens" title="Resumo completo"><span aria-hidden="true">📋</span> Resumo completo</button>
+        <button class="btn-secondary" id="btnResumoProducao" title="Resumo Produção"><span aria-hidden="true">🏭</span> Resumo Produção</button>
+        <button class="btn-secondary" id="btnProgresso" title="Progresso"><span aria-hidden="true">📊</span> Progresso</button>
+        <button class="btn-primary" id="btnMudarCarradaLote" type="button" disabled title="Modificar carrada"><span aria-hidden="true">🚚</span> Modificar carrada</button>
       </div>
     </div>
 
