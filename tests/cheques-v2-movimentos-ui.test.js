@@ -62,9 +62,9 @@ test('encaminhamento exige escolha explícita, bloqueia excedente e confirma pre
  const writes=[],available={codigo:27002,numeroCheque:'123',titularCheque:'Titular',valor:10,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()};
  const reply=data=>({ok:true,json:async()=>data});
  w.fetch=async(url,init={})=>{
-  if(init.method==='POST'){const p=JSON.parse(init.body);writes.push(p);return reply({success:true,dados:{codigo:2433,requisicaoId:p.requisicaoId,quantidade:1,valorTotal:10,prestacaoVinculada:{id:p.prestacaoId,valorTotal:10}}});}
-  if(url.endsWith('/fornecedores/1/prestacoes'))return reply({success:true,mapeado:true,dados:[{id:182,titulo:'Pequena',saldo:'5.00'},{id:183,titulo:'Aberta',saldo:'50.00'}]});
-  if(url.endsWith('/encaminhamentos/fornecedores'))return reply({success:true,escritaHabilitada:true,dados:[{id:1,nome:'Fornecedor A'}]});
+  if(init.method==='POST'){const p=JSON.parse(init.body);writes.push(p);return reply({success:true,dados:{codigo:2433,requisicaoId:p.requisicaoId,quantidade:1,valorTotal:10,fornecedorPostgres:{id:Number(p.fornecedorPostgresId)},prestacaoVinculada:{id:p.prestacaoId,valorTotal:10}}});}
+  if(url.endsWith('/fornecedores-postgres/1/prestacoes'))return reply({success:true,mapeado:true,dados:[{id:182,titulo:'Pequena',saldo:'5.00'},{id:183,titulo:'Aberta',saldo:'50.00'}]});
+  if(url.endsWith('/encaminhamentos/fornecedores-postgres'))return reply({success:true,escritaHabilitada:true,dados:[{id:1,nome:'Fornecedor A'}]});
   if(url.includes('/encaminhamentos'))return reply({success:true,escritaHabilitada:true,dados:[],nextCursor:null});
   if(url.includes('/cheques?pago=N'))return reply({success:true,dados:[available],total:1});
   throw Error('URL inesperada '+url);
@@ -77,5 +77,5 @@ test('encaminhamento exige escolha explícita, bloqueia excedente e confirma pre
  choose('#draft-prestacao','182');assert.equal(d.querySelector('#draft-save').disabled,true);
  choose('#draft-prestacao','183');assert.equal(d.querySelector('#draft-save').disabled,false);
  d.querySelector('#draft-save').click();await waitFor(()=>writes.length===1&&!d.querySelector('#draft-dialog').open);
- assert.equal(writes[0].prestacaoId,183);assert.equal(writes[0].saldoEsperado,'50.00');assert.equal(writes[0].confirmarSemPrestacao,undefined);
+ assert.equal(writes[0].fornecedorPostgresId,'1');assert.equal(writes[0].prestacaoId,183);assert.equal(writes[0].saldoEsperado,'50.00');assert.equal(writes[0].confirmarSemPrestacao,undefined);
 });
