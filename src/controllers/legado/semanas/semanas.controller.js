@@ -84,6 +84,14 @@ async function criarProximaSemana(req, res) {
   }
 }
 
+async function preverProximaSemanaV2(req,res) {
+  try {
+    return res.status(200).json({success:true,data:await semanasService.preverProximaSemanaV2()});
+  } catch(error) {
+    return responderErro(res,error,'Erro ao consultar próxima semana v2.');
+  }
+}
+
 async function criarProximaSemanaV2(req,res) {
   try {
     const data=await semanasService.criarProximaSemanaV2(req.body);
@@ -176,6 +184,7 @@ module.exports = {
   criarSemana,
   criarProximaSemana,
   criarProximaSemanaV2,
+  preverProximaSemanaV2,
   atualizarSemana,
   enviarWhatsappSemanaLote,
   excluirSemana
