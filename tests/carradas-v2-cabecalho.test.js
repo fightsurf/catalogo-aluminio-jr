@@ -58,6 +58,8 @@ test('cabeçalho v2 reserva códigos, preserva origem, repete UUID e não cria o
   assert.ok(semanaCriada.codigos[0]>Math.max(...semanaRevertida.codigos));
   assert.equal((await query('SELECT count(*)::int AS n FROM public.semana_carradas')).rows[0].n,7);
   assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.carradas_v2')).rows[0].n,7);
+  assert.deepEqual(await service.testarCicloSemana(),{semana:true,carradas:7,vinculos:7,reversao:true,semPersistencia:true});
+  assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.carradas_v2')).rows[0].n,7);
   assert.deepEqual(await service.criarSemana(semana),{id:semanaCriada.id,codigos:semanaCriada.codigos,reutilizada:true});
   await assert.rejects(()=>service.criarSemana({...semana,descricao:'Conflito'}),/dados diferentes/);
   await assert.rejects(()=>service.criarSemana({...semana,requisicaoId:randomUUID()}),/Intervalo já cadastrado/);
