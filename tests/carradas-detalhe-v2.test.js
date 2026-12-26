@@ -78,6 +78,12 @@ test('detalhe, referências e navegação da carrada V2', async t => {
       ['10', '0010', 10, 100], ['0042', '0042', 142, 45]
     ]);
     assert.equal((await listarReferenciasDaCarrada(21)).length, 0);
+    const interno = await buscarDetalheCarrada(20, undefined, { comReferenciasFinanceiras: true });
+    assert.deepEqual(interno.referenciasFinanceiras, referencias);
+    const { referenciasFinanceiras, ...publico } = interno;
+    assert.deepEqual(JSON.parse(JSON.stringify(publico)), JSON.parse(JSON.stringify(await buscarDetalheCarrada(20))));
+    assert.deepEqual((await buscarDetalheCarrada(21, undefined, { comReferenciasFinanceiras: true })).referenciasFinanceiras, []);
+    assert.equal(await buscarDetalheCarrada(999, undefined, { comReferenciasFinanceiras: true }), null);
   });
 
   await t.test('ignora o próprio dia e desempata por código, independentemente do horário', async () => {

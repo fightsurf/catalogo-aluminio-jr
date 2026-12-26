@@ -573,7 +573,7 @@ async function listarReferenciasDaCarrada(codigo, tx = database) {
   }));
 }
 
-async function buscarPedidosDaCarrada(codigoCarrada, tx, vinculo) {
+async function buscarPedidosDaCarrada(codigoCarrada, tx, vinculo, comReferenciasFinanceiras = false) {
   const codigo = normalizarInteiro(codigoCarrada, 'codigoCarrada');
 
   const sql = `
@@ -594,6 +594,7 @@ async function buscarPedidosDaCarrada(codigoCarrada, tx, vinculo) {
       S.CAMPO01 AS DATA_EXPEDICAO,
       S.TOTAL,
       S.FAVORECIDO,
+      ${comReferenciasFinanceiras ? 'S.NUMERO AS NUMERO_FINANCEIRO, S.VENDEDOR AS VENDEDOR_FINANCEIRO,' : ''}
       TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME,
       TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
       TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE_PRINCIPAL,
@@ -613,6 +614,13 @@ async function buscarPedidosDaCarrada(codigoCarrada, tx, vinculo) {
 
   return rows.map((row) => ({
     chaveItens: row.chave_itens,
+    ...(comReferenciasFinanceiras ? { referenciaFinanceira: {
+      chavePedidoV2: vinculo.opcoes.carradasV2 ? row.chave_itens : null,
+      empresa: row.empresa, saida: row.saida, pdv: row.pdv,
+      numero: limparTexto(row.numero_financeiro), numeroCarrada: limparTexto(row.numero),
+      data: row.data, total: Number(row.total ?? 0), favorecido: row.favorecido,
+      vendedor: row.vendedor_financeiro, dataExpedicao: limparTexto(row.data_expedicao)
+    } } : {}),
     codigo: row.codigo ?? null,
     numero: limparTexto(row.numero),
     qtdeVolume: row.qtde_volume ?? 0,
@@ -675,17 +683,24 @@ async function buscarItensDosPedidos(pedidos, tx, vinculo) {
   return porPedido;
 }
 
-async function buscarDetalheCarrada(codigo, tx = database) {
-  const carrada = await buscarCarrada(codigo, tx);
-
-  if (!carrada) {
-    return null;
-  }
-
+async function buscarDetalheCarrada(codigo, tx = database, { comReferenciasFinanceiras = false } = {}) {
   const vinculo = vinculoDaCarrada(tx);
-  const pedidos = await buscarPedidosDaCarrada(codigo, tx, vinculo);
+  let carrada, pedidos;
+  if (comReferenciasFinanceiras && tx === database) {
+    // Somente a leitura interna da matriz usa conexões independentes em
+    // paralelo. O contrato público e transações explícitas mantêm sua ordem.
+    [carrada, pedidos] = await Promise.all([
+      buscarCarrada(codigo, tx),
+      buscarPedidosDaCarrada(codigo, tx, vinculo, true)
+    ]);
+  } else {
+    carrada = await buscarCarrada(codigo, tx);
+    if (carrada) pedidos = await buscarPedidosDaCarrada(codigo, tx, vinculo, comReferenciasFinanceiras);
+  }
+  if (!carrada) return null;
+
   const itensPorPedido = await buscarItensDosPedidos(pedidos, tx, vinculo);
-  const pedidosComItens = pedidos.map(({ chaveItens, ...pedido }) => ({
+  const pedidosComItens = pedidos.map(({ chaveItens, referenciaFinanceira, ...pedido }) => ({
     ...pedido,
     itens: (itensPorPedido.get(chaveItens) || []).map(item => ({ ...item }))
   }));
@@ -693,7 +708,8 @@ async function buscarDetalheCarrada(codigo, tx = database) {
   return {
     ...carrada,
     totalPedidos: pedidosComItens.length,
-    pedidos: pedidosComItens
+    pedidos: pedidosComItens,
+    ...(comReferenciasFinanceiras ? { referenciasFinanceiras: pedidos.map(p => p.referenciaFinanceira) } : {})
   };
 }
 

@@ -1000,12 +1000,12 @@ function chaveFinanceiraMatriz(pedido, numero = pedido?.numero) {
   return JSON.stringify([empresa, saida, pdv, limparTexto(numero)]);
 }
 
-async function buscarPagamentosMatriz(codigoCarrada, pedidos) {
+async function buscarPagamentosMatriz(referencias, pedidos) {
   if (!pedidos.length) return new Map();
 
   const financeiro = require('../postgres-leitura/pagamentos.service');
   const creditos = require('../clientes-creditos/clientes-creditos.service');
-  const referencias = await require('../postgres-leitura/carradas.service').listarReferenciasDaCarrada(codigoCarrada);
+  if (!Array.isArray(referencias)) throw criarErro('Referências financeiras indisponíveis. Atualize a tela.', 503);
   const saldos = await creditos.aplicarBaixasEmPedidos(await financeiro.enriquecerPedidosComResumo(referencias));
   const porChave = new Map();
 
@@ -1047,9 +1047,16 @@ async function buscarPagamentosMatriz(codigoCarrada, pedidos) {
 async function buscarMatriz(codigoCarradaParam) {
   const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
   const reader = require('../postgres-leitura/carradas.service');
+  const inicio = Date.now();
+  const tempos = {};
+  async function medir(nome, fn) {
+    const t = Date.now();
+    try { return await fn(); }
+    finally { tempos[nome] = Date.now() - t; }
+  }
   const [, carradaBase] = await Promise.all([
-    garantirTabelasModulo(),
-    reader.buscarDetalheCarrada(codigoCarrada)
+    medir('estrutura', () => garantirTabelasModulo()),
+    medir('pedidosItens', () => reader.buscarDetalheCarrada(codigoCarrada, undefined, { comReferenciasFinanceiras: true }))
   ]);
 
   if (!carradaBase) {
@@ -1062,12 +1069,12 @@ async function buscarMatriz(codigoCarradaParam) {
   // A fase PEDIDO_PRONTO e o status final já serão calculados aqui, evitando
   // o enriquecimento redundante de resumo de produção/bloqueio de vendas.
   const [booleanRowsMap, etiquetasMap, localEntregaMap, versoesVolumes, pagamentoMap, carradasComNomes] = await Promise.all([
-    buscarBooleanRowsDosPedidos(pedidosBase),
-    buscarEtiquetasRowsDosPedidos(pedidosBase),
-    buscarLocalEntregaRowsDosPedidos(pedidosBase),
-    volumesHabilitados ? require('./volumes-v2.service').buscarVersoesDaCarrada(pool,codigoCarrada) : [],
-    buscarPagamentosMatriz(codigoCarrada, pedidosBase),
-    require('../produtos-nomes-resumo.service').aplicarNomesPostgresEmCarradas([carradaBase])
+    medir('fases', () => buscarBooleanRowsDosPedidos(pedidosBase)),
+    medir('etiquetas', () => buscarEtiquetasRowsDosPedidos(pedidosBase)),
+    medir('entregas', () => buscarLocalEntregaRowsDosPedidos(pedidosBase)),
+    volumesHabilitados ? medir('volumes', () => require('./volumes-v2.service').buscarVersoesDaCarrada(pool,codigoCarrada)) : [],
+    medir('financeiro', () => buscarPagamentosMatriz(carradaBase.referenciasFinanceiras, pedidosBase)),
+    medir('nomes', () => require('../produtos-nomes-resumo.service').aplicarNomesPostgresEmCarradas([carradaBase]))
   ]);
   const carrada = carradasComNomes[0];
   const pedidos = Array.isArray(carrada.pedidos) ? carrada.pedidos : [];
@@ -1183,7 +1190,11 @@ async function buscarMatriz(codigoCarradaParam) {
   const concluida = semicompleta && linhas.every((linha) => Boolean(linha?.fases?.LIGACAO_POS_VENDA?.concluido));
   const statusLinha = concluida ? 'completa' : (semicompleta ? 'semicompleta' : 'incompleta');
 
-  await carradasStatusResumoService.salvarStatusLinha(codigoCarrada, statusLinha);
+  await medir('status', () => carradasStatusResumoService.salvarStatusLinha(codigoCarrada, statusLinha));
+  const totalMs = Date.now() - inicio;
+  if (totalMs >= 500) {
+    console.info('[carradas-progresso-matriz]', JSON.stringify({ codigo: codigoCarrada, pedidos: linhas.length, totalMs, ...tempos }));
+  }
 
   return {
     carrada: {

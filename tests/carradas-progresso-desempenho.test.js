@@ -29,8 +29,12 @@ function ambiente({pedidos = base, erro = false} = {}) {
     '../carradas/carradas.service': { buscarResumoCarrada: async () => assert.fail('não deve montar resumo redundante') },
     '../pagamentos/pagamentos.service': { buscarPedidoComPagamentos: async () => assert.fail('não deve consultar por pedido') },
     '../postgres-leitura/carradas.service': {
-      buscarDetalheCarrada: async () => ({ codigo: 20, data: '2026-12-24', descricao: 'Teste', pedidos }),
-      listarReferenciasDaCarrada: async () => { calls.referencias++; return refs.filter(r => pedidos.some(p => p.saida === r.saida)).reverse(); }
+      buscarDetalheCarrada: async (_, tx, opcoes) => {
+        assert.equal(opcoes.comReferenciasFinanceiras, true);
+        return { codigo: 20, data: '2026-12-24', descricao: 'Teste', pedidos,
+          referenciasFinanceiras: refs.filter(r => pedidos.some(p => p.saida === r.saida)).reverse() };
+      },
+      listarReferenciasDaCarrada: async () => { calls.referencias++; assert.fail('não deve repetir a consulta dos pedidos'); }
     },
     '../postgres-leitura/pagamentos.service': {
       enriquecerPedidosComResumo: async lista => {
@@ -55,7 +59,7 @@ function ambiente({pedidos = base, erro = false} = {}) {
 test('matriz consulta pagamentos e baixas uma única vez, mesmo para números comerciais repetidos', async () => {
   const {service, calls} = ambiente();
   const m = await service.buscarMatriz(20);
-  assert.deepEqual(calls, { referencias: 1, pagamentos: 1, baixas: 1, status: 1, nomes: 1 });
+  assert.deepEqual(calls, { referencias: 0, pagamentos: 1, baixas: 1, status: 1, nomes: 1 });
   assert.equal(m.carrada.totalSaldoReceber, 50);
   assert.equal(m.carrada.totalItens, 10);
   assert.equal(m.carrada.totalValorPedidos, 400);
