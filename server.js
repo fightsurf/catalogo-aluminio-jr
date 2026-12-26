@@ -691,6 +691,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(resultado => console.log('[pedidos-v2-ciclo-carradas]', JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloMutacoes({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]},271974))
         .then(resultado => console.log('[pedidos-v2-mutacoes]', JSON.stringify(resultado)))
+        .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloInsercaoIdempotente({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]}))
+        .then(resultado => console.log('[pedidos-v2-insercao-idempotente]', JSON.stringify(resultado)))
         .catch(err => console.error('[pedidos-v2-ciclo-carradas/mutacoes] falhou', err.code || 'ERRO', err.message));
       // Teste PostgreSQL independente da ponte Firebird; todas as gravações são revertidas.
       require('./src/services/pedidos/pagamentos-v2-escrita.service').prepararSequencia()
