@@ -45,10 +45,10 @@ async function registrarDividaAvulsa(req, res) {
 async function registrarPagamentoCliente(req, res) {
   try {
     const data = await clientesCreditosService.registrarPagamentoCliente(req.params.favorecido, req.body || {});
-    return res.status(201).json({ success: true, data });
+    return res.status(data.reutilizada?200:201).json({ success: true, data });
   } catch (error) {
     console.error('Erro ao registrar pagamento de crédito do cliente:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao registrar pagamento de crédito do cliente.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao registrar pagamento de crédito do cliente.', error: error.message,gravacaoNaoEfetuada:error.pagamentoNaoGravado===true });
   }
 }
 
@@ -62,7 +62,7 @@ async function atualizarLancamento(req, res) {
     return res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Erro ao atualizar lançamento do extrato do cliente:', error);
-    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao atualizar lançamento do extrato do cliente.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao atualizar lançamento do extrato do cliente.', error: error.message,gravacaoNaoEfetuada:error.pagamentoNaoGravado===true });
   }
 }
 
