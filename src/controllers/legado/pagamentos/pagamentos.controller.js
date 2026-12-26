@@ -99,9 +99,9 @@ async function baixarPedidoParaCredito(req, res) {
   try {
     const data = await pagamentosService.baixarPedidoParaCredito(req.body);
     await atualizarStatusCarradaSemQuebrar(data, req.body || {});
-    return res.status(201).json({ success: true, data });
+    return res.status(data?.reutilizada?200:201).json({ success: true, data });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao realizar baixa para crédito.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao realizar baixa para crédito.', error: error.message, codigoErro:error.code, pagamentoNaoGravado:error.pagamentoNaoGravado===true });
   }
 }
 
