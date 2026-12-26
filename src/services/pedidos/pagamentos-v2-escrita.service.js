@@ -1,5 +1,8 @@
 'use strict';
 const pool=require('../../../db/connection');
+const crypto=require('node:crypto');
+const OPERACOES='erp_operacional.pagamentos_v2_operacoes';
+const ORIGEM='fbw_9d6c6c740c584d28';
 function validar(p){
  const numero=Number(p.numero_pedido),valor=Number(p.valor),condicao=String(p.condicao||'').trim().toUpperCase();
  if(!Number.isSafeInteger(numero)||numero===0||numero<-2147483648||numero>2147483647||!Number.isFinite(valor)||valor<=0||!Number.isSafeInteger(Math.round(valor*100))||Math.abs(valor*100-Math.round(valor*100))>0.000001||!['C','V'].includes(condicao))throw new Error('Dados de pagamento inválidos.');
@@ -31,6 +34,12 @@ async function prepararSequencia(){
    if(!Number.isSafeInteger(limite)||limite>=2147483647)throw new Error('Limite de códigos de pagamentos inválido ou esgotado.');
    await c.query('CREATE SEQUENCE erp_operacional.pagamentos_v2_codigo_seq AS integer START WITH '+(limite+1)+' NO CYCLE');
   }
+  const coluna=await c.query("SELECT 1 FROM information_schema.columns WHERE table_schema='erp_operacional' AND table_name='pagamentos_v2' AND column_name='versao_operacao'");
+  if(!coluna.rowCount)await c.query('ALTER TABLE erp_operacional.pagamentos_v2 ADD COLUMN IF NOT EXISTS versao_operacao uuid');
+  await c.query(`CREATE TABLE IF NOT EXISTS ${OPERACOES} (
+    requisicao_id uuid PRIMARY KEY, hash text NOT NULL, acao text NOT NULL CHECK (acao IN ('incluir','editar','excluir','distribuir','baixa_credito')),
+    codigo integer, numero_pedido integer, recibo jsonb NOT NULL, criado_em timestamptz NOT NULL DEFAULT NOW()
+  )`);
   await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
@@ -62,21 +71,179 @@ async function alterarNaTransacao(c,codigo,payload,{excluir=false}={}){
  return resultado.rows[0];
 }
 async function transacao(operacao,{testeReversao=false}={}){
- const c=await pool.connect();
+ const c=await pool.connect();let erroConexao;
  try{
   await c.query('BEGIN');
   await c.query("SET LOCAL lock_timeout = '5s'");
   await c.query('SELECT pg_advisory_xact_lock(78219406)');
+  await c.query("SET LOCAL statement_timeout = '30s'");
   const pagamento=await operacao(c);
   await c.query(testeReversao?'ROLLBACK':'COMMIT');
   return {testeReversao,pagamento};
- }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+ }catch(e){
+  try{await c.query('ROLLBACK');}catch(rollbackError){e.pagamentoNaoGravado=false;erroConexao=rollbackError;throw e;}
+  throw e;
+ }finally{c.release(erroConexao);}
 }
 async function inserir(payload,opcoes={}){
  return transacao(c=>inserirNaTransacao(c,payload),opcoes);
 }
 async function alterar(codigo,payload,{excluir=false,testeReversao=false}={}){
  return transacao(c=>alterarNaTransacao(c,codigo,payload,{excluir}),{testeReversao});
+}
+// API nativa: a chave técnica é empresa/saída/PDV, não o número comercial.
+// O diário de operações conserva o recibo mesmo após excluir um pagamento.
+function erroDireto(mensagem,status=400,code='REQUISICAO_NAO_GRAVADA'){
+ return Object.assign(new Error(mensagem),{status,statusCode:status,code,pagamentoNaoGravado:code==='REQUISICAO_NAO_GRAVADA'});
+}
+function inteiroExato(v,campo,{positivo=false}={}){
+ if(!['number','string'].includes(typeof v)||String(v).trim()===''||!/^[-]?\d+$/.test(String(v)))throw erroDireto('Campo inválido: '+campo);
+ const n=Number(v);
+ if(!Number.isSafeInteger(n)||n<-2147483648||n>2147483647||(positivo&&n<=0))throw erroDireto('Campo inválido: '+campo);
+ return n;
+}
+function centavosExatos(v){
+ if(!['number','string'].includes(typeof v))throw erroDireto('Valor inválido.');
+ const texto=String(v).trim().replace(',','.');
+ if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(texto))throw erroDireto('Valor inválido: informe reais e até dois centavos, sem separador de milhar.');
+ const [reais,cent='']=texto.split('.'),n=Number(reais)*100+Number(cent.padEnd(2,'0'));
+ if(!Number.isSafeInteger(n)||n<=0)throw erroDireto('Valor inválido.');
+ return n;
+}
+function centavosBanco(v){
+ const n=Number(v);
+ if(v==null||!Number.isFinite(n)||!Number.isSafeInteger(Math.round(n*100))||Math.abs(n*100-Math.round(n*100))>0.0001)throw erroDireto('Valor histórico requer revisão.',409);
+ return Math.round(n*100);
+}
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function normalizarDireto(acao,codigo,p){
+ if(!p||typeof p!=='object'||Array.isArray(p)||!['incluir','editar','excluir'].includes(acao))throw erroDireto('Operação inválida.');
+ const aceitos=new Set(['empresa','saida','pdv','condicao','valor','dataPgto','observacao','requisicaoId','versaoOperacao','autorizarExcedente','prestacaoId','prestacao_id','adicionarPrestacao','adicionar_prestacao']);
+ if(Object.keys(p).some(k=>!aceitos.has(k)))throw erroDireto('Campos não integrados para pagamento direto.');
+ if(p.prestacaoId!=null||p.prestacao_id!=null||p.adicionarPrestacao||p.adicionar_prestacao)throw erroDireto('Vínculo com prestação ainda não integrado.',409);
+ if(!uuid.test(p.requisicaoId||''))throw erroDireto('Identificador de requisição UUID obrigatório.');
+ const empresa=inteiroExato(p.empresa??-1,'empresa'),saida=inteiroExato(p.saida,'saída',{positivo:true}),pdv=inteiroExato(p.pdv??0,'PDV');
+ const d={acao,empresa,saida,pdv,codigo:acao==='incluir'?null:inteiroExato(codigo,'código',{positivo:true})};
+ if(acao!=='incluir'){
+  if(!uuid.test(p.versaoOperacao||''))throw erroDireto('Releia o pagamento antes de alterar: versão obrigatória.',409);
+  d.versaoOperacao=p.versaoOperacao.toLowerCase();
+ }
+ if(acao!=='excluir'){
+  if(p.condicao!=='V')throw erroDireto('Somente pagamento direto à vista está integrado nesta etapa.',409);
+  const data=String(p.dataPgto??'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isFinite(Date.parse(data+'T00:00:00Z'))||new Date(data+'T00:00:00Z').toISOString().slice(0,10)!==data)throw erroDireto('Data de pagamento inválida.');
+  const obs=String(p.observacao??'');
+  if(obs.length>4000)throw erroDireto('Observação muito extensa.');
+  Object.assign(d,{condicao:'V',centavos:centavosExatos(p.valor),dataPgto:data,observacao:obs,autorizarExcedente:p.autorizarExcedente===true});
+ }
+ const hash=crypto.createHash('sha256').update(JSON.stringify(['pagamento-direto-v1',d])).digest('hex');
+ return {d,id:p.requisicaoId.toLowerCase(),hash};
+}
+async function resolverPedido(c,d){
+ const ref=await c.query(`SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE empresa_origem=$1 AND saida_origem=$2 AND pdv_origem=$3
+ UNION ALL SELECT h.numero_pedido FROM erp_operacional.pedidos_v2 h WHERE $1=-1 AND $3=0 AND h.saida_compat=$2 AND NOT EXISTS(SELECT 1 FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=h.numero_pedido)`,[d.empresa,d.saida,d.pdv]);
+ if(ref.rowCount!==1)throw erroDireto('Pedido inexistente ou referência ambígua. Não é possível gravar.',409);
+ const r=await c.query('SELECT numero_pedido,numero,favorecido,total,situacao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1 FOR UPDATE',[ref.rows[0].numero_pedido]);
+ if(r.rowCount!==1||r.rows[0].situacao!=='N'||!Number.isSafeInteger(r.rows[0].favorecido)||r.rows[0].favorecido<=0)throw erroDireto('Pedido cancelado, inválido ou em situação não integrada.',409);
+ const h=r.rows[0],m=await c.query('SELECT count(*)::int AS n FROM erp_operacional.mapa_numero_pedido WHERE numero_pedido=$1',[h.numero_pedido]);
+ if(m.rows[0].n>1)throw erroDireto('Pedido com múltiplas referências históricas.',409);
+ return h;
+}
+const assinatura=lista=>lista.map(p=>JSON.stringify([Number(p.codigo),centavosBanco(p.valor),String(p.pago??'').trim(),String(p.condicao??'').trim()])).sort().join('|');
+async function detalheNaTransacao(c,d,numeroPedido=d.numeroPedido){
+ const preparar=require('../legado/postgres-leitura/query').prepare;
+ const tx={query:async(sql,params)=>{const x=preparar(sql,params,ORIGEM,{v2:true,vendedores:true});return (await c.query(x.text,x.values)).rows;}};
+ const detalhe=await require('../legado/postgres-leitura/pagamentos.service').buscarDetalhePedidoComPagamentos(d,tx);
+ if(detalhe&&numeroPedido!=null){
+  const carradas=await c.query('SELECT DISTINCT codigo_carrada FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1',[numeroPedido]);
+  if(carradas.rowCount===1)detalhe.pedido.carradaAtual={codigo:carradas.rows[0].codigo_carrada};
+ }
+ return detalhe;
+}
+async function conferirSaldo(c,d,h,{permitirBaixa=false}={}){
+ const ativos=await c.query(`SELECT p.*,a.revisao_cliente FROM erp_operacional.pagamentos_v2 p
+ LEFT JOIN erp_operacional.auditoria_vinculos_financeiros_v2 a ON a.codigo=p.codigo WHERE p.numero_pedido=$1 ORDER BY p.codigo`,[h.numero_pedido]);
+ if(ativos.rows.some(p=>p.cliente_id!==h.favorecido||p.classificacao==='revisar'||(p.revisao_cliente&&p.revisao_cliente!=='cliente_coincidente')))throw erroDireto('Pedido possui divergência financeira em revisão.',409);
+ const detalhe=await detalheNaTransacao(c,d,h.numero_pedido);
+ if(!detalhe?.pedido||Number(detalhe.pedido.favorecido)!==h.favorecido||centavosBanco(detalhe.pedido.total)!==centavosBanco(h.total)||assinatura(detalhe.pagamentos)!==assinatura(ativos.rows)||new Set(detalhe.pagamentos.map(p=>p.codigo)).size!==detalhe.pagamentos.length)throw erroDireto('Saldo projetado diverge do financeiro PostgreSQL. Consulte antes de gravar.',409);
+ const baixa=await c.query(`SELECT 1 FROM public.cliente_credito_lancamentos WHERE tipo='BAIXA_PARA_CREDITO' AND cancelado_em IS NULL AND origem_empresa=$1 AND origem_saida=$2 AND origem_pdv=$3 LIMIT 1`,[d.empresa,d.saida,d.pdv]);
+ if(baixa.rowCount&&!permitirBaixa)throw erroDireto('Pedido baixado para crédito. Integração financeira pendente.',409);
+ const total=centavosBanco(h.total),lancado=ativos.rows.reduce((n,p)=>n+centavosBanco(p.valor),0);
+ if(!Number.isSafeInteger(lancado)||!Number.isSafeInteger(total-lancado))throw erroDireto('Saldo fora do limite seguro.',409);
+ return {total,lancado,ativos:ativos.rows,detalhe};
+}
+async function guardarRecibo(c,id,hash,recibo){
+ await c.query('INSERT INTO '+OPERACOES+'(requisicao_id,hash,acao,codigo,numero_pedido,recibo) VALUES($1::uuid,$2,$3,$4,$5,$6::jsonb)',[id,hash,recibo.acao,recibo.codigo,recibo.numeroPedido,JSON.stringify(recibo)]);
+}
+async function operarDiretoNaTransacao(c,acao,codigo,payload){
+ const {d,id,hash}=normalizarDireto(acao,codigo,payload);
+ const anterior=await c.query('SELECT hash,recibo FROM '+OPERACOES+' WHERE requisicao_id=$1::uuid',[id]);
+ if(anterior.rowCount){
+  if(anterior.rows[0].hash!==hash)throw erroDireto('Identificador de requisição já utilizado com outros dados.',409,'REQUISICAO_CONFLITANTE');
+  const recibo=anterior.rows[0].recibo;
+  return {recibo,reutilizada:true,detalhe:await detalheNaTransacao(c,recibo)};
+ }
+ // Serializa com os demais fluxos financeiros e mutações do pedido.
+ await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+ const h=await resolverPedido(c,d);
+ const saldo=await conferirSaldo(c,d,h);
+ const operacao={numero_pedido:h.numero_pedido,valor:d.centavos==null?undefined:(d.centavos/100).toFixed(2),condicao:'V',dataPgto:d.dataPgto,observacao:d.observacao};
+ let existente=null;
+ if(acao!=='incluir'){
+  existente=saldo.ativos.find(p=>p.codigo===d.codigo);
+  if(!existente||existente.versao_operacao!==d.versaoOperacao)throw erroDireto('Pagamento histórico, inexistente ou versão desatualizada; releia o pedido.',409);
+ }
+ const proximo=saldo.lancado-(existente?centavosBanco(existente.valor):0)+(d.centavos??0);
+ // O sistema histórico permitia excedente com aviso. Agora exige confirmação
+ // explícita somente quando a operação aumenta o saldo credor.
+ if(acao!=='excluir'&&proximo>saldo.total&&proximo>saldo.lancado&&!d.autorizarExcedente)throw erroDireto('Valor supera o saldo do pedido. Confirme o excedente antes de gravar.',409);
+ let pagamento;
+ try{
+  if(acao==='incluir'){
+   pagamento=await inserirNaTransacao(c,operacao);
+   await c.query('UPDATE erp_operacional.pagamentos_v2 SET versao_operacao=$2::uuid WHERE codigo=$1',[pagamento.codigo,crypto.randomUUID()]);
+  }else{
+   pagamento=await alterarNaTransacao(c,d.codigo,operacao,{excluir:acao==='excluir'});
+   if(acao==='editar')await c.query('UPDATE erp_operacional.pagamentos_v2 SET versao_operacao=$2::uuid WHERE codigo=$1',[pagamento.codigo,crypto.randomUUID()]);
+  }
+ }catch(e){if(!e.code&&/Pagamento histórico ou vinculado|Alteração de cheque|fora do fluxo/.test(e.message))throw erroDireto(e.message,409);throw e;}
+ const confirmado=await conferirSaldo(c,d,h);
+ if(confirmado.lancado!==proximo)throw new Error('Saldo após operação não corresponde ao valor esperado.');
+ const recibo={requisicaoId:id,acao,codigo:pagamento.codigo,numeroPedido:h.numero_pedido,empresa:d.empresa,saida:d.saida,pdv:d.pdv};
+ await guardarRecibo(c,id,hash,recibo);
+ return {recibo,reutilizada:false,detalhe:confirmado.detalhe};
+}
+async function operarDireto(acao,codigo,payload,opcoes={}){
+ const r=await transacao(c=>operarDiretoNaTransacao(c,acao,codigo,payload),opcoes);
+ return r.pagamento;
+}
+async function testarFluxoDireto(ref){
+ const assert=require('node:assert/strict');
+ const base={...ref,condicao:'V',valor:'10,00',dataPgto:'2026-12-25',observacao:'TESTE_REVERSAO_DIRETO',requisicaoId:crypto.randomUUID()};
+ const r=await transacao(async c=>{
+  const a=await operarDiretoNaTransacao(c,'incluir',null,base);
+  const b=await operarDiretoNaTransacao(c,'incluir',null,base);
+  assert.equal(b.reutilizada,true);assert.deepEqual(b.recibo,a.recibo);
+  await assert.rejects(()=>operarDiretoNaTransacao(c,'incluir',null,{...base,valor:'11,00'}),/já utilizado/);
+  const linha=a.detalhe.pagamentos.find(p=>p.codigo===a.recibo.codigo);
+  assert.ok(uuid.test(linha.versaoOperacao));
+  const novo={...base,valor:'12,35',versaoOperacao:linha.versaoOperacao,requisicaoId:crypto.randomUUID()};
+  const editado=await operarDiretoNaTransacao(c,'editar',a.recibo.codigo,novo);
+  const reeditado=await operarDiretoNaTransacao(c,'editar',a.recibo.codigo,novo);
+  assert.equal(reeditado.reutilizada,true);
+  const linhaEditada=editado.detalhe.pagamentos.find(p=>p.codigo===a.recibo.codigo);
+  assert.equal(linhaEditada.valor,12.35);assert.notEqual(linhaEditada.versaoOperacao,linha.versaoOperacao);
+  await assert.rejects(()=>operarDiretoNaTransacao(c,'editar',a.recibo.codigo,{...novo,requisicaoId:crypto.randomUUID()}),/versão desatualizada/);
+  const del={...ref,versaoOperacao:linhaEditada.versaoOperacao,requisicaoId:crypto.randomUUID()};
+  const excluido=await operarDiretoNaTransacao(c,'excluir',a.recibo.codigo,del);
+  assert.equal(excluido.detalhe.pagamentos.some(p=>p.codigo===a.recibo.codigo),false);
+  const repetido=await operarDiretoNaTransacao(c,'excluir',a.recibo.codigo,del);
+  assert.equal(repetido.reutilizada,true);assert.deepEqual(repetido.recibo,excluido.recibo);
+  return {codigo:a.recibo.codigo,ids:[base.requisicaoId,novo.requisicaoId,del.requisicaoId],inclusaoIdempotente:true,edicaoIdempotente:true,exclusaoIdempotente:true,versaoProtegida:true,conflitoBloqueado:true,saldoValidado:true};
+ },{testeReversao:true});
+ const x=await pool.query('SELECT (SELECT count(*) FROM erp_operacional.pagamentos_v2 WHERE codigo=$1) pagamentos,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=ANY($2::uuid[])) operacoes',[r.pagamento.codigo,r.pagamento.ids]);
+ assert.ok(Object.values(x.rows[0]).every(n=>Number(n)===0));
+ return {...r.pagamento,semPersistencia:true};
 }
 async function testarCiclo(numeroPedido){
  const assert=require('node:assert/strict');
@@ -113,4 +280,4 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto};
