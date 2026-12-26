@@ -195,7 +195,8 @@ function tableProjection(name, schema, edits = {}) {
   });
   if(name==='GEORGE_VENDAS_PGTO')columns.push('NULL::text AS versao_operacao');
   const join = name === 'ITENS' && edits.itens ? ' LEFT JOIN erp_operacional.item_edicoes e ON e.item = src."ITEM"' : name === 'PRODUTOSPRECO' && edits.precos ? ' LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco = src."PRODUTOPRECO"' : '';
-  return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM ${quote(schema)}.${quote(name)} src${join})`;
+  const extra=edits.v2&&edits.cheques?(name==='GEORGE_CHEQUES_ENCAMINHA'?' UNION ALL SELECT codigo,data,descricao,favorecido FROM erp_operacional.cheques_encaminhamentos_v2':name==='GEORGE_CHEQUES_ESCOLHA'?' UNION ALL SELECT codigo,carrada_pedidos_pgto_cod,cheque_encaminha_cod FROM erp_operacional.cheques_encaminhamentos_itens_v2':''):'';
+  return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM ${quote(schema)}.${quote(name)} src${join}${extra})`;
 }
 
 function prepare(sql, params, schema, edits = {}) {
@@ -238,8 +239,8 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       await client.query("SET LOCAL TIME ZONE 'America/Fortaleza'");
       const schema = await metadata(client, inspected.tables);
       let edits = {};
-      if (inspected.tables.some(name => ['GEORGE_VENDAS_PGTO','FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS'].includes(name))) {
-        const result = await client.query("SELECT to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
+      if (inspected.tables.some(name => ['GEORGE_VENDAS_PGTO','FAVORECIDOS','ITENS','PRODUTOSPRECO','GEORGE_CARRADA','GEORGE_CARRADA_PEDIDOS','SAIDAS','SAIDASITENS','GEORGE_CHEQUES_ESCOLHA','GEORGE_CHEQUES_ENCAMINHA'].includes(name))) {
+        const result = await client.query("SELECT (to_regclass('erp_operacional.cheques_encaminhamentos_v2') IS NOT NULL AND to_regclass('erp_operacional.cheques_encaminhamentos_itens_v2') IS NOT NULL) AS cheques, to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
         edits.v2 = process.env.PEDIDOS_V2_PROJECAO === '1';
       }
@@ -264,3 +265,4 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
 }
 
 module.exports = { ...createExecutor(), createExecutor, prepare, inspect, unavailable, CONTRACT_HASH };
+
