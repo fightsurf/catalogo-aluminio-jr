@@ -232,7 +232,28 @@ async function listarCarradasComResumoProducao(opcoes = {}) {
     params.push(dataLimite);
   }
 
-  const sql = `
+  const where = filtros.length ? `WHERE ${filtros.join(' AND ')}` : '';
+  const resumoCarradasV2 = database.projecaoV2Ativa?.() === true;
+  // A chave (numero_pedido, sequencia) permite somar só os itens do pedido
+  // ativo na carrada selecionada, sem agrupar todo o histórico de vendas.
+  const sql = resumoCarradasV2 ? `
+    SELECT GC.CODIGO, GC.DATA, GC.MOTORISTA, GC.ANALISADO,
+      CASE WHEN GCP.HISTORICO THEN GCP.NUMERO ELSE S.NUMERO END AS NUMERO,
+      S.EMPRESA, S.PDV, S.SAIDA AS SAIDA_ATIVA, S.TOTAL, T.QUANTIDADE_ITENS
+    FROM GEORGE_CARRADA GC
+    LEFT JOIN GEORGE_CARRADA_PEDIDOS GCP ON GCP.CODIGO_CARRADA = GC.CODIGO
+    LEFT JOIN SAIDAS S
+      ON S.NUMERO_PEDIDO = GCP.NUMERO_PEDIDO
+     AND COALESCE(TRIM(UPPER(S.SITUACAO)), '') <> 'C'
+    LEFT JOIN LATERAL (
+      SELECT SUM(I.QUANTIDADE) AS QUANTIDADE_ITENS
+      FROM SAIDASITENS I
+      WHERE I.NUMERO_PEDIDO = S.NUMERO_PEDIDO
+        AND COALESCE(TRIM(UPPER(I.SITUACAO)), '') <> 'C'
+    ) T ON TRUE
+    ${where}
+    ORDER BY GC.CODIGO DESC NULLS LAST, GCP.CODIGO NULLS FIRST
+  ` : `
     SELECT
       GC.CODIGO,
       GC.DATA,
@@ -258,7 +279,7 @@ async function listarCarradasComResumoProducao(opcoes = {}) {
       ON T.SAIDA = GCP.SAIDA
      AND S.SAIDA IS NOT NULL
      AND COALESCE(TRIM(UPPER(T.SITUACAO)), '') <> 'C'
-    ${filtros.length ? `WHERE ${filtros.join(' AND ')}` : ''}
+    ${where}
     GROUP BY
       GC.CODIGO,
       GC.DATA,
@@ -274,7 +295,7 @@ async function listarCarradasComResumoProducao(opcoes = {}) {
     ORDER BY GC.CODIGO DESC NULLS LAST, GCP.CODIGO NULLS FIRST
   `;
 
-  const rows = await database.query(sql, params);
+  const rows = await database.query(sql, params, { resumoCarradasV2 });
   const mapa = new Map();
 
   rows.forEach((row) => {
