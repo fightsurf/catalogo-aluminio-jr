@@ -223,4 +223,14 @@ async function excluir(){
   exigirFlags();
   throw conflito('Exclusão definitiva de carrada ainda não liberada; preserva vínculos e recibos de criação.');
 }
-module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada,alterarPorSaida};
+// Ainda sem rota publica. Usa exatamente a ordem de travas de carradas,
+// inclusive fases e etiquetas, para nao disputar com transferencias.
+async function salvarVolumes(p,opts){
+  exigirFlags();
+  const id=validarId(p?.codigoCarrada);
+  return transacao(async c=>{
+    await carrada(c,id);
+    return require('../carradas-progresso/volumes-v2.service').salvarNaTransacao(c,{...p,codigoCarrada:id});
+  },opts);
+}
+module.exports={preparar,salvar,adicionar,mover,remover,excluir,habilitada,alterarPorSaida,salvarVolumes};
