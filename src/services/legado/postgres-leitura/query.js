@@ -183,6 +183,18 @@ function tableProjection(name, schema, edits = {}) {
   if (edits.carradas && name === 'GEORGE_CARRADA') return 'george_carrada AS NOT MATERIALIZED (SELECT codigo,data,motorista,km_final,km_inicial,tipo,analisado FROM erp_operacional.carradas_operacionais)';
   if (edits.carradas && name === 'GEORGE_CARRADA_PEDIDOS') return 'george_carrada_pedidos AS NOT MATERIALIZED (SELECT codigo,numero,qtde_volume,codigo_carrada,observacao,empresa,saida,pdv,entrega,obs_entrega FROM erp_operacional.carradas_pedidos_operacionais)';
   if (!ALLOWED.has(name) || !/^fbw_[0-9a-f]{16}$/.test(schema || '')) throw unavailable('SCHEMA_LEITURA_INVALIDO');
+  if (name === 'FUNCIONARIOS' && edits.funcionarios) {
+    return `funcionarios AS NOT MATERIALIZED (
+      SELECT src."FUNCIONARIO" AS funcionario,convert_from(src."CODIGO",'LATIN1') AS codigo,
+        CASE WHEN e.funcionario IS NOT NULL THEN e.nome ELSE convert_from(src."NOME",'LATIN1') END AS nome,
+        src."CARGO" AS cargo,src."CUSTOHORA" AS custohora,CASE WHEN e.funcionario IS NOT NULL THEN e.ativo ELSE src."ATIVO" END AS ativo,
+        e.versao_operacao::text AS versao_operacao
+      FROM ${quote(schema)}."FUNCIONARIOS" src LEFT JOIN erp_operacional.funcionarios_edicoes e
+        ON e.funcionario=src."FUNCIONARIO" AND NOT e.novo
+      UNION ALL SELECT funcionario,funcionario::text,nome,NULL::int,NULL::numeric,ativo,versao_operacao::text
+      FROM erp_operacional.funcionarios_edicoes WHERE novo
+    )`;
+  }
   const columns = TABLES.get(name).colunas.map(column => {
     const source = 'src.' + quote(column.nome);
     // A API substituída decodificava os bytes NONE como latin1. CHAR mantém
@@ -193,6 +205,7 @@ function tableProjection(name, schema, edits = {}) {
     const effective = name === 'ITENS' && edits.itens && column.nome === 'DESCRICAO' ? `COALESCE(e.descricao, ${value})` : name === 'PRODUTOSPRECO' && edits.precos && column.nome === 'PRECO' ? `COALESCE(e.preco, ${value})` : value;
     return `${effective} AS ${quote(column.nome.toLowerCase())}`;
   });
+  if(name==='FUNCIONARIOS')columns.push('NULL::text AS versao_operacao');
   if(name==='GEORGE_VENDAS_PGTO')columns.push('NULL::text AS versao_operacao','NULL::int AS cliente_id_credito','NULL::text AS classificacao_v2');
   if(name==='GEORGE_CHEQUES_ENCAMINHA')columns.push('NULL::text AS requisicao_encaminhamento','NULL::text AS estornado_em','NULL::int AS quantidade_original','NULL::numeric AS valor_original','NULL::text AS motivo_estorno','NULL::jsonb AS prestacao_vinculada','NULL::text AS fornecedor_nome_nativo');
   const join = name === 'ITENS' && edits.itens ? ' LEFT JOIN erp_operacional.item_edicoes e ON e.item = src."ITEM"' : name === 'PRODUTOSPRECO' && edits.precos ? ' LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco = src."PRODUTOPRECO"' : '';
@@ -244,6 +257,10 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         const result = await client.query("SELECT (to_regclass('erp_operacional.cheques_encaminhamentos_v2') IS NOT NULL AND to_regclass('erp_operacional.cheques_encaminhamentos_itens_v2') IS NOT NULL) AS cheques, to_regclass('public.vendedores') IS NOT NULL AS vendedores, to_regclass('erp_operacional.item_edicoes') IS NOT NULL AS itens, to_regclass('erp_operacional.preco_edicoes') IS NOT NULL AS precos, (to_regclass('erp_operacional.carradas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.carradas_pedidos_operacionais') IS NOT NULL) AS carradas, (to_regclass('erp_operacional.saidas_operacionais') IS NOT NULL AND to_regclass('erp_operacional.saidasitens_operacionais') IS NOT NULL) AS pedidos");
         edits = result.rows[0] || {};
         edits.v2 = process.env.PEDIDOS_V2_PROJECAO === '1';
+      }
+      if(inspected.tables.includes('FUNCIONARIOS')) {
+        const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe");
+        edits.funcionarios=r.rows[0]?.existe===true;
       }
       const prepared = prepare(sql, params, schema, edits);
       const result = await client.query(prepared.text, prepared.values);
