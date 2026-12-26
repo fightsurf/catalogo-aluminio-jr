@@ -286,10 +286,15 @@ const DEPENDENCIAS=[
 function validarCampos(obj,campos){
  if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!campos.includes(k)))throw new Error('Campos não suportados nesta etapa.');
 }
-async function carregarMutavel(c,id,versao,{editarValorEmbutido=false}={}){
+async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false}={}){
  if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new Error('Identificador técnico inválido.');
  await c.query('SELECT pg_advisory_xact_lock(78219406)');
- const r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE saida_compat=$1 FOR UPDATE',[id]);
+ let r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE saida_compat=$1 FOR UPDATE',[id]);
+ let mapa=null;
+ if(!r.rowCount&&permitirHistorico&&(testeHistorico||process.env.PEDIDOS_V2_HISTORICO_EDICAO==='1')){
+  mapa=await require('./pedidos-v2-leitura.service').identificarHistorico(c,id);
+  if(mapa)r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE numero_pedido=$1 AND saida_compat IS NULL FOR UPDATE',[mapa.numero_pedido]);
+ }
  if(r.rowCount!==1){
   const hist=await c.query('SELECT 1 FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1 UNION ALL SELECT 1 FROM fbw_9d6c6c740c584d28."SAIDAS" WHERE "SAIDA"=$1',[id]);
   if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
@@ -297,19 +302,36 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false}={}){
  }
  const h=r.rows[0],n=h.numero_pedido;
  const hist=await c.query('SELECT 1 FROM erp_operacional.mapa_numero_pedido WHERE numero_pedido=$1 OR saida_origem=$2',[n,id]);
- if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
+ if(mapa){
+  if(hist.rowCount!==1||h.tipopadrao!==1||String(h.numero??'').trim()!==String(mapa.numero_original).trim())throw new Error('Identidade histórica ambígua ou divergente.');
+ }else if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
  if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||String(h.campo01??'').trim()||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
  if(typeof versao!=='string'||!h.versao||h.versao!==versao)throw new Error('Versão desatualizada; releia o pedido.');
  const itens=(await c.query('SELECT * FROM '+I+' WHERE numero_pedido=$1 ORDER BY sequencia FOR UPDATE',[n])).rows;
- if(!itens.length||itens.some(i=>i.situacao!=='N'||!i.saidaitem_compat||['qtdfaturada','qtddevolvido','qtdacertado','qtdmontagem','producao','funcproducao'].some(k=>Number(i[k]??0)!==0)))throw new Error('Itens com movimentação ou sem identificação.');
+ if(mapa){
+  const originais=(await c.query('SELECT sequencia_nova,saidaitem_origem,sequencia_original FROM erp_operacional.mapa_itens_pedido WHERE numero_pedido=$1',[n])).rows;
+  const porSeq=new Map(originais.map(i=>[i.sequencia_nova,i]));
+  for(const i of itens){
+   const original=porSeq.get(i.sequencia);
+   if(Boolean(original)===Boolean(i.saidaitem_compat))throw new Error('Identidade de item histórico divergente.');
+   i.id_edicao=original?.saidaitem_origem??i.saidaitem_compat;
+  }
+ }else for(const i of itens)i.id_edicao=i.saidaitem_compat;
+ if(!itens.length||new Set(itens.map(i=>i.id_edicao)).size!==itens.length||itens.some(i=>i.situacao!=='N'||!i.id_edicao||['qtdfaturada','qtddevolvido','qtdacertado','qtdmontagem','producao','funcproducao'].some(k=>Number(i[k]??0)!==0)))throw new Error('Itens com movimentação ou sem identificação.');
  await c.query('SELECT pg_advisory_xact_lock(78219403)');
  await c.query('LOCK TABLE erp_operacional.carradas_pedidos_v2,'+DEPENDENCIAS.map(x=>x[0]).join(',')+' IN SHARE ROW EXCLUSIVE MODE');
  const links=(await c.query('SELECT * FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1 FOR UPDATE',[n])).rows;
  if(links.length>1||links.some(l=>l.classificacao!=='direto'||l.entrega!=null||String(l.obs_entrega??'').trim()||String(l.observacao??'').trim()))throw new Error('Vínculo de carrada em revisão ou com informação de entrega.');
- if(links.length&&(await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" WHERE "CODIGO"=$1',[links[0].codigo])).rowCount)throw new Error('Vínculo histórico.');
+ if(links.length){
+  const origem=await c.query('SELECT "SAIDA" AS saida,"EMPRESA" AS empresa,"PDV" AS pdv,"NUMERO" AS numero FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" WHERE "CODIGO"=$1',[links[0].codigo]);
+  if(origem.rowCount){
+   const o=origem.rows[0];
+   if(!mapa||origem.rowCount!==1||o.saida!==id||o.empresa!==mapa.empresa_origem||o.pdv!==mapa.pdv_origem||Buffer.from(o.numero??[]).toString('latin1').trim()!==String(mapa.numero_original).trim())throw new Error('Vínculo histórico divergente.');
+  }
+ }
  const dependencias=await c.query('SELECT EXISTS('+DEPENDENCIAS.filter(([t])=>!editarValorEmbutido||t!=='erp_operacional.pedido_valor_embutido_v2').map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
  if(dependencias.rows[0].bloqueado)throw new Error('Pedido com dependências financeiras, fiscais, comerciais ou de expedição.');
- return {h,itens,link:links[0]??null};
+ return {h,itens,link:links[0]??null,mapa};
 }
 function totalValido(centavos){
  // numeric(19,6): 13 dígitos inteiros; acumulador inteiro, sem arredondamento binário.
@@ -329,15 +351,19 @@ async function normalizarLinha(c,i){
  totalValido(centavos);
  return {item,quantidade,preco,descricao,centavos,saidaItem:i.saidaItem==null?null:Number(i.saidaItem)};
 }
-async function editarNaTransacao(c,id,payload){
+async function editarNaTransacao(c,id,payload,{testeHistorico=false}={}){
  validarCampos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo','valorEmbutido']);
  const editarValorEmbutido=Object.hasOwn(payload,'valorEmbutido');
- const {h,itens,link}=await carregarMutavel(c,id,payload.versao,{editarValorEmbutido});
+ const {h,itens,link,mapa}=await carregarMutavel(c,id,payload.versao,{editarValorEmbutido,permitirHistorico:true,testeHistorico});
  const valorService=require('../legado/pedido/valor-embutido.service');
  const anteriorValor=editarValorEmbutido?(await c.query('SELECT valor_embutido FROM erp_operacional.pedido_valor_embutido_v2 WHERE numero_pedido=$1 FOR UPDATE',[h.numero_pedido])).rows[0]?.valor_embutido:null;
  if(anteriorValor!=null)valorService.normalizarValorEmbutido(anteriorValor,itens);
  if(editarValorEmbutido&&(anteriorValor!=null||payload.valorEmbutido!=null)&&!Array.isArray(payload.itens))throw new Error('Informe todos os itens para alterar ou retirar o valor embutido.');
  const n=h.numero_pedido;
+ if(mapa){
+  const conferido=(await c.query('SELECT round(COALESCE(sum(subtotalitem),0),2)=round($2::numeric,2) AS total_ok FROM '+I+' WHERE numero_pedido=$1',[n,h.total])).rows[0].total_ok;
+  if(!conferido||h.totalitens==null||Number(h.totalitens)!==Number(h.total)||!(h.totalprodutos==null||Number(h.totalprodutos)===0||Number(h.totalprodutos)===Number(h.total)))throw new Error('Totais históricos não correspondem ao cálculo simples. Revisão necessária.');
+ }
  const data=payload.data===undefined?null:String(payload.data??'');
  if(data!==null&&!/^\d{4}-\d{2}-\d{2}$/.test(data))throw new Error('Data do pedido inválida.');
  const vendedor=payload.vendedor===undefined?h.vendedor:Number(payload.vendedor);
@@ -353,11 +379,11 @@ async function editarNaTransacao(c,id,payload){
  const obs=payload.obs===undefined?h.obs:String(payload.obs??'');
  if(payload.itens!==undefined&&(!Array.isArray(payload.itens)||!payload.itens.length))throw new Error('Informe todos os itens.');
  const lista=[];
- for(const i of payload.itens??itens.map(i=>({saidaItem:i.saidaitem_compat,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco}))){
+ for(const i of payload.itens??itens.map(i=>({saidaItem:i.id_edicao,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco}))){
   validarCampos(i,['saidaItem','item','descricao','quantidade','preco']);
   lista.push(await normalizarLinha(c,i));
  }
- const anteriores=new Map(itens.map(i=>[i.saidaitem_compat,i]));
+ const anteriores=new Map(itens.map(i=>[i.id_edicao,i]));
  const vistos=new Set(),novos=[];
  for(const i of lista){
   if(i.saidaItem===null){novos.push(i);continue;}
@@ -366,7 +392,7 @@ async function editarNaTransacao(c,id,payload){
   vistos.add(i.saidaItem);
   i.sequencia=anterior.sequencia;
  }
- const removidos=itens.filter(i=>!vistos.has(i.saidaitem_compat));
+ const removidos=itens.filter(i=>!vistos.has(i.id_edicao));
  // Conferir o rateio na mesma ordem em que as linhas serão persistidas.
  const ordemLista=[...lista.filter(i=>i.saidaItem!==null).sort((a,b)=>a.sequencia-b.sequencia),...novos];
  if(editarValorEmbutido && payload.valorEmbutido!==null && payload.valorEmbutido===undefined)throw new Error('Valor embutido inválido.');
@@ -382,18 +408,22 @@ async function editarNaTransacao(c,id,payload){
  }
  const ids=novos.length?await identificadores.alocarItens(c,novos.length):[];
  let seq=Math.max(...itens.map(i=>i.sequencia));
+ if(mapa){
+  const teto=(await c.query('SELECT GREATEST(COALESCE(max(sequencia_nova),0),COALESCE(max(sequencia_original),0)) AS teto FROM erp_operacional.mapa_itens_pedido WHERE numero_pedido=$1',[n])).rows[0].teto;
+  seq=Math.max(seq,Number(teto));
+ }
  if(removidos.length){
   // Arquivo operacional, não modifica o snapshot da migração. O mesmo
   // commit exclui as linhas ativas e guarda seu conteúdo integral.
   await c.query('CREATE TABLE IF NOT EXISTS erp_operacional.pedido_itens_excluidos_v2 (numero_pedido integer NOT NULL,saidaitem integer PRIMARY KEY,versao_pedido text NOT NULL,item_anterior jsonb NOT NULL,excluido_em timestamptz NOT NULL DEFAULT now())');
   for(const i of removidos){
-   await c.query('INSERT INTO erp_operacional.pedido_itens_excluidos_v2(numero_pedido,saidaitem,versao_pedido,item_anterior) SELECT numero_pedido,saidaitem_compat,$3,to_jsonb(v) FROM '+I+' v WHERE numero_pedido=$1 AND saidaitem_compat=$2',[n,i.saidaitem_compat,h.versao]);
-   await c.query('DELETE FROM '+I+' WHERE numero_pedido=$1 AND saidaitem_compat=$2',[n,i.saidaitem_compat]);
+   await c.query('INSERT INTO erp_operacional.pedido_itens_excluidos_v2(numero_pedido,saidaitem,versao_pedido,item_anterior) SELECT numero_pedido,$3,$4,to_jsonb(v) FROM '+I+' v WHERE numero_pedido=$1 AND sequencia=$2',[n,i.sequencia,i.id_edicao,h.versao]);
+   await c.query('DELETE FROM '+I+' WHERE numero_pedido=$1 AND sequencia=$2',[n,i.sequencia]);
   }
  }
  for(const i of lista){
   if(i.saidaItem!==null){
-   await c.query('UPDATE '+I+' SET descricao=$3,quantidade=$4,preco=$5,subtotalitem=$6 WHERE numero_pedido=$1 AND saidaitem_compat=$2',[n,i.saidaItem,i.descricao,i.quantidade,i.preco,i.centavos/100]);
+   await c.query('UPDATE '+I+' SET descricao=$3,quantidade=$4,preco=$5,subtotalitem=$6 WHERE numero_pedido=$1 AND sequencia=$2',[n,i.sequencia,i.descricao,i.quantidade,i.preco,i.centavos/100]);
   }else{
    i.sequencia=++seq;
    i.saidaItem=ids.shift();
@@ -409,12 +439,12 @@ async function editarNaTransacao(c,id,payload){
  let codigoVinculo=link?.codigo??null;
  if(link)await c.query('UPDATE erp_operacional.carradas_pedidos_v2 SET qtde_volume=$2,codigo_carrada=$3 WHERE codigo=$1',[link.codigo,volumes,carrada??link.codigo_carrada]);
  else if(carrada!==undefined)codigoVinculo=(await vincularNaTransacao(c,n,carrada,volumes)).codigoVinculo;
- const versao=(await c.query('UPDATE '+H+' SET obs=$2,volumes=$3,total=$4,totalitens=$4,totalprodutos=$4,data=coalesce($5::date,data),vendedor=$6,dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao',[n,obs,volumes,total,data,vendedor])).rows[0].versao;
+ const versao=(await c.query('UPDATE '+H+' SET obs=$2,volumes=$3,total=$4,totalitens=$4,totalprodutos=$7,data=coalesce($5::date,data),vendedor=$6,dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao',[n,obs,volumes,total,data,vendedor,mapa&&(h.totalprodutos==null||Number(h.totalprodutos)===0)?h.totalprodutos:total])).rows[0].versao;
  return {sucesso:true,numero:n,saidaCompat:id,versao,total,volumes,codigoVinculo,itens:lista.map(i=>({saidaItem:i.saidaItem,sequencia:i.sequencia,item:i.item,descricao:i.descricao,quantidade:i.quantidade,preco:i.preco,subtotal:i.centavos/100})).sort((a,b)=>a.sequencia-b.sequencia)};
 }
-async function trocarClienteNaTransacao(c,id,payload){
+async function trocarClienteNaTransacao(c,id,payload,{testeHistorico=false}={}){
  validarCampos(payload,['versao','favorecidoAtual','novoFavorecido']);
- const {h}=await carregarMutavel(c,id,payload.versao);
+ const {h}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true,testeHistorico});
  const atual=Number(payload.favorecidoAtual),novo=Number(payload.novoFavorecido);
  if(!Number.isSafeInteger(atual)||atual!==h.favorecido)throw new Error('Cliente atual divergente. Reabra o pedido.');
  if(!Number.isSafeInteger(novo)||novo<=0||novo>2147483647||novo===atual)throw new Error('Informe outro cliente válido.');
@@ -465,15 +495,16 @@ async function editar(id,payload,{testeReversao=false}={}){return transacao(c=>e
 async function copiar(id,payload,{testeReversao=false}={}){return transacao(c=>copiarNaTransacao(c,Number(id),payload),{testeReversao});}
 async function cancelar(id,payload,{testeReversao=false}={}){return transacao(c=>cancelarNaTransacao(c,Number(id),payload),{testeReversao});}
 // O DTO é montado antes do COMMIT: falha ao carregar a resposta reverte a mutação.
-async function mutacaoDetalheNaTransacao(c,id,acao,payload){
+async function mutacaoDetalheNaTransacao(c,id,acao,payload,{testeHistorico=false}={}){
  let resultado;
- if(acao==='editar')resultado=await editarNaTransacao(c,id,payload);
+ if(acao==='editar')resultado=await editarNaTransacao(c,id,payload,{testeHistorico});
  else if(acao==='copiar')resultado=await copiarNaTransacao(c,id,payload);
  else if(acao==='cancelar')resultado=await cancelarNaTransacao(c,id,payload);
- else if(acao==='trocar_cliente')resultado=await trocarClienteNaTransacao(c,id,payload);
+ else if(acao==='trocar_cliente')resultado=await trocarClienteNaTransacao(c,id,payload,{testeHistorico});
  else throw new Error('Mutação inválida.');
  const saida=resultado.pedido?.saidaCompat??resultado.saidaCompat;
- const detalhe=await require('./pedidos-v2-leitura.service').consultarDetalheNativoNaTransacao(c,saida);
+ const leitor=require('./pedidos-v2-leitura.service');
+ const detalhe=testeHistorico?await leitor.consultarDetalheHistoricoNaTransacao(c,saida):await leitor.consultarDetalheEditavelNaTransacao(c,saida);
  if(!detalhe)throw new Error('Não foi possível confirmar a mutação no PostgreSQL.');
  return {...resultado,detalhe};
 }
@@ -557,4 +588,65 @@ async function testarCicloMutacoes(payload,saidaHistorica){
  return {...r,semPersistencia:true};
 }
 
-module.exports={inserir,inserirComRequisicao,consultarInsercao,testarCicloInsercaoIdempotente,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes};
+// Teste interno antes da liberação: somente pedido sem movimentação,
+// com edição e troca de cliente inteiramente revertidas. Nenhuma flag pública
+// é alterada durante o teste e nenhum identificador pessoal é registrado.
+async function testarCicloHistorico(){
+ const assert=require('node:assert/strict');
+ const leitor=require('./pedidos-v2-leitura.service');
+ const candidatos=await pool.query(`SELECT DISTINCT m.saida_origem
+ FROM erp_operacional.pedidos_v2 h JOIN erp_operacional.mapa_numero_pedido m USING(numero_pedido)
+ JOIN erp_operacional.carradas_pedidos_v2 v USING(numero_pedido)
+ JOIN erp_operacional.carradas_v2 c ON c.codigo=v.codigo_carrada
+ WHERE c.data::date BETWEEN current_date-7 AND current_date+1
+ AND h.tipopadrao=1 AND h.situacao='N' AND h.datacancelamento IS NULL AND h.dataentregue IS NULL AND h.dataentrega IS NULL
+ AND COALESCE(trim(h.campo01),'')='' AND COALESCE(h.totalpgtos,0)=0
+ AND NOT EXISTS(SELECT 1 FROM erp_operacional.pagamentos_v2 p WHERE p.numero_pedido=h.numero_pedido)
+ AND NOT EXISTS(SELECT 1 FROM public.carradas_pedidos_fases f WHERE f.saida=m.saida_origem OR trim(f.numero_pedido) IN(trim(h.numero),h.numero_pedido::text))
+ ORDER BY m.saida_origem DESC LIMIT 20`);
+ for(const candidato of candidatos.rows){
+  const id=candidato.saida_origem;
+  const cliente=await pool.connect();
+  let antes;
+  try{await cliente.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');antes=await leitor.consultarDetalheHistoricoNaTransacao(cliente,id);await cliente.query('COMMIT');}
+  catch(e){await cliente.query('ROLLBACK').catch(()=>{});throw e;}finally{cliente.release();}
+  if(!antes||antes.valorEmbutido||!antes.itens.length)continue;
+  let r;
+  try{
+   r=await transacao(async c=>{
+    // A elegibilidade completa é confirmada antes de qualquer alteração.
+    const {h}=await carregarMutavel(c,id,antes.versao,{permitirHistorico:true,testeHistorico:true});
+    const linhas=antes.itens.map(({saidaItem,item,descricao,quantidade,preco})=>({saidaItem,item,descricao,quantidade,preco}));
+    const editado=await mutacaoDetalheNaTransacao(c,id,'editar',{versao:h.versao,itens:linhas,obs:'TESTE REVERSÍVEL'},{testeHistorico:true});
+    assert.equal(editado.detalhe.idMestre,id);
+    assert.equal(editado.detalhe.empresa,antes.empresa);
+    assert.equal(editado.detalhe.pdv,antes.pdv);
+    assert.deepEqual(editado.detalhe.itens.map(i=>i.saidaItem),antes.itens.map(i=>i.saidaItem));
+    assert.equal(editado.detalhe.total,antes.total);
+    const outro=await c.query('SELECT id FROM public.clientes WHERE ativo AND id<>$1 ORDER BY id LIMIT 1',[h.favorecido]);
+    assert.equal(outro.rowCount,1);
+    const trocado=await mutacaoDetalheNaTransacao(c,id,'trocar_cliente',{versao:editado.versao,favorecidoAtual:h.favorecido,novoFavorecido:outro.rows[0].id},{testeHistorico:true});
+    assert.equal(trocado.detalhe.cliente.favorecido,outro.rows[0].id);
+    await assert.rejects(()=>editarNaTransacao(c,id,{versao:h.versao,obs:'NÃO'},{testeHistorico:true}),/Versão desatualizada/);
+    const ampliado=await mutacaoDetalheNaTransacao(c,id,'editar',{versao:trocado.versao,itens:[...linhas,{item:linhas[0].item,descricao:linhas[0].descricao,quantidade:1,preco:1}]},{testeHistorico:true});
+    assert.equal(ampliado.detalhe.itens.length,linhas.length+1);
+    const removido=await mutacaoDetalheNaTransacao(c,id,'editar',{versao:ampliado.versao,itens:linhas},{testeHistorico:true});
+    assert.equal(removido.detalhe.total,antes.total);
+    assert.deepEqual(removido.detalhe.itens.map(i=>i.saidaItem),antes.itens.map(i=>i.saidaItem));
+    return {edicao:true,trocaCliente:true,inclusaoItem:true,remocaoItem:true,identidadePreservada:true,versaoProtegida:true};
+   },{testeReversao:true});
+  }catch(e){
+   // Candidato com dados de produção, identificação ou totais não elegíveis
+   // continua bloqueado; erro de SQL, assert ou falha inesperada não é omitido.
+   if(/dependências|Vínculo histórico divergente|Vínculo de carrada em revisão|Itens com movimentação|Totais históricos|Pedido cancelado, entregue ou com movimentação/.test(e.message))continue;
+   throw e;
+  }
+  const verif=await pool.connect();
+  try{await verif.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');assert.deepEqual(await leitor.consultarDetalheHistoricoNaTransacao(verif,id),antes);await verif.query('COMMIT');}
+  catch(e){await verif.query('ROLLBACK').catch(()=>{});throw e;}finally{verif.release();}
+  return {...r,semPersistencia:true};
+ }
+ return {semCandidatoSeguro:true,semPersistencia:true};
+}
+
+module.exports={inserir,inserirComRequisicao,consultarInsercao,testarCicloInsercaoIdempotente,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes,testarCicloHistorico};

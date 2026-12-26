@@ -661,6 +661,10 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       filaSaudacao.iniciar();
       // Retoma somente a cópia iniciada pelo administrador, com checkpoints no PostgreSQL.
       require('./src/services/admin/migracao-firebird').startWorker();
+      // As verificações com dados de referência só rodam na preparação.
+      // Uma vez liberada a escrita, os pedidos reais podem mudar. Não executar
+      // testes com reversão nem reimportações de referência em cada reinício.
+      if(process.env.PEDIDOS_V2_ESCRITA!=='1'){
       // Auditoria paralela autorizada: não substitui tabelas operacionais.
       const mapaPedidos = require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar();
       const auditoriaLeitura = mapaPedidos
@@ -702,6 +706,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(resultado => console.log('[pedidos-v2-ciclo-carradas]', JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloMutacoes({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]},271974))
         .then(resultado => console.log('[pedidos-v2-mutacoes]', JSON.stringify(resultado)))
+        .then(()=>require('./src/services/pedidos/pedidos-escrita.service').testarCicloHistorico())
+        .then(resultado=>console.log('[pedidos-v2-historico-edicao]',JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloInsercaoIdempotente({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]}))
         .then(resultado => console.log('[pedidos-v2-insercao-idempotente]', JSON.stringify(resultado)))
         .then(() => require('./src/services/legado/carradas/carradas-v2-cabecalho.service').testarCicloSemana())
@@ -735,6 +741,7 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(()=>require('./src/services/pedidos/pagamentos-v2-escrita.service').testarCreditoCliente(103068))
         .then(resultado=>console.log('[credito-cliente-v2]', JSON.stringify(resultado)))
         .catch(err => console.error('[pagamentos-v2-ciclo] falhou', err.code || 'ERRO', err.message));
+      }else console.log('[migracao-v2] Operação liberada; testes com reversão de inicialização suspensos.');
     });
   } catch (err) {
     console.error('[AVN] Falha na migração inicial; servidor não iniciado:', err);
@@ -752,6 +759,7 @@ require('./src/services/integracoes/youtube-fila.service').iniciar();
 require('./src/services/marketing/agendadorModulos.service').iniciar();
 // Consulta periodica ao Google Contatos apenas quando o bot esta ligado.
 require('./src/services/bot/google-contatos.service').iniciarSincronizador();
+
 
 
 

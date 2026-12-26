@@ -334,4 +334,51 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  res=await req('/api/legado/pedidos/20216/cancelar','POST',{versao:'hist',motivo:'NÃO CANCELAR'},auth);
  assert.equal(res.status,400);
  assert.equal((await query('SELECT situacao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=20215')).rows[0].situacao,'N');
+ // Histórico: identidade original preservada, edição somente com gate,
+ // e a sequência nova não reutiliza a associação de uma linha removida.
+ await db.exec(`
+ ALTER TABLE fbw_9d6c6c740c584d28."SAIDAS" ADD COLUMN "EMPRESA" integer,ADD COLUMN "PDV" integer,ADD COLUMN "NUMERO" bytea;
+ INSERT INTO fbw_9d6c6c740c584d28."SAIDAS" VALUES(10001,5,3,decode('30303330303030','hex'));
+ INSERT INTO erp_operacional.mapa_numero_pedido VALUES(30000,10001,5,3,'0030000');
+ INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,data,favorecido,vendedor,volumes,total,totalitens,totalprodutos,situacao,tipopadrao,dtmodificacao)
+ VALUES(30000,'0030000','2026-12-26',257436,42742,1,70,70,0,'N',1,'2026-12-26 10:00:00');
+ INSERT INTO erp_operacional.pedidos_itens_v2(numero_pedido,sequencia,item,descricao,quantidade,preco,subtotalitem,situacao) VALUES
+ (30000,1,104635,'HIST 1',1,35,35,'N'),(30000,2,104635,'HIST 2',1,35,35,'N');
+ INSERT INTO erp_operacional.mapa_itens_pedido VALUES(30000,1,15001,4,10),(30000,2,15002,5,11);
+ INSERT INTO fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" VALUES(16000,decode('30303330303030','hex'),10001,5,3);
+ INSERT INTO erp_operacional.carradas_pedidos_v2(codigo,codigo_carrada,numero_pedido,qtde_volume,classificacao) VALUES(16000,1718,30000,1,'direto');
+ `);
+ const flagHist=process.env.PEDIDOS_V2_HISTORICO_EDICAO;
+ try{
+  delete process.env.PEDIDOS_V2_HISTORICO_EDICAO;
+  await assert.rejects(()=>service.editar(10001,{versao:'2026-12-26 10:00:00',obs:'NÃO'}),/histórico/);
+  process.env.PEDIDOS_V2_HISTORICO_EDICAO='1';
+  const h=await leitor.consultarDetalheEditavel(10001);
+  assert.equal(h.historicoPostgresV2,true);assert.equal(h.empresa,5);assert.equal(h.pdv,3);assert.equal(h.numero,'0030000');
+  const alterar={versao:h.versao,itens:[{saidaItem:15001,item:104635,descricao:'HIST 1',quantidade:2,preco:35},{item:104635,descricao:'NOVO',quantidade:1,preco:2}]};
+  const revertido=await service.mutarComDetalhe(10001,'editar',alterar,{testeReversao:true});
+  assert.equal(revertido.detalhe.total,72);assert.equal(revertido.detalhe.itens.length,2);
+  assert.equal(revertido.detalhe.itens[0].saidaItem,15001);
+  assert.ok(revertido.detalhe.itens[1].saidaItem>271976);assert.ok(revertido.detalhe.itens[1].sequencia>5);
+  assert.deepEqual(await leitor.consultarDetalheEditavel(10001),h);
+  const edit=await service.mutarComDetalhe(10001,'editar',alterar);
+  assert.equal(edit.detalhe.total,72);
+  assert.equal(Number((await query('SELECT totalprodutos FROM erp_operacional.pedidos_v2 WHERE numero_pedido=30000')).rows[0].totalprodutos),0);
+  assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.mapa_itens_pedido WHERE numero_pedido=30000')).rows[0].n.toString(),'2');
+  const histProj=preparar('SELECT SAIDAITEM,SAIDA,EMPRESA,PDV FROM SAIDASITENS WHERE SAIDA=? ORDER BY SAIDAITEM',[10001],'fbw_9d6c6c740c584d28',{v2:true});
+  assert.deepEqual((await query(histProj.text,histProj.values)).rows,[{saidaitem:15001,saida:10001,empresa:5,pdv:3},{saidaitem:edit.detalhe.itens[1].saidaItem,saida:10001,empresa:5,pdv:3}]);
+  await ids.preparar();
+  await assert.rejects(()=>service.editar(10001,alterar),/Versão desatualizada/);
+  const trocado=await service.mutarComDetalhe(10001,'trocar_cliente',{versao:edit.versao,favorecidoAtual:257436,novoFavorecido:257437});
+  assert.equal(trocado.detalhe.cliente.favorecido,257437);assert.equal(trocado.detalhe.idMestre,10001);
+  await query('INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,valor) VALUES(100,30000,10)');
+  await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
+  await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',{versao:trocado.versao,favorecidoAtual:257437,novoFavorecido:257436}),/dependências/);
+  await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=100');
+  await query('INSERT INTO public.carradas_pedidos_fases VALUES ($1,$2)',['0030000',10001]);
+  await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
+  await query('DELETE FROM public.carradas_pedidos_fases WHERE saida=10001');
+  await assert.rejects(()=>service.cancelar(10001,{versao:trocado.versao,motivo:'NÃO'}),/histórico/);
+ }finally{if(flagHist===undefined)delete process.env.PEDIDOS_V2_HISTORICO_EDICAO;else process.env.PEDIDOS_V2_HISTORICO_EDICAO=flagHist;}
+
 });
