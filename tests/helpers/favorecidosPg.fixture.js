@@ -33,7 +33,7 @@ async function createFixture({ tables: extraTables = [] } = {}) {
     CREATE TABLE erp_legado.favorecidos_origem (favorecido integer PRIMARY KEY, lote_id text, dados jsonb NOT NULL);
     CREATE TABLE public.clientes (id integer PRIMARY KEY, favorecido_firebird integer UNIQUE,
       nome text, razao text, codigo text, telefone_principal text, telefone_secundario text, celular text,
-      cidade text, uf text, desativado text);
+      cidade text, uf text, desativado text, isvendedor_origem text, tipofavorecido integer, vendedor_favorecido_firebird integer);
     CREATE TABLE migracao_web_firebird_v1.jobs (contract_hash text, target_schema text, tables jsonb);`);
   // PGlite 0.3.14's LATIN1 conversion shared object traps in WASM. This SQL
   // overload implements the exact ISO-8859-1 byte-to-codepoint mapping locally;
@@ -72,9 +72,9 @@ async function createFixture({ tables: extraTables = [] } = {}) {
       SENHA: { base64: 'INVALID_OPAQUE_FIXTURE', charset: 'NONE' } };
     await pg.query('INSERT INTO erp_legado.favorecidos_origem VALUES ($1, $2, $3)', [id, 'synthetic', data]);
     if (native) await pg.query(`INSERT INTO public.clientes
-      (id,favorecido_firebird,nome,razao,codigo,telefone_principal,cidade,uf,desativado)
-      VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, native.nome, native.razao ?? native.nome, String(id), '0000000000', native.cidade, 'PB', texts.DESATIVADO]);
+      (id,favorecido_firebird,nome,razao,codigo,telefone_principal,cidade,uf,desativado,isvendedor_origem,tipofavorecido,vendedor_favorecido_firebird)
+      VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [id, native.nome, native.razao ?? native.nome, String(id), '0000000000', native.cidade, 'PB', texts.DESATIVADO,texts.ISVENDEDOR,Number(numeric.TIPOFAVORECIDO),Number(numeric.VENDEDOR)]);
   }
   await favored(101, 1, 'Nome antigo', {}, { nome: "José %_D'Ávila", cidade: 'São João' });
   await favored(102, 1, 'Cliente sem cidade', {}, { nome: 'Cliente sem cidade', cidade: null });
