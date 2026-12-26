@@ -141,7 +141,7 @@ function tableProjection(name, schema, edits = {}) {
   // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
   if (edits.v2 && name === 'GEORGE_VENDAS_PGTO') {
     // COD_VENDA é mantido somente para consumidores históricos durante a transição.
-    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
+    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,to_jsonb(v)->>'versao_operacao' AS versao_operacao,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
   }
   if (edits.v2 && name === 'GEORGE_CARRADA') {
     return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
@@ -193,6 +193,7 @@ function tableProjection(name, schema, edits = {}) {
     const effective = name === 'ITENS' && edits.itens && column.nome === 'DESCRICAO' ? `COALESCE(e.descricao, ${value})` : name === 'PRODUTOSPRECO' && edits.precos && column.nome === 'PRECO' ? `COALESCE(e.preco, ${value})` : value;
     return `${effective} AS ${quote(column.nome.toLowerCase())}`;
   });
+  if(name==='GEORGE_VENDAS_PGTO')columns.push('NULL::text AS versao_operacao');
   const join = name === 'ITENS' && edits.itens ? ' LEFT JOIN erp_operacional.item_edicoes e ON e.item = src."ITEM"' : name === 'PRODUTOSPRECO' && edits.precos ? ' LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco = src."PRODUTOPRECO"' : '';
   return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM ${quote(schema)}.${quote(name)} src${join})`;
 }
