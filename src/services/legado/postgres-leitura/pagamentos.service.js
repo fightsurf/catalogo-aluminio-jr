@@ -171,7 +171,7 @@ function mapPagamento(row) {
     tipoLabel: condicao === 'C' ? 'Cheque' : condicao === 'V' ? 'À vista' : condicao,
     dataVencimento: row.data_vencimento ?? null,
     pago,
-    situacaoLabel: pago === 'S' ? 'Pago' : pago === 'N' ? 'Pendente' : pago,
+    situacaoLabel: pago === 'S' ? 'Pago' : pago === 'N' ? 'Pendente' : condicao==='C'&&pago==='C'?'Encaminhado':condicao==='C'&&pago==='D'?'Devolvido':pago,
     dataPgto: row.data_pgto ?? null,
     valor,
     titularCheque: limparTexto(row.titular_cheque),
@@ -545,3 +545,4 @@ module.exports = {
   listarPedidosPorNumero,
   buscarDetalhePedidoComPagamentos
 };
+
