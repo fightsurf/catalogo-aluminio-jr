@@ -206,13 +206,25 @@ async function enriquecerVinculosPrestacao(detalhe) {
   };
 }
 
+function financeiroV2Ativo(){
+ return process.env.PAGAMENTOS_V2_ESCRITA==='1'&&process.env.PEDIDOS_V2_PROJECAO==='1';
+}
+function indicarFinanceiroV2(detalhe){return detalhe?{...detalhe,financeiroV2:financeiroV2Ativo()}:detalhe;}
+
 async function buscarPedidoComPagamentos({ empresa = -1, saida, pdv = 0 }) {
   const detalhe = await buscarDetalheLegado({ empresa, saida, pdv });
   const comBaixa = await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe);
-  return enriquecerVinculosPrestacao(comBaixa);
+  return indicarFinanceiroV2(await enriquecerVinculosPrestacao(comBaixa));
 }
 
 async function baixarPedidoParaCredito(payload = {}) {
+  if(financeiroV2Ativo()){
+    const r=await require('../../pedidos/pagamentos-v2-escrita.service').baixarCredito(payload);
+    // O recibo foi confirmado; eventuais erros de leitura não podem indicar que nada foi gravado.
+    const detalhe=await clientesCreditosService.aplicarBaixaEmDetalhe(r.detalhe);
+    return indicarFinanceiroV2(await enriquecerVinculosPrestacao({...detalhe,reciboOperacao:r.recibo,reutilizada:r.reutilizada}));
+  }
+  if(payload.requisicaoId!=null||payload.saldoEsperado!=null)throw Object.assign(new Error('A baixa financeira nativa está temporariamente desabilitada.'),{status:409,statusCode:409,code:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true});
   const empresa = payload.empresa ?? -1;
   const saida = payload.saida;
   const pdv = payload.pdv ?? 0;
@@ -482,16 +494,16 @@ async function distribuirPagamento(payload = {}) {
 
 async function criarPagamento(payload = {}) {
   const response=await request('/api/pagamentos',{method:'POST',body:JSON.stringify(payload)});
-  return enriquecerVinculosPrestacao(response.dado);
+  return indicarFinanceiroV2(await enriquecerVinculosPrestacao(response.dado));
 }
 
 async function atualizarPagamento(codigo, payload = {}) {
   const response=await request('/api/pagamentos/'+encodeURIComponent(codigo),{method:'PUT',body:JSON.stringify(payload)});
-  return enriquecerVinculosPrestacao(response.dado);
+  return indicarFinanceiroV2(await enriquecerVinculosPrestacao(response.dado));
 }
 
 async function excluirPagamento(codigo, filtros = {}) {
-  return enriquecerVinculosPrestacao(await excluirPagamentoLegado(codigo,filtros));
+  return indicarFinanceiroV2(await enriquecerVinculosPrestacao(await excluirPagamentoLegado(codigo,filtros)));
 }
 
 module.exports = {
