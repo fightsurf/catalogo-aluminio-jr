@@ -31,6 +31,12 @@ jobs:
           node --check tests/carradas-v2-operacoes.test.js
           node --check src/routes/legado/carradas/carradas.routes.js
           node --check src/controllers/legado/carradas/carradas.controller.js
+          node --check src/services/legado/pedido/pedidosLegado.service.js
+          node --check src/controllers/legado/pedido/pedidosLegado.controller.js
+          node --check src/routes/legado/pedido/pedidosLegado.routes.js
+          node --check src/services/pedidos/pedidos-escrita.service.js
+          node --check src/services/legado/pedidos-insercao-v2/pedidos-insercao-v2.service.js
+          node --check server.js
           node -e 'const fs=require("fs");const h=fs.readFileSync("views/legado/semanas/semanas.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/semanas-ui.js",s[1])'
           node --check "$RUNNER_TEMP/semanas-ui.js"
       - name: Regressao sem banco externo
