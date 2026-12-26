@@ -43,6 +43,8 @@ function dataOpcional(valor, nomeCampo) {
 function mapCheque(row) {
   return {
     codigo: row.codigo ?? null,
+    versaoOperacao: row.versao_operacao ?? null,
+    disponivelEncaminhamento: Boolean(row.versao_operacao && row.pago==='N' && row.data_pgto==null && row.cheque_encaminha_cod==null && row.numero && row.favorecido),
     codVenda: row.cod_venda ?? null,
     condicao: limparTexto(row.condicao),
     dataVencimento: row.data_vencimento ?? null,
@@ -152,7 +154,7 @@ async function listarCheques(filtros = {},tx=db) {
 
   const pago = limparTexto(filtros.pago).toUpperCase();
   if (pago) {
-    if (!['S', 'N'].includes(pago)) {
+    if (!['S', 'N', 'C', 'D'].includes(pago)) {
       throw new Error('Campo inválido: pago');
     }
     condicoes.push("UPPER(TRIM(COALESCE(GVP.PAGO, ''))) = ?");
@@ -217,6 +219,7 @@ async function listarCheques(filtros = {},tx=db) {
   const sql = `
     SELECT
       GVP.CODIGO,
+      GVP.VERSAO_OPERACAO,
       GVP.COD_VENDA,
       GVP.CONDICAO,
       GVP.DATA_VENCIMENTO,
@@ -237,7 +240,7 @@ async function listarCheques(filtros = {},tx=db) {
       ON GVP.COD_VENDA = GV.CODIGO
     LEFT JOIN SAIDAS S ON GVP.COD_VENDA IS NULL AND GVP.VERSAO_OPERACAO IS NOT NULL
       AND S.EMPRESA=GVP.EMPRESA AND S.SAIDA=GVP.SAIDA AND S.PDV=GVP.PDV
-    JOIN FAVORECIDOS F1
+    LEFT JOIN FAVORECIDOS F1
       ON COALESCE(GV.FAVORECIDO,S.FAVORECIDO) = F1.FAVORECIDO
     LEFT JOIN FAVORECIDOS F2
       ON COALESCE(GV.VENDEDOR,S.VENDEDOR) = F2.FAVORECIDO
@@ -258,3 +261,4 @@ async function listarCheques(filtros = {},tx=db) {
 module.exports = {
   listarCheques
 };
+
