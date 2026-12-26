@@ -82,7 +82,7 @@ async function moverPedidoEntreCarradas(req, res) {
     const data = await carradasService.moverPedidoEntreCarradas(req.params.codigo, req.body);
     return res.status(200).json({ success: true, data });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Erro ao mover pedido entre carradas.', error: error.message });
+    return res.status(Number(error?.statusCode || 500)).json({ success: false, message: error?.statusCode===409 ? error.message : 'Erro ao mover pedido entre carradas.', error: error.message });
   }
 }
 
@@ -126,7 +126,7 @@ async function atualizarCarrada(req, res) {
     const data = await carradasService.atualizarCarrada(req.params.codigo, req.body);
     return res.status(200).json({ success: true, data });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Erro ao atualizar carrada.', error: error.message });
+    return res.status(Number(error?.statusCode || 500)).json({ success: false, message: error?.statusCode===409 ? error.message : 'Erro ao atualizar carrada.', error: error.message });
   }
 }
 
