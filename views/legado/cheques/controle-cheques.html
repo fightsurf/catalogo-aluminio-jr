@@ -168,11 +168,11 @@
     state.prestacoes=[];state.prestacoesReady=false;el.innerHTML='<option value="">'+(fornecedor?'Carregando prestações…':'Selecione o fornecedor primeiro')+'</option>';msg.textContent='';syncDraftControls();
     if(!fornecedor)return;
     try{
-      const result=await requestForward('/fornecedores/'+encodeURIComponent(fornecedor)+'/prestacoes');
+      const result=await requestForward('/fornecedores-postgres/'+encodeURIComponent(fornecedor)+'/prestacoes');
       if(token!==state.prestacoesToken)return;
       state.prestacoes=result.dados;state.prestacoesReady=true;
       el.innerHTML='<option value="">Selecione uma opção</option>'+result.dados.map(p=>'<option value="'+safe(p.id)+'">'+safe(p.titulo||'Prestação #'+p.id)+' · '+money(p.saldo)+'</option>').join('')+'<option value="none">Sem prestação de contas</option>';
-      msg.textContent=result.mapeado?(result.dados.length?'O abatimento será efetuado no encaminhamento.':'Nenhuma prestação aberta com saldo válido.'):'Fornecedor sem vínculo cadastral exato; não é possível abater uma prestação.';
+      msg.textContent=result.mapeado?(result.dados.length?'O abatimento será efetuado no encaminhamento.':'Nenhuma prestação aberta com saldo válido.'):'Fornecedor PostgreSQL não localizado.';
     }catch(e){if(token===state.prestacoesToken){el.innerHTML='<option value="">Consulta indisponível</option>';msg.textContent=e.message;}}
     finally{if(token===state.prestacoesToken)syncDraftControls();}
   }
@@ -182,11 +182,11 @@
     $('draft-supplier').innerHTML='<option value="">Carregando fornecedores…</option>';loadPrestacoes();
     draftNotice('draft-supplier-status','');syncDraftControls();
     try{
-      const resp=await fetch('/api/legado/cheques/encaminhamentos/fornecedores',{credentials:'same-origin',headers:{Accept:'application/json'},cache:'no-store'});
+      const resp=await fetch('/api/legado/cheques/encaminhamentos/fornecedores-postgres',{credentials:'same-origin',headers:{Accept:'application/json'},cache:'no-store'});
       const data=await resp.json().catch(()=>({}));
       if(!resp.ok||data.success!==true||!Array.isArray(data.dados))throw new Error(data.message||data.erro||'Não foi possível consultar os fornecedores.');
       const suppliers=data.dados;
-      $('draft-supplier').innerHTML='<option value="">Selecione o fornecedor</option>'+suppliers.map(f=>'<option value="'+safe(f.id)+'">'+safe(f.nome)+' (#'+safe(f.id)+')</option>').join('');
+      $('draft-supplier').innerHTML='<option value="">Selecione o fornecedor</option>'+suppliers.map(f=>'<option value="'+safe(f.id)+'">'+safe(f.nome)+' (#'+safe(f.id)+(f.abertas?' · '+safe(f.abertas)+' aberta(s)':'')+')</option>').join('');
       state.suppliersReady=suppliers.length>0;state.escritaHabilitada=data.escritaHabilitada===true;
       if(!state.escritaHabilitada)draftNotice('draft-supplier-status','Gravação temporariamente desabilitada durante a migração.','warn');
       if(!state.suppliersReady)draftNotice('draft-supplier-status','Nenhum fornecedor ativo encontrado.','warn');
@@ -204,7 +204,7 @@
         const cheques=draftRows().filter(r=>state.draft.has(rowId(r))&&r.disponivelEncaminhamento).map(r=>({codigo:r.codigo,versaoOperacao:r.versaoOperacao,valorEsperado:r.valor.toFixed(2)}));
         if(cheques.length!==state.draft.size||cheques.length<1||cheques.length>200)return;
         const escolha=$('draft-prestacao').value,prestacao=state.prestacoes.find(x=>String(x.id)===escolha);
-        registro=requisicoes.iniciar({data:$('draft-date').value,fornecedorId:$('draft-supplier').value,observacao:$('draft-description').value,cheques,...(prestacao?{prestacaoId:prestacao.id,saldoEsperado:prestacao.saldo}:{confirmarSemPrestacao:true})},'encaminhamento-cheques');
+        registro=requisicoes.iniciar({data:$('draft-date').value,fornecedorPostgresId:$('draft-supplier').value,observacao:$('draft-description').value,cheques,...(prestacao?{prestacaoId:prestacao.id,saldoEsperado:prestacao.saldo}:{confirmarSemPrestacao:true})},'encaminhamento-cheques');
       }
     }catch(err){draftNotice('draft-save-status',err.message,'error');return;}
     const payload=registro.payload,cheques=payload.cheques;
@@ -216,7 +216,7 @@
       const data=await resp.json().catch(()=>({}));
       const total=cheques.reduce((n,x)=>n+Math.round(Number(x.valorEsperado)*100),0);
       if(!resp.ok&&data.gravacaoNaoEfetuada===true){requisicoes.concluir(payload.requisicaoId);state.saveUncertain=false;draftNotice('draft-save-status',data.message||'Gravação rejeitada. Releia os cheques.','error');return;}
-      if(!resp.ok||data.success!==true||!Number.isSafeInteger(data.dados?.codigo)||data.dados.codigo<=0||data.dados.requisicaoId!==payload.requisicaoId||Number(data.dados.quantidade)!==cheques.length||Math.round(Number(data.dados.valorTotal)*100)!==total||(payload.prestacaoId!=null&&(Number(data.dados.prestacaoVinculada?.id)!==Number(payload.prestacaoId)||Math.round(Number(data.dados.prestacaoVinculada?.valorTotal)*100)!==total))||(payload.confirmarSemPrestacao===true&&data.dados.prestacaoVinculada))
+      if(!resp.ok||data.success!==true||!Number.isSafeInteger(data.dados?.codigo)||data.dados.codigo<=0||data.dados.requisicaoId!==payload.requisicaoId||Number(data.dados.quantidade)!==cheques.length||Math.round(Number(data.dados.valorTotal)*100)!==total||(payload.fornecedorPostgresId!=null&&Number(data.dados.fornecedorPostgres?.id)!==Number(payload.fornecedorPostgresId))||(payload.prestacaoId!=null&&(Number(data.dados.prestacaoVinculada?.id)!==Number(payload.prestacaoId)||Math.round(Number(data.dados.prestacaoVinculada?.valorTotal)*100)!==total))||(payload.confirmarSemPrestacao===true&&data.dados.prestacaoVinculada))
         throw new Error(data.message||data.erro||'Não foi possível confirmar a gravação.');
       requisicoes.concluir(payload.requisicaoId);
       confirmed=data.dados;
