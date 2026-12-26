@@ -194,9 +194,9 @@ function tableProjection(name, schema, edits = {}) {
     return `${effective} AS ${quote(column.nome.toLowerCase())}`;
   });
   if(name==='GEORGE_VENDAS_PGTO')columns.push('NULL::text AS versao_operacao');
-  if(name==='GEORGE_CHEQUES_ENCAMINHA')columns.push('NULL::text AS requisicao_encaminhamento','NULL::text AS estornado_em','NULL::int AS quantidade_original','NULL::numeric AS valor_original','NULL::text AS motivo_estorno','NULL::jsonb AS prestacao_vinculada');
+  if(name==='GEORGE_CHEQUES_ENCAMINHA')columns.push('NULL::text AS requisicao_encaminhamento','NULL::text AS estornado_em','NULL::int AS quantidade_original','NULL::numeric AS valor_original','NULL::text AS motivo_estorno','NULL::jsonb AS prestacao_vinculada','NULL::text AS fornecedor_nome_nativo');
   const join = name === 'ITENS' && edits.itens ? ' LEFT JOIN erp_operacional.item_edicoes e ON e.item = src."ITEM"' : name === 'PRODUTOSPRECO' && edits.precos ? ' LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco = src."PRODUTOPRECO"' : '';
-  const extra=edits.v2&&edits.cheques?(name==='GEORGE_CHEQUES_ENCAMINHA'?' UNION ALL SELECT codigo,data,descricao,favorecido,requisicao_id::text,estornado_em::text,(recibo->>\'quantidade\')::int,(recibo->>\'valorTotal\')::numeric,motivo_estorno,recibo->\'prestacaoVinculada\' FROM erp_operacional.cheques_encaminhamentos_v2':name==='GEORGE_CHEQUES_ESCOLHA'?' UNION ALL SELECT codigo,carrada_pedidos_pgto_cod,cheque_encaminha_cod FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE estornado_em IS NULL':''):'';
+  const extra=edits.v2&&edits.cheques?(name==='GEORGE_CHEQUES_ENCAMINHA'?' UNION ALL SELECT codigo,data,descricao,favorecido,requisicao_id::text,estornado_em::text,(recibo->>\'quantidade\')::int,(recibo->>\'valorTotal\')::numeric,motivo_estorno,recibo->\'prestacaoVinculada\',recibo->\'fornecedorPostgres\'->>\'nome\' FROM erp_operacional.cheques_encaminhamentos_v2':name==='GEORGE_CHEQUES_ESCOLHA'?' UNION ALL SELECT codigo,carrada_pedidos_pgto_cod,cheque_encaminha_cod FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE estornado_em IS NULL':''):'';
   return `${name.toLowerCase()} AS NOT MATERIALIZED (SELECT ${columns.join(', ')} FROM ${quote(schema)}.${quote(name)} src${join}${extra})`;
 }
 
