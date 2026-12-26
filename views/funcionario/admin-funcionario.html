@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Funcionários - Firebird</title>
+  <title>Funcionários - PostgreSQL</title>
   <link rel="stylesheet" href="/css/theme.css">
   <style>
     body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f9; color: #222; }
@@ -50,7 +50,7 @@
   <div class="cabecalho">
     <div>
       <h1>Funcionários</h1>
-      <div class="sub">Cadastro ligado diretamente à tabela FUNCIONARIOS do Firebird.</div>
+      <div class="sub">Cadastro operacional no PostgreSQL. A cópia histórica é preservada.</div>
     </div>
   </div>
 
@@ -66,7 +66,7 @@
           <input id="nome" maxlength="250" required autocomplete="off">
         </div>
         <div class="acoes-form">
-          <button type="submit" class="primario" id="btnSalvar">Salvar</button>
+          <button type="submit" class="primario" id="btnSalvar" disabled>Salvar</button>
           <button type="button" class="secundario" id="btnCancelar" style="display:none">Cancelar</button>
         </div>
       </div>
@@ -108,8 +108,11 @@
   </div>
 </div>
 
+<script src="/js/pedido-requisicao.js"></script>
 <script>
 let funcionarios = [];
+let escrita = false, ocupado = false, editando = null;
+const requisicoes = PedidoRequisicao.criar(window, "ajr.funcionarios.criacao.pendente");
 const $ = (id) => document.getElementById(id);
 
 function mostrarMensagem(texto, tipo = 'ok') {
@@ -121,8 +124,9 @@ function mostrarMensagem(texto, tipo = 'ok') {
 }
 
 async function lerJson(res) {
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || data.erro || `Erro HTTP ${res.status}`);
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || data?.erro || `Erro HTTP ${res.status}`);
+  if (data == null) throw new Error('Resposta inválida. Recarregue a sessão e confira a operação.');
   return data;
 }
 
@@ -141,9 +145,23 @@ async function carregar() {
     if (nome) params.set('nome', nome);
     if (ativo !== '') params.set('ativo', ativo);
 
-    const data = await lerJson(await fetch(`/api/funcionarios?${params.toString()}`));
-    funcionarios = Array.isArray(data) ? data : [];
+    const res = await fetch(`/api/funcionarios?${params.toString()}`);
+    const data = await lerJson(res);
+    escrita = res.headers.get('X-Funcionarios-Escrita') === '1';
+    if (!Array.isArray(data)) throw new Error('Resposta inválida do cadastro.');
+    funcionarios = data;
     renderizar();
+    const pendente = requisicoes.obter();
+    if (pendente) {
+      $('nome').value = pendente.payload.nome;
+      $('funcionarioId').value = '';
+      $('tituloForm').textContent = 'Criação pendente de confirmação';
+      $('btnSalvar').textContent = 'Conferir / reenviar';
+      $('nome').readOnly = true;
+      $('btnCancelar').style.display = 'none';
+    }
+    $('btnSalvar').disabled = !escrita || ocupado;
+    if (!escrita) mostrarMensagem('Consulta disponível. Gravação ainda não habilitada no PostgreSQL.', 'erro');
   } catch (e) {
     mostrarMensagem(e.message, 'erro');
   }
@@ -169,10 +187,10 @@ function renderizar() {
       <td><span class="badge ${f.ativo ? 'on' : 'off'}">${f.ativo ? 'Ativo' : 'Inativo'}</span></td>
       <td>
         <div class="acoes">
-          <button class="secundario" onclick="editar(${Number(f.funcionario)})">Editar</button>
+          <button class="secundario" ${!escrita ? "disabled" : ""} onclick="editar(${Number(f.funcionario)})">Editar</button>
           ${f.ativo
-            ? `<button class="perigo" onclick="alterarStatus(${Number(f.funcionario)}, false)">Desativar</button>`
-            : `<button class="sucesso" onclick="alterarStatus(${Number(f.funcionario)}, true)">Ativar</button>`}
+            ? `<button class="perigo" ${!escrita ? "disabled" : ""} onclick="alterarStatus(${Number(f.funcionario)}, false)">Desativar</button>`
+            : `<button class="sucesso" ${!escrita ? "disabled" : ""} onclick="alterarStatus(${Number(f.funcionario)}, true)">Ativar</button>`}
         </div>
       </td>`;
     tbody.appendChild(tr);
@@ -180,8 +198,10 @@ function renderizar() {
 }
 
 function editar(id) {
+  if (!escrita || ocupado || requisicoes.obter()) return mostrarMensagem('Resolva a criação pendente antes de editar.', 'erro');
   const f = funcionarios.find(x => Number(x.funcionario) === Number(id));
   if (!f) return;
+  editando = {...f};
   $('funcionarioId').value = f.funcionario;
   $('nome').value = f.nome || '';
   $('tituloForm').textContent = `Editar funcionário ${f.codigo || f.funcionario}`;
@@ -192,6 +212,9 @@ function editar(id) {
 }
 
 function cancelarEdicao() {
+  if(requisicoes.obter()) return;
+  editando = null;
+  $('nome').readOnly = false;
   $('formFuncionario').reset();
   $('funcionarioId').value = '';
   $('tituloForm').textContent = 'Novo funcionário';
@@ -200,11 +223,14 @@ function cancelarEdicao() {
 }
 
 async function alterarStatus(id, ativo) {
+  if(!escrita || ocupado || requisicoes.obter()) return;
+  const atual = funcionarios.find(x=>Number(x.funcionario)===Number(id));
+  if(!atual) return;
   const verbo = ativo ? 'ativar' : 'desativar';
   if (!confirm(`Confirma ${verbo} este funcionário?`)) return;
   try {
     await lerJson(await fetch(`/api/funcionarios/${id}/status`, {
-      method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ativo })
+      method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ ativo, versao: atual.versao })
     }));
     mostrarMensagem(`Funcionário ${ativo ? 'ativado' : 'desativado'} com sucesso.`);
     await carregar();
@@ -213,26 +239,41 @@ async function alterarStatus(id, ativo) {
 
 $('formFuncionario').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if(!escrita || ocupado) return;
   const id = $('funcionarioId').value;
-  const atual = funcionarios.find(x => String(x.funcionario) === String(id));
-  const payload = {
-    nome: $('nome').value.trim(),
-    ativo: atual ? Boolean(atual.ativo) : true
-  };
-
+  const nome = $('nome').value.trim();
+  if (!nome || /[\x00-\x1f\x7f]/.test(nome)) return mostrarMensagem('Nome obrigatório e sem caracteres de controle.', 'erro');
+  ocupado = true;
+  $('btnSalvar').disabled = true;
   try {
+    let payload;
+    if(id) {
+      if(!editando || String(editando.funcionario)!==id) throw new Error('Recarregue o cadastro para editar.');
+      payload = {nome, ativo: Boolean(editando.ativo), versao: editando.versao};
+    } else {
+      const pendente = requisicoes.obter() || requisicoes.iniciar({nome},{tipo:'funcionario'});
+      payload = pendente.payload;
+      $('nome').readOnly = true;
+      $('btnSalvar').textContent = 'Conferir / reenviar';
+    }
     const res = await fetch(id ? `/api/funcionarios/${id}` : '/api/funcionarios', {
       method: id ? 'PUT' : 'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify(payload)
     });
     const salvo = await lerJson(res);
+    if (!Number.isInteger(salvo.funcionario) || salvo.nome !== payload.nome || (id ? String(salvo.funcionario) !== String(id) : salvo.requisicaoId !== payload.requisicaoId)) throw new Error('Comprovante do cadastro divergente. Confira antes de prosseguir.');
+    if(!id) requisicoes.concluir(payload.requisicaoId);
     mostrarMensagem(id ? 'Funcionário atualizado com sucesso.' : `Funcionário criado com código ${salvo.codigo}.`);
     cancelarEdicao();
     await carregar();
-  } catch (e) { mostrarMensagem(e.message, 'erro'); }
+  } catch (e) {
+    mostrarMensagem(e.message + (id ? ' Confira e recarregue o cadastro antes de tentar novamente.' : ' Se a resposta foi perdida, reenviar mantém a mesma requisição.'), 'erro');
+  } finally {
+    ocupado = false;
+    $('btnSalvar').disabled = !escrita;
+  }
 });
-
 $('btnCancelar').addEventListener('click', cancelarEdicao);
 $('btnFiltrar').addEventListener('click', carregar);
 $('buscaNome').addEventListener('keydown', (e) => { if (e.key === 'Enter') carregar(); });
