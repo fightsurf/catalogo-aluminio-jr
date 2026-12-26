@@ -45,6 +45,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  await db.exec('ALTER TABLE erp_operacional.pedidos_v2 '+h);
  await db.exec("UPDATE erp_operacional.pedidos_v2 SET vendedor=7,data='2026-12-24',desconto=0");
  await db.exec('CREATE TABLE '+schema+'."GEORGE_VENDAS"('+cols('GEORGE_VENDAS').join(',')+')');
+ for(const nome of ['GEORGE_CHEQUES_ENCAMINHA','GEORGE_CHEQUES_ESCOLHA'])await db.exec('CREATE TABLE '+schema+'."'+nome+'"('+cols(nome).join(',')+')');
  const query=async(sql,params)=>{
    const r=await db.query(sql.replace(/'LATIN1'/g,"'UTF8'"),params??[]);
    return {...r,rowCount:r.rows.length};
@@ -55,6 +56,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const ref={empresa:-1,saida:271974,pdv:0},payload={...ref,condicao:'V',valor:'10,00',dataPgto:'2026-12-25',observacao:'TESTE',requisicaoId:uuid()};
  const rollback=await svc.testarFluxoDireto(ref);
  assert.ok(rollback.inclusaoIdempotente&&rollback.edicaoIdempotente&&rollback.exclusaoIdempotente&&rollback.semPersistencia);
+ const ch=await svc.testarCheque(ref);assert.ok(ch.consultaControle&&ch.pagoN&&ch.semPersistencia);
  const rb=await svc.testarBaixaCredito(ref);assert.ok(rb.saldoConfirmado&&rb.baixaIdempotente&&rb.semPersistencia);
  assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,0);
  const dist=await svc.testarDistribuicao([{empresa:-1,saida:300002,pdv:0},{empresa:-1,saida:300003,pdv:0}]);assert.ok(dist.distribuicaoIdempotente&&dist.semPersistencia);
@@ -69,7 +71,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,valor:'11,00'}),/já utilizado/);
  await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,saida:20215,requisicaoId:uuid()}),/referência ambígua/);
  await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,pdv:3,requisicaoId:uuid()}),/referência ambígua/);
- await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,condicao:'C',requisicaoId:uuid()}),/à vista/);
+ await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,condicao:'C',requisicaoId:uuid()}),/Campos incompatíveis/);
  await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,prestacaoId:1,requisicaoId:uuid()}),/prestação/i);
  await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,valor:'70,01',requisicaoId:uuid()}),/excedente/);
  await assert.rejects(()=>svc.operarDireto('incluir',null,{...payload,valor:'1.000,00',requisicaoId:uuid()}),/Valor inválido/);
@@ -175,6 +177,24 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(path+'/distribuir','POST',ds,auth);assert.equal(res.status,200);assert.deepEqual((await res.json()).data.reciboOperacao,rd.reciboOperacao);
  const linhasDistribuidas=(await query('SELECT codigo,versao_operacao FROM erp_operacional.pagamentos_v2 WHERE numero_pedido IN (20217,20218)')).rows;
  assert.equal(linhasDistribuidas.length,2);assert.ok(linhasDistribuidas.every(x=>x.versao_operacao===null));
+ // Newly issued pending cheques are native and idempotent; no conversion to cash.
+ const cq={...ref,condicao:'C',dataVencimento:'2027-01-25',numeroCheque:'0123',titularCheque:'TITULAR TESTE',valor:'10,00',observacao:'TESTE',requisicaoId:uuid()};
+ res=await req(path,'POST',{...cq,prestacaoId:182},auth);assert.equal(res.status,409);
+ res=await req(path,'POST',cq,auth);assert.equal(res.status,201);const ca=(await res.json()).data;const cl=ca.pagamentos.find(x=>x.codigo===ca.codigo);
+ assert.equal(cl.pago,'N');assert.equal(cl.numeroCheque,'0123');
+ res=await req(path,'POST',cq,auth);assert.equal(res.status,200);
+ const conv={...ref,condicao:'V',dataPgto:'2026-12-25',valor:'10,00',requisicaoId:uuid(),versaoOperacao:cl.versaoOperacao};
+ res=await req(path+'/'+ca.codigo,'PUT',conv,auth);assert.equal(res.status,409);
+ const ced={...cq,numeroCheque:'0124',requisicaoId:uuid(),versaoOperacao:cl.versaoOperacao};
+ await query('UPDATE erp_operacional.pagamentos_v2 SET pago=$2 WHERE codigo=$1',[ca.codigo,'S']);
+ res=await req(path+'/'+ca.codigo,'PUT',ced,auth);assert.equal(res.status,409);
+ await query('UPDATE erp_operacional.pagamentos_v2 SET pago=$2 WHERE codigo=$1',[ca.codigo,'N']);
+ await query('INSERT INTO '+schema+'."GEORGE_CHEQUES_ESCOLHA"("CODIGO","CARRADA_PEDIDOS_PGTO_COD") VALUES(1,$1)',[ca.codigo]);
+ res=await req(path+'/'+ca.codigo,'PUT',ced,auth);assert.equal(res.status,409);
+ await query('DELETE FROM '+schema+'."GEORGE_CHEQUES_ESCOLHA" WHERE "CODIGO"=1');
+ res=await req(path+'/'+ca.codigo,'PUT',ced,auth);assert.equal(res.status,200);const cc=(await res.json()).data;
+ const cver=cc.pagamentos.find(x=>x.codigo===ca.codigo).versaoOperacao;
+ res=await req(path+'/'+ca.codigo+'?'+new URLSearchParams({...ref,versaoOperacao:cver,requisicaoId:uuid()}),'DELETE',null,auth);assert.equal(res.status,200);
  // Verify group cannot be partially removed, and the original receipt survives reversal.
  const grupo=await svc.buscarDistribuicoesPorCodigos(rd.aplicacoes.map(x=>x.codigo));assert.equal(grupo.size,2);assert.equal(grupo.get(rd.aplicacoes[0].codigo).id,ds.requisicaoId);
  const primeiro=rd.aplicacoes[0],estorno={distribuicaoId:ds.requisicaoId,codigo:primeiro.codigo,empresa:primeiro.empresa,saida:primeiro.saida,pdv:primeiro.pdv,confirmarEstorno:true,requisicaoId:uuid()};
