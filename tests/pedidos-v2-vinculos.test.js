@@ -7,6 +7,10 @@ const servicePath = require.resolve('../src/services/pedidos/pedidos-escrita.ser
 const contrato = require('../src/services/admin/migracao-firebird/contrato.json');
 const compatPath = require.resolve('../src/services/pedidos/identificadores-compat.service');
 const leituraPath = require.resolve('../src/services/pedidos/pedidos-v2-leitura.service');
+test('sintaxe exata dos arquivos da leitura de itens',()=>{
+ const {execFileSync}=require('node:child_process');
+ for(const path of [leituraPath,__filename])execFileSync(process.execPath,['--check',path]);
+});
 
 test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo e nunca altera histórico', async (t)=>{
  const db = new PGlite();
@@ -67,7 +71,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  await db.exec('INSERT INTO erp_operacional.mapa_itens_pedido(numero_pedido,sequencia_nova,saidaitem_origem,sequencia_original,linha_origem,saida_origem) VALUES(NULL,NULL,271975,3,2,999999)');
  // PGlite não disponibiliza a conversão LATIN1. A fixture contém somente bytes ASCII
  // nos itens de origem; o SQL exato com LATIN1 é validado no PostgreSQL do Render.
- const query=async(sql,params)=>{const r=await db.query(sql.replace(/convert_from\((src\."[^"]+"), 'LATIN1'\)/g,"convert_from($1, 'UTF8')"),params??[]);return {...r,rowCount:r.rows.length};};
+ const consultas=[];
+ const query=async(sql,params)=>{consultas.push(sql);const r=await db.query(sql.replace(/convert_from\((src\."[^"]+"), 'LATIN1'\)/g,"convert_from($1, 'UTF8')"),params??[]);return {...r,rowCount:r.rows.length};};
  require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:{query,connect:async()=>({query,release(){}})}};
  delete require.cache[servicePath];
  const service=require(servicePath);
@@ -88,7 +93,14 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.deepEqual((await query(vinculoHistorico.text,vinculoHistorico.values)).rows,[{codigo:16283,numero:'0020215',saida:999999,empresa:7,pdv:8}]);
  
 
+ consultas.length=0;
  const antes=await leitor.consultarItensLegado(20216);
+ assert.equal(consultas.filter(sql=>/FROM erp_operacional\.pedidos_itens_v2/i.test(sql)).length,1);
+ assert.ok(!consultas.some(sql=>/pagamentos_v2|pedido_valor_embutido_v2/.test(sql)));
+ assert.equal(antes.carradas[0].codigo,16283);
+ await db.exec('INSERT INTO erp_operacional.mapa_itens_pedido VALUES(20215,1,271977,5,3,20216)');
+ assert.equal(await leitor.consultarItensLegado(20216),null);
+ await db.exec('DELETE FROM erp_operacional.mapa_itens_pedido WHERE linha_origem=3');
  assert.equal(antes.numero_pedido,20215);
  assert.equal(antes.itens[0].saidaItem,271976);
  assert.equal(antes.itens[0].sequencia,4);
@@ -108,7 +120,11 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  const pedido=await service.inserir(payload);
  assert.equal(pedido.pedido.numero,20216);
  assert.ok(pedido.pedido.saidaCompat>testResult.saidaAposRollback);
+ consultas.length=0;
  const lido=await leitor.consultarItensLegado(pedido.pedido.saidaCompat);
+ assert.equal(consultas.filter(sql=>/FROM erp_operacional\.pedidos_itens_v2/i.test(sql)).length,1);
+ assert.ok(!consultas.some(sql=>/pagamentos_v2|pedido_valor_embutido_v2/.test(sql)));
+ assert.equal(lido.carradas[0].codigo_carrada,1718);
  assert.equal(lido.numero_pedido,20216);
  assert.equal(lido.itens[0].saidaItem,pedido.pedido.itens[0].saidaItem);
  // O filtro deve selecionar a chave V2 antes de ler itens e a linha física
