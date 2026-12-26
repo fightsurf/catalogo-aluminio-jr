@@ -246,6 +246,8 @@ async function conferirVinculoDireto(c,d,pg,prestacao,original){
  }
  const x=r.rows[0];
  if(r.rowCount!==1||m.rowCount||!x||x.origem_sistema!=='PEDIDO_LEGADO'||Number(x.id)!==original.pagamentoId||Number(x.prestacao_id)!==Number(prestacao.id)||x.credito_origem_id!=null||Number(x.origem_empresa)!==d.empresa||Number(x.origem_saida)!==d.saida||Number(x.origem_pdv)!==d.pdv||x.origem_empresa==null||x.origem_saida==null||x.origem_pdv==null||centavosBanco(x.valor)!==centavosBanco(pg.valor)||String(x.data_iso).slice(0,10)!==String(pg.data_pgto_iso).slice(0,10))throw erroDireto('Vínculo do pagamento com a prestação diverge do recibo ou do pedido.',409);
+ const credito=await c.query("SELECT 1 FROM public.prestacao_creditos_fornecedor WHERE pagamento_destino_id=$1 AND status='UTILIZADO'",[x.id]);
+ if(credito.rowCount)throw erroDireto('Pagamento vinculado a crédito utilizado.',409);
  const origens=await c.query('SELECT 1 FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1',[x.id]);
  if(origens.rowCount)throw erroDireto('O pagamento pertence a distribuição; altere o conjunto.',409);
  return x;
@@ -484,12 +486,106 @@ async function testarPrestacao(ref,refs,prestacaoId,prestacaoFechadaId){
   assert.equal((await totaisPrestacao(c,prestacaoId)).pago,antes.pago+hs[0].aberto+1);
   const vinculos=await c.query('SELECT origem_pagamento_codigo FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1 ORDER BY origem_pagamento_codigo',[info.pagamentoId]);
   assert.deepEqual(vinculos.rows.map(x=>Number(x.origem_pagamento_codigo)),distribuido.recibo.aplicacoes.map(x=>x.codigo));
-  return {codigos:distribuido.recibo.aplicacoes.map(x=>x.codigo),ids:[dist.requisicaoId],pagamentosPrestacao:[info.pagamentoId]};
+  const primeiro=distribuido.recibo.aplicacoes[0];
+  const estorno={distribuicaoId:dist.requisicaoId,codigo:primeiro.codigo,empresa:primeiro.empresa,saida:primeiro.saida,pdv:primeiro.pdv,confirmarEstorno:true,requisicaoId:crypto.randomUUID()};
+  await assert.rejects(()=>estornarDistribuicaoNaTransacao(c,{...estorno,saida:123}),/não corresponde/);
+  const e=await estornarDistribuicaoNaTransacao(c,estorno),re=await estornarDistribuicaoNaTransacao(c,estorno);
+  assert.equal(re.reutilizada,true);assert.deepEqual(e.recibo,re.recibo);assert.deepEqual(await totaisPrestacao(c,prestacaoId),antes);
+  await assert.rejects(()=>estornarDistribuicaoNaTransacao(c,{...estorno,requisicaoId:crypto.randomUUID()}),/já foi estornada/);
+  return {codigos:distribuido.recibo.aplicacoes.map(x=>x.codigo),ids:[dist.requisicaoId,estorno.requisicaoId],pagamentosPrestacao:[info.pagamentoId]};
  },{testeReversao:true});
- const out={prestacaoId,codigos:[...rDireto.pagamento.codigos,...rDistribuido.pagamento.codigos],ids:[...rDireto.pagamento.ids,...rDistribuido.pagamento.ids],pagamentosPrestacao:[...rDireto.pagamento.pagamentosPrestacao,...rDistribuido.pagamento.pagamentosPrestacao],direto:true,edicao:true,exclusao:true,prestacaoFechadaProtegida:true,distribuidoUnico:true,origensConferidas:true,totaisConferidos:true,reenvioIdempotente:true};
+ const out={prestacaoId,codigos:[...rDireto.pagamento.codigos,...rDistribuido.pagamento.codigos],ids:[...rDireto.pagamento.ids,...rDistribuido.pagamento.ids],pagamentosPrestacao:[...rDireto.pagamento.pagamentosPrestacao,...rDistribuido.pagamento.pagamentosPrestacao],direto:true,edicao:true,exclusao:true,prestacaoFechadaProtegida:true,distribuidoUnico:true,estornoConjunto:true,origensConferidas:true,totaisConferidos:true,reenvioIdempotente:true};
  const x=await pool.query('SELECT (SELECT count(*) FROM erp_operacional.pagamentos_v2 WHERE codigo=ANY($1::int[])) pagamentos,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=ANY($2::uuid[])) operacoes,(SELECT count(*) FROM public.prestacao_pagamentos WHERE id=ANY($3::int[])) prestacoes,(SELECT count(*) FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=ANY($3::int[])) origens',[out.codigos,out.ids,out.pagamentosPrestacao]);
  assert.ok(Object.values(x.rows[0]).every(n=>Number(n)===0));
  return {...out,semPersistencia:true};
+}
+// Estorno de um grupo: o recibo original é a fonte de verdade. Um único
+// pedido não pode ser excluído isoladamente da distribuição.
+function normalizarEstorno(p){
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['distribuicaoId','codigo','empresa','saida','pdv','confirmarEstorno','requisicaoId'].includes(k)))throw erroDireto('Campos inválidos para estorno da distribuição.');
+ if(!uuid.test(p.requisicaoId||'')||!uuid.test(p.distribuicaoId||'')||p.confirmarEstorno!==true)throw erroDireto('Confirme a distribuição original e o identificador da requisição.');
+ const d={distribuicaoId:p.distribuicaoId.toLowerCase(),codigo:inteiroExato(p.codigo,'código',{positivo:true}),empresa:inteiroExato(p.empresa??-1,'empresa'),saida:inteiroExato(p.saida,'saída',{positivo:true}),pdv:inteiroExato(p.pdv??0,'PDV')};
+ return {d,id:p.requisicaoId.toLowerCase(),hash:crypto.createHash('sha256').update(JSON.stringify(['estorno-distribuicao-v1',d])).digest('hex')};
+}
+async function estornarDistribuicaoNaTransacao(c,payload){
+ const {d,id,hash}=normalizarEstorno(payload);
+ const anterior=await c.query('SELECT hash,recibo FROM '+OPERACOES+' WHERE requisicao_id=$1::uuid',[id]);
+ if(anterior.rowCount){
+  if(anterior.rows[0].hash!==hash)throw erroDireto('Identificador de requisição já utilizado com outros dados.',409,'REQUISICAO_CONFLITANTE');
+  const recibo=anterior.rows[0].recibo;
+  return {recibo,reutilizada:true,detalhe:await detalheNaTransacao(c,recibo)};
+ }
+ const origem=await c.query("SELECT recibo FROM "+OPERACOES+" WHERE requisicao_id=$1::uuid AND acao='distribuir'",[d.distribuicaoId]);
+ const original=origem.rows[0]?.recibo,aplicacoes=original?.aplicacoes;
+ if(origem.rowCount!==1||!Array.isArray(aplicacoes)||!aplicacoes.length||!aplicacoes.some(a=>a.codigo===d.codigo&&a.empresa===d.empresa&&a.saida===d.saida&&a.pdv===d.pdv))throw erroDireto('Distribuição original não corresponde ao pagamento selecionado.',409);
+ const ja=await c.query("SELECT 1 FROM "+OPERACOES+" WHERE acao='excluir' AND recibo->>'distribuicaoOriginal'=$1",[d.distribuicaoId]);
+ if(ja.rowCount)throw erroDireto('Esta distribuição já foi estornada.',409);
+ const info=original.prestacaoVinculada,prestacao=await bloquearPrestacao(c,info?.id);
+ await c.query('LOCK TABLE public.prestacao_pagamentos,public.prestacao_pagamento_origens,public.cliente_credito_lancamentos IN SHARE ROW EXCLUSIVE MODE');
+ const totaisAntes=await conferirPrestacao(c,prestacao);
+ const codigos=aplicacoes.map(a=>a.codigo);
+ if(new Set(codigos).size!==codigos.length)throw erroDireto('Distribuição original contém códigos repetidos.',409);
+ const diretos=await c.query('SELECT 1 FROM public.prestacao_pagamentos WHERE origem_pagamento_codigo=ANY($1::bigint[])',[codigos]);
+ if(diretos.rowCount)throw erroDireto('A distribuição possui vínculo direto inesperado; revisão necessária.',409);
+ const origens=await c.query('SELECT * FROM public.prestacao_pagamento_origens WHERE origem_pagamento_codigo=ANY($1::bigint[])',[codigos]);
+ if(!info&&origens.rowCount)throw erroDireto('Distribuição possui vínculos não registrados no recibo.',409);
+ if(info){
+  const r=await c.query('SELECT *,data_pagamento::text AS data_iso FROM public.prestacao_pagamentos WHERE id=$1 AND prestacao_id=$2',[info.pagamentoId,info.id]),pg=r.rows[0];
+  const total=centavosBanco(original.valorRecebido);
+  if(r.rowCount!==1||pg.origem_sistema!=='PEDIDO_LEGADO_DISTRIBUICAO'||pg.origem_pagamento_codigo!==null||pg.credito_origem_id!==null||pg.data_iso!==original.dataPgto||centavosBanco(pg.valor)!==total||origens.rowCount!==aplicacoes.length)throw erroDireto('Pagamento original da prestação diverge do recibo.',409);
+  for(const a of aplicacoes){
+   const matches=origens.rows.filter(o=>Number(o.origem_pagamento_codigo)===a.codigo);
+   const o=matches[0];
+   if(matches.length!==1||Number(o.prestacao_pagamento_id)!==info.pagamentoId||o.origem_empresa==null||o.origem_saida==null||o.origem_pdv==null||Number(o.origem_empresa)!==a.empresa||Number(o.origem_saida)!==a.saida||Number(o.origem_pdv)!==a.pdv)throw erroDireto('Origem da distribuição divergente; estorno bloqueado.',409);
+  }
+  const todas=await c.query('SELECT count(*)::int AS n FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1',[info.pagamentoId]);
+  if(todas.rows[0].n!==aplicacoes.length)throw erroDireto('Prestação contém outras origens; estorno bloqueado.',409);
+  const credito=await c.query("SELECT 1 FROM public.prestacao_creditos_fornecedor WHERE pagamento_destino_id=$1 AND status='UTILIZADO'",[info.pagamentoId]);
+  if(credito.rowCount)throw erroDireto('Pagamento da prestação vinculado a crédito utilizado.',409);
+ }
+ const plano=[];let total=0,anchor=null;
+ for(const a of aplicacoes){
+  const h=await resolverPedido(c,a),saldo=await conferirSaldo(c,a,h),pg=saldo.ativos.find(x=>x.codigo===a.codigo);
+  if(h.favorecido!==original.cliente.favorecido||!pg||pg.condicao!=='V'||pg.pago!=='S'||pg.classificacao!=='direto'||pg.versao_operacao!=null||pg.data_pgto_iso!==original.dataPgto||String(pg.observacao??'')!==String(original.observacao??'')||centavosBanco(pg.valor)!==centavosBanco(a.valorAplicado))throw erroDireto('Pagamento distribuído mudou ou não está disponível para estorno.',409);
+  const valor=centavosBanco(pg.valor);total+=valor;plano.push({a,h,saldo,valor});
+  if(a.codigo===d.codigo)anchor=h;
+ }
+ if(total!==centavosBanco(original.valorRecebido))throw erroDireto('Valor original da distribuição diverge da soma dos pagamentos.',409);
+ if(info){
+  const delOrigens=await c.query('DELETE FROM public.prestacao_pagamento_origens WHERE prestacao_pagamento_id=$1 RETURNING id',[info.pagamentoId]);
+  const delPg=await c.query('DELETE FROM public.prestacao_pagamentos WHERE id=$1 RETURNING id',[info.pagamentoId]);
+  if(delOrigens.rowCount!==aplicacoes.length||delPg.rowCount!==1)throw Error('Estorno da prestação incompleto.');
+ }
+ const atualizadas=[];
+ for(const {a,h,saldo,valor} of plano){
+  try{await alterarNaTransacao(c,a.codigo,{numero_pedido:h.numero_pedido},{excluir:true});}
+  catch(e){if(!e.code&&/Pagamento histórico ou vinculado|Alteração de cheque|fora do fluxo/.test(e.message))throw erroDireto(e.message,409);throw e;}
+  const novo=await conferirSaldo(c,a,h);
+  if(novo.lancado!==saldo.lancado-valor)throw Error('Saldo do pedido não conferiu após estorno.');
+  atualizadas.push({...a,codigoCarrada:novo.detalhe.pedido.carradaAtual?.codigo??null,saldoAposEstorno:(novo.total-novo.lancado)/100});
+ }
+ if(prestacao)await fecharPrestacaoNaTransacao(c,prestacao,totaisAntes,-total,'DELETAR_PAGAMENTO_DISTRIBUIDO','Estorno completo da distribuição '+d.distribuicaoId+' (transação PostgreSQL).');
+ const recibo={requisicaoId:id,acao:'excluir',distribuicaoOriginal:d.distribuicaoId,codigo:d.codigo,numeroPedido:anchor.numero_pedido,empresa:d.empresa,saida:d.saida,pdv:d.pdv,valorEstornado:total/100,aplicacoes:atualizadas};
+ if(info)recibo.prestacaoVinculada=info;
+ await guardarRecibo(c,id,hash,recibo);
+ return {recibo,reutilizada:false,detalhe:await detalheNaTransacao(c,recibo)};
+}
+async function estornarDistribuicao(payload,opcoes={}){
+ const r=await transacao(c=>estornarDistribuicaoNaTransacao(c,payload),opcoes);
+ return r.pagamento;
+}
+async function buscarDistribuicoesPorCodigos(codigos){
+ if(!Array.isArray(codigos)||!codigos.length)return new Map();
+ const res=await pool.query(`SELECT (a->>'codigo')::int AS codigo, o.requisicao_id::text AS id,
+ o.recibo->'valorRecebido' AS valor, jsonb_array_length(o.recibo->'aplicacoes') AS quantidade,
+ o.recibo->'prestacaoVinculada' AS prestacao
+ FROM erp_operacional.pagamentos_v2_operacoes o
+ CROSS JOIN LATERAL jsonb_array_elements(o.recibo->'aplicacoes') a
+ WHERE o.acao='distribuir' AND (a->>'codigo')::int=ANY($1::int[])
+ AND NOT EXISTS(SELECT 1 FROM erp_operacional.pagamentos_v2_operacoes e WHERE e.acao='excluir' AND e.recibo->>'distribuicaoOriginal'=o.requisicao_id::text)`,[codigos]);
+ const mapa=new Map();
+ for(const r of res.rows){if(mapa.has(r.codigo))throw Error('Pagamento em mais de uma distribuição.');mapa.set(r.codigo,{id:r.id,valor:Number(r.valor),quantidade:r.quantidade,prestacaoId:r.prestacao?.id??null,prestacaoTitulo:r.prestacao?.titulo??null});}
+ return mapa;
 }
 async function testarFluxoDireto(ref){
  const assert=require('node:assert/strict');
@@ -554,4 +650,4 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos};
