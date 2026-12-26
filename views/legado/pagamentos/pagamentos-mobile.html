@@ -186,7 +186,7 @@
         if(recibo?.requisicaoId!==payload.requisicaoId||!Number.isSafeInteger(Number(recibo?.codigo))||Number(recibo.codigo)<=0)throw Error('Resposta não confirmou o recibo financeiro.');
         controlePagamento.concluir(payload.requisicaoId);
         concluido=true;
-        if(data?.pedido&&data?.resumo)aplicarDetalhe(data);
+        if(data?.pedido&&data?.resumo)aplicarDetalhe(data,{prestacaoWhatsappId:(!data.reutilizada&&recibo.acao==='incluir')?recibo.prestacaoVinculada?.id:null});
         setMensagem(data.reutilizada?'Operação original recuperada; nenhuma gravação duplicada.':'Operação financeira confirmada.','sucesso');
       }catch(error){
         if(!concluido&&error.pagamentoNaoGravado&&(!reenvio||error.codigoErro==='REQUISICAO_NAO_GRAVADA')){
