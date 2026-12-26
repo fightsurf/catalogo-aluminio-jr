@@ -221,6 +221,7 @@
           <button id="btnImprimirRelatorioProducao" class="secundario oculto" type="button">🖨️👷 Imprimir relatório para produção</button>
           <button id="btnNovoPedido" class="secundario">🧹 Limpar pedido</button>
           <button id="btnSalvarPedido" class="acao-principal">💾 Salvar pedido</button>
+          <button id="btnReenviarPendente" type="button" hidden style="display:none" class="secundario">Conferir / reenviar pedido pendente</button>
         </div>
 
         <div id="resultadoSucesso" class="resultado-sucesso"></div>
@@ -248,6 +249,7 @@
 
   <script src="/js/perfil-compras-chart.js"></script>
   <script src="/js/pedido-valor-embutido.js"></script>
+  <script src="/js/pedido-requisicao.js"></script>
   <script>
     const mensagem = document.getElementById('mensagem');
     const buscaCliente = document.getElementById('buscaCliente');
@@ -316,6 +318,30 @@
     let timerBuscaCliente = null;
     let sequenciaBuscaCliente = 0;
     let salvando = false;
+
+    const controleRequisicao = PedidoRequisicao.criar(window);
+    const btnReenviarPendente = document.getElementById('btnReenviarPendente');
+    function atualizarPendente() {
+      if (salvamentoIncerto) {
+        btnSalvarPedido.disabled = true;
+        btnNovoPedido.disabled = true;
+      }
+      btnReenviarPendente.hidden = !salvamentoIncerto;
+      btnReenviarPendente.style.display = salvamentoIncerto ? '' : 'none';
+      btnReenviarPendente.disabled = salvando;
+    }
+    function restaurarPendente() {
+      try {
+        if (controleRequisicao.obter()) {
+          salvamentoIncerto = true;
+          setMensagem('Há um pedido pendente nesta aba. Confira/reenvie a solicitação original antes de criar outro.', true);
+        }
+      } catch (error) {
+        salvamentoIncerto = true;
+        setMensagem('Não foi possível conferir os pedidos pendentes: ' + error.message, true);
+      }
+      atualizarPendente();
+    }
     let envioFotosEmAndamento = false;
     let carradasDisponiveis = [];
 
@@ -384,6 +410,7 @@
       if (!response.ok) {
         const erro = new Error(json?.detalhe || json?.erro || json?.message || 'Erro na requisição.');
         erro.pedidoNaoGravado = json?.pedidoNaoGravado === true;
+        erro.codigo = json?.codigo;
         throw erro;
       }
       return json;
@@ -1669,8 +1696,26 @@
       };
     }
 
-    async function salvarPedido() {
-      if (salvando || salvamentoIncerto) return;
+    async function salvarPedido(reenvio = false) {
+      if (salvando || (salvamentoIncerto && !reenvio)) return;
+      let pendente;
+      try {
+        pendente = controleRequisicao.obter();
+        if (reenvio && !pendente) throw new Error('Nenhuma solicitação pendente recuperável.');
+        if (!reenvio && pendente) {
+          salvamentoIncerto = true;
+          atualizarPendente();
+          setMensagem('Há um pedido pendente. Use Conferir / reenviar.', true);
+          return;
+        }
+        if (reenvio && !window.confirm('Reenviar exatamente o pedido pendente? Se não tiver sido gravado, será gravado agora.')) return;
+      } catch (error) {
+        salvamentoIncerto = true;
+        atualizarPendente();
+        setMensagem(error.message, true);
+        return;
+      }
+      if (!reenvio) {
       if (btnImportarRelatorio.disabled) {
         setMensagem('Aguarde a importação dos itens terminar antes de salvar.', true);
         return;
@@ -1691,8 +1736,8 @@
         return;
       }
 
+      }
       let enviouPedido = false;
-      let respostaConhecida = false;
       const controlesSalvamento = [];
       try {
         salvando = true;
@@ -1704,6 +1749,7 @@
         btnNovoPedido.disabled = true;
         renderItensPedido();
         resultadoSucesso.style.display = 'none';
+        if (!pendente) {
         setMensagem('Conferindo preços mínimos atuais antes de salvar...');
         const { corrigidos, abaixoDoMinimoManuais } = await conferirPrecosMinimosAntesDeSalvar();
         if (corrigidos.length) {
@@ -1725,10 +1771,13 @@
         }
         setMensagem('Salvando pedido...');
 
-        const payloadPedido = montarPayload();
-        const clienteEnviado = { ...clienteSelecionado };
-        const vendedorEnviado = { ...obterVendedorSelecionado() };
-        const itensEnviados = itensPedido.map((item) => ({ ...item }));
+        pendente = controleRequisicao.iniciar(montarPayload(), {
+          clienteEnviado: { nome: clienteSelecionado?.nome, telefonePrincipal: clienteSelecionado?.telefonePrincipal || clienteSelecionado?.telefone1 },
+          vendedorEnviado: { ...obterVendedorSelecionado() },
+          itensEnviados: itensPedido.map(({item_legado,nome,quantidade,preco}) => ({item_legado,nome,quantidade,preco}))
+        });
+        }
+        const {payload:payloadPedido,contexto:{clienteEnviado,vendedorEnviado,itensEnviados}} = pendente;
         enviouPedido = true;
         const response = await fetch('/api/legado/pedidos-insercao-v2', {
           method: 'POST',
@@ -1737,10 +1786,8 @@
         });
 
 
-if (!response.ok && response.status < 500) respostaConhecida = true;
 const json = await lerJson(response);
 if (json?.salvamentoIncerto) {
-  respostaConhecida = true;
   salvamentoIncerto = true;
   setMensagem(json.avisoValorEmbutido || json.aviso || 'O resultado da gravação não foi confirmado. Consulte o pedido antes de tentar novamente.', true);
   return;
@@ -1750,7 +1797,9 @@ const idPedidoGravado = Number(pedido?.idMestre ?? pedido?.saida);
 if (!Number.isSafeInteger(idPedidoGravado) || idPedidoGravado <= 0 || !String(pedido?.numero || '').trim()) {
   throw new Error('A resposta não confirmou o código do pedido salvo.');
 }
-respostaConhecida = true;
+controleRequisicao.concluir(payloadPedido.requisicaoId);
+pendente = null;
+salvamentoIncerto = false;
 const vendedorSelecionado = vendedorEnviado;
 const carradaVinculada = json?.carradaVinculada?.sucesso ? json.carradaVinculada : null;
 const avisos = [];
@@ -1834,18 +1883,18 @@ setMensagem([
   ...avisos
 ].filter(Boolean).join(' '));
       } catch (error) {
-        if (enviouPedido && !respostaConhecida && !error.pedidoNaoGravado) {
-          salvamentoIncerto = true;
-          setMensagem('A conexão foi interrompida durante a gravação. Consulte o pedido antes de tentar novamente; ele pode já ter sido salvo.', true);
-        } else {
-          setMensagem(error.message, true);
-        }
+        if (pendente && enviouPedido && error.pedidoNaoGravado && (!reenvio || error.codigo === 'REQUISICAO_NAO_GRAVADA')) {
+          try { controleRequisicao.concluir(pendente.payload.requisicaoId); salvamentoIncerto = false; }
+          catch (e) { salvamentoIncerto = true; }
+        } else if (pendente && (enviouPedido || reenvio)) salvamentoIncerto = true;
+        setMensagem((salvamentoIncerto ? 'Gravação não confirmada. Confira/reenvie a solicitação original. ' : '') + error.message, true);
       } finally {
         salvando = false;
         controlesSalvamento.forEach(({ controle, disabled }) => { controle.disabled = disabled; });
         atualizarBotoesAcao();
         btnSalvarPedido.disabled = !!ultimoPedidoSalvo?.numero || salvamentoIncerto;
         btnNovoPedido.disabled = salvamentoIncerto;
+        atualizarPendente();
         renderItensPedido();
       }
     }
@@ -2002,7 +2051,8 @@ setMensagem([
       }
     });
     btnCalcularVolumes.addEventListener('click', calcularVolumesPedido);
-    btnSalvarPedido.addEventListener('click', salvarPedido);
+    btnSalvarPedido.addEventListener('click', () => salvarPedido());
+    btnReenviarPendente.addEventListener('click', () => salvarPedido(true));
     btnResumoPedidoIA.addEventListener('click', () => window.PedidoResumoIA.abrir({ idMestre: obterIdPedidoAtual(), telefone: obterTelefoneClienteAtual() }));
     btnPromocaoPosVenda.addEventListener('click', () => window.promocaoPosVenda?.abrir(ultimoPedidoSalvo));
     btnNovoPedido.addEventListener('click', limparPedidoCompleto);
@@ -2235,6 +2285,7 @@ setMensagem([
     atualizarBotoesAcao();
     carregarClientePreSelecionado();
     carregarRelatorioWhatsappRecebido();
+    restaurarPendente();
   </script>
   <script src="/js/pedido-resumo-ia.js"></script>
   <script src="/js/promocao-posvenda-pedido.js"></script>
