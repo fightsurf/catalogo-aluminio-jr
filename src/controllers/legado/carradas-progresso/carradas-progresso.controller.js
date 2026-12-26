@@ -37,7 +37,8 @@ async function calcularQuantidadeVolumesPedido(req, res) {
   try {
     const data = await service.calcularQuantidadeVolumesPedido({
       codigoCarrada: req.params.codigo,
-      numeroPedido: req.params.numeroPedido
+      numeroPedido: req.params.numeroPedido,
+      identidade: req.body?.identidade
     });
 
     return res.status(200).json({ success: true, data });
@@ -51,7 +52,8 @@ async function salvarQuantidadeVolumesManual(req, res) {
     const data = await service.salvarQuantidadeVolumesManual({
       codigoCarrada: req.params.codigo,
       numeroPedido: req.params.numeroPedido,
-      quantidade: req.body?.quantidade
+      quantidade: req.body?.quantidade,
+      identidade: req.body?.identidade
     });
 
     return res.status(200).json({ success: true, data });
@@ -350,3 +352,4 @@ module.exports = {
   perguntarRepeticaoLocalEntrega,
   enviarWhatsappCarradaLote
 };
+

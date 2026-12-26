@@ -43,7 +43,12 @@ jobs:
         run: |
           node --check src/services/legado/carradas-progresso/volumes-v2.service.js
           node --check tests/volumes-v2.test.js
-          NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules" node --test tests/volumes-v2.test.js
+          node --check tests/volumes-v2-http.test.js
+          node --check src/controllers/legado/carradas-progresso/carradas-progresso.controller.js
+          node --check src/routes/legado/carradas-progresso/carradas-progresso.routes.js
+          node -e 'const fs=require("fs");const h=fs.readFileSync("views/legado/carradas/carradas-progresso.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/progresso-ui.js",s[1])'
+          node --check "$RUNNER_TEMP/progresso-ui.js"
+          NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules" node --test tests/volumes-v2.test.js tests/volumes-v2-http.test.js
       - name: Regressao sem banco externo
         run: |
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
@@ -58,3 +63,4 @@ jobs:
           node --check tests/mcp-pedido-gestao.test.js
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
           node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js
+

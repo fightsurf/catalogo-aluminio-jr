@@ -5,6 +5,43 @@ const M = 'erp_operacional.mapa_numero_pedido';
 const O = 'fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS"';
 const F = 'public.carradas_pedidos_fases';
 const E = 'public.carradas_pedidos_etiquetas_volumes';
+const I = 'erp_operacional.pedidos_itens_v2';
+
+// A versão e as três chaves técnicas são entregues à tela sem fallback.
+async function buscarVersoesDaCarrada(c, codigoCarrada) {
+  const r = await c.query(`SELECT v.codigo, trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END) AS numero,
+    CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END AS saida,
+    CASE WHEN m.numero_pedido IS NULL THEN -1 ELSE m.empresa_origem END AS empresa,
+    CASE WHEN m.numero_pedido IS NULL THEN 0 ELSE m.pdv_origem END AS pdv,
+    h.dtmodificacao::text AS versao,v.qtde_volume,
+    (SELECT count(*)::int FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND (f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END OR trim(f.numero_pedido)=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END))) AS fases,
+    (SELECT bool_or(f.valor_boolean) FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND f.codigo_carrada=v.codigo_carrada AND f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END AND f.numero_pedido=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END)) AS fase
+    FROM ${V} v JOIN ${H} h USING(numero_pedido) LEFT JOIN ${M} m USING(numero_pedido)
+    WHERE v.codigo_carrada=$1 AND v.classificacao='direto'`, [codigoCarrada]);
+  return r.rows;
+}
+async function calcularNaTransacao(c, numeroPedido) {
+  const r = await c.query(`SELECT i.sequencia,i.item,i.descricao,i.quantidade,p.id AS produto_id,p.nome AS produto,p.capacidade_caixa
+    FROM ${I} i LEFT JOIN public.produtos p ON p.item_legado=i.item
+    WHERE i.numero_pedido=$1 AND COALESCE(trim(upper(i.situacao)),'')<>'C'
+    ORDER BY i.sequencia`,[numeroPedido]);
+  if (!r.rows.length) fail('Pedido sem itens para calcular volumes.');
+  const vistos = new Set();
+  let soma = 0;
+  const itens = r.rows.map(row=>{
+    if (vistos.has(row.sequencia) || row.produto_id == null || row.capacidade_caixa == null ||
+      !Number.isFinite(Number(row.capacidade_caixa)) || Number(row.capacidade_caixa)<0 ||
+      row.quantidade == null || !Number.isFinite(Number(row.quantidade)) || Number(row.quantidade)<0) fail('Item sem capacidade ou associação única: informe os volumes manualmente.');
+    vistos.add(row.sequencia);
+    const capacidade=Number(row.capacidade_caixa), quantidade=Number(row.quantidade);
+    const volumes=capacidade===0?'IGNORADO':quantidade/capacidade;
+    if (capacidade) soma+=volumes;
+    return {produto_id:row.produto_id,produto:row.produto,quantidade,multiplicador:1,quantidade_final:quantidade,capacidade_caixa:capacidade,volumes};
+  });
+  const quantidade=Math.ceil(soma);
+  if (!inteiro(quantidade) || quantidade<0) fail('Quantidade calculada fora da faixa.');
+  return {quantidade,itens};
+}
 const fail = message => { throw Object.assign(new Error(message), {statusCode:409}); };
 const inteiro = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
 const texto = n => String(n ?? '').trim();
@@ -12,13 +49,14 @@ const texto = n => String(n ?? '').trim();
 // Somente dentro de transacao com as mesmas travas do escritor de carradas.
 // Nenhum aviso externo e nenhuma atualizacao do espelho de origem.
 async function salvarNaTransacao(c, p) {
-  const {codigoCarrada, numeroPedido, saida, empresa, pdv, quantidade, concluido, versao} = p;
-  if (![codigoCarrada,saida,empresa,pdv,quantidade].every(inteiro) || codigoCarrada <= 0 || quantidade < 0 || typeof concluido !== 'boolean' || typeof versao !== 'string' || !versao || typeof numeroPedido !== 'string' || !numeroPedido || numeroPedido !== numeroPedido.trim()) fail('Identidade, versao ou volumes invalidos.');
+  const {codigoCarrada, numeroPedido, saida, empresa, pdv, concluido, versao, automatico=false} = p;
+  let quantidade=p.quantidade, itens=[];
+  if (![codigoCarrada,saida,empresa,pdv].every(inteiro) || codigoCarrada <= 0 || (automatico !== false && automatico !== true) || (automatico ? concluido !== false : !inteiro(quantidade) || quantidade < 0) || typeof concluido !== 'boolean' || typeof versao !== 'string' || !versao || typeof numeroPedido !== 'string' || !numeroPedido || numeroPedido !== numeroPedido.trim()) fail('Identidade, versao ou volumes invalidos.');
   const r = await c.query('SELECT h.*, h.dtmodificacao::text AS versao, m.numero_pedido AS mapa, m.numero_original, m.saida_origem, m.empresa_origem, m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE ((m.numero_pedido IS NOT NULL AND m.saida_origem=$1 AND m.empresa_origem=$2 AND m.pdv_origem=$3) OR (m.numero_pedido IS NULL AND h.saida_compat=$1 AND $2=-1 AND $3=0)) FOR UPDATE OF h',[saida,empresa,pdv]);
   if (r.rows.length !== 1) fail('Identidade de pedido inexistente ou ambigua.');
   const h = r.rows[0];
   if (texto(h.mapa == null ? h.numero : h.numero_original) !== numeroPedido) fail('Numero comercial divergente.');
-  if (h.versao !== versao) fail('Versao desatualizada.');
+  if (h.versao !== versao) fail('Versao desatualizada. Atualize a tela.');
   if (h.situacao !== 'N' || h.tipopadrao !== 1 || h.dataentregue != null || h.datacancelamento != null || texto(h.campo01)) fail('Pedido cancelado, entregue ou expedido.');
   const links = (await c.query('SELECT * FROM '+V+' WHERE numero_pedido=$1 FOR UPDATE',[h.numero_pedido])).rows;
   if (links.length !== 1 || links[0].codigo_carrada !== codigoCarrada || links[0].classificacao !== 'direto' || links[0].entrega != null || texto(links[0].obs_entrega)) fail('Vinculo unico direto e sem entrega obrigatorio.');
@@ -31,11 +69,13 @@ async function salvarNaTransacao(c, p) {
   // A confirmação silenciosa também pode existir apenas como fase booleana.
   const etiquetasSilenciosas = (await c.query("SELECT 1 FROM "+F+" WHERE fase_codigo='ETIQUETA_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) AND valor_boolean IS TRUE LIMIT 1",[saida,numeroPedido])).rows;
   const anterior = fases[0];
+  if (automatico) ({quantidade,itens}=await calcularNaTransacao(c,h.numero_pedido));
   if ((etiquetas.length || etiquetasSilenciosas.length) && (h.volumes == null || v.qtde_volume == null || Number(h.volumes)!==quantidade || Number(v.qtde_volume)!==quantidade || !concluido || anterior?.valor_boolean!==true)) fail('Etiqueta enviada ou confirmada: revisao necessaria.');
-  if (h.volumes != null && v.qtde_volume != null && Number(h.volumes)===quantidade && Number(v.qtde_volume)===quantidade && anterior?.valor_boolean===concluido) return {alterado:false,versao,quantidade,concluido};
+  if (h.volumes != null && v.qtde_volume != null && Number(h.volumes)===quantidade && Number(v.qtde_volume)===quantidade && anterior?.valor_boolean===concluido) return {alterado:false,versao,quantidade,concluido,confirmacaoNova:false,itens};
   const atualizado = (await c.query("UPDATE "+H+" SET volumes=$2,dtmodificacao=greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond') WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[h.numero_pedido,quantidade])).rows[0];
   await c.query('UPDATE '+V+' SET qtde_volume=$2 WHERE codigo=$1',[v.codigo,quantidade]);
   await c.query("INSERT INTO "+F+" (codigo_carrada,numero_pedido,saida,fase_codigo,valor_boolean) VALUES ($1,$2,$3,'QTDE_VOLUMES',$4) ON CONFLICT (codigo_carrada,numero_pedido,fase_codigo) DO UPDATE SET valor_boolean=EXCLUDED.valor_boolean,updated_at=now()",[codigoCarrada,numeroPedido,saida,concluido]);
-  return {alterado:true,versao:atualizado.versao,quantidade,concluido};
+  return {alterado:true,versao:atualizado.versao,quantidade,concluido,confirmacaoNova:concluido && anterior?.valor_boolean!==true,itens};
 }
-module.exports = {salvarNaTransacao};
+module.exports = {salvarNaTransacao,buscarVersoesDaCarrada};
+

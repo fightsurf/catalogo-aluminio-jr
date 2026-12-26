@@ -7,7 +7,6 @@ const whatsappService = require('../../whatsapp/envio-whatsapp.service');
 const notificacoesConfig = require('./progresso-notificacoes-config.service');
 const carradasStatusResumoService = require('./carradas-status-resumo.service');
 const legadoBridgeService = require('../legadoBridge.service');
-const pedidosLegadoService = require('../pedido/pedidosLegado.service');
 const pedidosClienteService = require('../pedidos-cliente/pedidos-cliente.service');
 const agenciasRecebimentoService = require('../../logistica/agenciaRecebimentoService');
 
@@ -967,6 +966,10 @@ async function buscarMatriz(codigoCarradaParam) {
     buscarLocalEntregaRowsDosPedidos(pedidos)
   ]);
 
+  const volumesHabilitados = ['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA'].every(k=>process.env[k]==='1');
+  const versoesVolumes = volumesHabilitados
+    ? await require('./volumes-v2.service').buscarVersoesDaCarrada(pool,codigoCarrada)
+    : [];
   const pagamentoEntries = await Promise.all(
     pedidos.map(async (pedido) => [String(pedido.numero), await buscarDetalhePagamentoDoPedido(pedido)])
   );
@@ -1001,6 +1004,16 @@ async function buscarMatriz(codigoCarradaParam) {
 
     return {
       numero: numeroPedido,
+      volumesIdentidade: (() => {
+        const rows=versoesVolumes.filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
+          v.saida===pedido.saida && v.empresa===pedido.empresa && v.pdv===pedido.pdv &&
+          Number(v.qtde_volume??0)===Number(pedido.qtdeVolume??pedido.volumes??0) &&
+          (v.fases===0 || (v.fases===1 && typeof v.fase==='boolean')) && Boolean(v.fase)===Boolean(fases.QTDE_VOLUMES.concluido) &&
+          [v.saida,v.empresa,v.pdv].every(Number.isInteger) && typeof v.versao==='string' && v.versao);
+        if(rows.length!==1 || pedidos.filter(p=>String(p.numero)===numeroPedido).length!==1)return null;
+        const {saida,empresa,pdv,versao}=rows[0];
+        return {saida,empresa,pdv,versao};
+      })(),
       saida: pedido.saida ?? null,
       empresa: pedido.empresa ?? -1,
       pdv: pedido.pdv ?? 0,
@@ -1395,95 +1408,51 @@ async function salvarMarcacaoSilenciosaEspecial({ codigoCarrada: codigoCarradaPa
   });
 }
 
-async function calcularQuantidadeVolumesPedido({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam }) {
+// A tela envia a versão lida e a identidade técnica completa. Nunca resolve
+// escrita pelo número comercial isolado nem cai na ponte antiga.
+async function gravarVolumesV2({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, identidade, quantidade, automatico }) {
+  const escritor=require('../carradas/carradas-escrita.service');
+  if (!escritor.habilitada()) throw criarErro('Escrita V2 de volumes ainda não liberada. Nenhuma alteração realizada.',409);
+  const codigoCarrada=parseCodigoCarrada(codigoCarradaParam);
+  const numeroPedido=normalizarNumeroPedido(numeroPedidoParam);
+  if (!identidade || ![identidade.saida,identidade.empresa,identidade.pdv].every(Number.isInteger) ||
+      typeof identidade.versao!=='string' || !identidade.versao) throw criarErro('Atualize a tela para obter a identidade e versão do pedido.',409);
+  if (!automatico) quantidade=normalizarQuantidadeVolumes(quantidade);
   await garantirTabelasModulo();
-
-  const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
-  const numeroPedido = normalizarNumeroPedido(numeroPedidoParam);
-  const carrada = await carradasService.buscarResumoCarrada(codigoCarrada);
-
-  if (!carrada) {
-    throw criarErro('Carrada não encontrada.', 404);
-  }
-
-  const pedido = encontrarPedidoNaCarrada(carrada, numeroPedido);
-  const identificadores = obterIdentificadoresPedido(pedido, numeroPedido);
-
-  if (!identificadores.saida) {
-    throw criarErro('O pedido não possui identificador para calcular os volumes.', 400);
-  }
-
-  const calculo = await pedidosLegadoService.calcularESalvarVolumesPedido(identificadores.saida);
-  const marcado = await sincronizarFaseBooleanaPorPedido({
-    codigoCarrada,
-    numeroPedido,
-    saida: identificadores.saida,
-    faseCodigo: 'QTDE_VOLUMES',
-    valorBoolean: false
+  const carrada=await carradasService.buscarResumoCarrada(codigoCarrada);
+  if(!carrada) throw criarErro('Carrada não encontrada.',404);
+  const candidatos=(carrada.pedidos||[]).filter(p=>String(p.numero)===numeroPedido);
+  if(candidatos.length!==1) throw criarErro('Pedido inexistente ou ambíguo na carrada.',409);
+  const pedido=candidatos[0];
+  if(pedido.saida!==identidade.saida || pedido.empresa!==identidade.empresa || pedido.pdv!==identidade.pdv)
+    throw criarErro('Identidade do pedido divergente. Atualize a tela.',409);
+  const salvo=await escritor.salvarVolumes({
+    codigoCarrada,numeroPedido,saida:identidade.saida,empresa:identidade.empresa,pdv:identidade.pdv,
+    versao:identidade.versao,quantidade,automatico,concluido:!automatico
   });
 
-  await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
-
-  return {
-    numeroPedido,
-    quantidade: Number(calculo?.volumes ?? calculo?.totalVolumes ?? 0),
-    concluido: false,
-    calculadoAutomaticamente: true,
-    updatedAt: marcado?.updated_at || null,
-    itens: Array.isArray(calculo?.itens) ? calculo.itens : []
-  };
+  // Só o primeiro commit que conclui a fase pode disparar o aviso. Falha
+  // posterior não deve induzir o operador a repetir a gravação já confirmada.
+  let aviso=null;
+  if(salvo.confirmacaoNova) {
+    try {
+      const detalhePagamento=await buscarDetalhePagamentoDoPedido(pedido);
+      aviso=await enviarAvisoFaseConfigurado({faseCodigo:'QTDE_VOLUMES',codigoCarrada,numeroPedido,carrada,pedido,detalhePagamento,extras:{volumes:salvo.quantidade}});
+    } catch(error) {
+      aviso={notificacao:{success:false,error:'Volumes gravados; aviso não confirmado. Confira o histórico antes de reenviar.'}};
+    }
+  }
+  try { await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada); }
+  catch(error) { console.error('[volumes-v2] Falha no resumo após gravação:',error.code||'ERRO'); }
+  return {numeroPedido,quantidade:salvo.quantidade,concluido:salvo.concluido,calculadoAutomaticamente:automatico,
+    versao:salvo.versao,itens:salvo.itens||[],notificacao:aviso?.notificacao||null,audio:aviso?.audio||null};
 }
 
-async function salvarQuantidadeVolumesManual({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, quantidade: quantidadeParam }) {
-  await garantirTabelasModulo();
-
-  const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
-  const numeroPedido = normalizarNumeroPedido(numeroPedidoParam);
-  const quantidade = normalizarQuantidadeVolumes(quantidadeParam);
-  const carrada = await carradasService.buscarResumoCarrada(codigoCarrada);
-
-  if (!carrada) {
-    throw criarErro('Carrada não encontrada.', 404);
-  }
-
-  const pedido = encontrarPedidoNaCarrada(carrada, numeroPedido);
-  const identificadores = obterIdentificadoresPedido(pedido, numeroPedido);
-
-  if (!identificadores.saida) {
-    throw criarErro('O pedido não possui identificador para salvar os volumes.', 400);
-  }
-
-  const anteriorFase=await buscarUltimaFaseBooleanaPorPedido({saida:identificadores.saida,numeroPedido,faseCodigo:'QTDE_VOLUMES'});
-  const response = await legadoBridgeService.put(
-    `/api/legado/pedidos/${identificadores.saida}/volumes`,
-    { volumes: quantidade }
-  );
-  const salvo = response?.data || {};
-  const marcado = await sincronizarFaseBooleanaPorPedido({
-    codigoCarrada,
-    numeroPedido,
-    saida: identificadores.saida,
-    faseCodigo: 'QTDE_VOLUMES',
-    valorBoolean: true
-  });
-
-  let aviso=null;
-  if(!anteriorFase?.valor_boolean){
-    const detalhePagamento=await buscarDetalhePagamentoDoPedido(pedido);
-    aviso=await enviarAvisoFaseConfigurado({faseCodigo:'QTDE_VOLUMES',codigoCarrada,numeroPedido,carrada,pedido,detalhePagamento,
-      extras:{volumes:Number(salvo?.volumes??quantidade)}});
-  }
-  await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada);
-
-  return {
-    numeroPedido,
-    quantidade: Number(salvo?.volumes ?? quantidade),
-    concluido: true,
-    calculadoAutomaticamente: false,
-    notificacao:aviso?.notificacao||null,
-    audio:aviso?.audio||null,
-    updatedAt: marcado?.updated_at || null
-  };
+async function calcularQuantidadeVolumesPedido(params) {
+  return gravarVolumesV2({...params,automatico:true});
+}
+async function salvarQuantidadeVolumesManual(params) {
+  return gravarVolumesV2({...params,automatico:false});
 }
 
 async function salvarDataExpedicao({ codigoCarrada: codigoCarradaParam, numeroPedido: numeroPedidoParam, dataExpedicao: dataExpedicaoParam, silencioso = false }) {
@@ -1538,6 +1507,9 @@ async function salvarFaseBooleana({ codigoCarrada: codigoCarradaParam, numeroPed
   const numeroPedido = normalizarNumeroPedido(numeroPedidoParam);
   const faseCodigo = limparTexto(faseCodigoParam).toUpperCase();
   const valorBoolean = normalizarBoolean(valor);
+
+  if(faseCodigo==='QTDE_VOLUMES' && ['PEDIDOS_V2_PROJECAO','PEDIDOS_V2_ESCRITA','CARRADAS_V2_ESCRITA'].every(k=>process.env[k]==='1'))
+    throw criarErro('Use a edição de volumes para atualizar quantidade e fase juntas.',409);
 
   // Serializa os cliques normais para evitar dois envios na mesma fase/pedido.
   if (valorBoolean && !silencioso && !_sobTrava && !['EM_PRODUCAO','QUER_NOTA_FISCAL'].includes(faseCodigo)) {
@@ -3469,3 +3441,4 @@ module.exports = {
   perguntarRepeticaoLocalEntrega,
   enviarWhatsappCarradaLote
 };
+

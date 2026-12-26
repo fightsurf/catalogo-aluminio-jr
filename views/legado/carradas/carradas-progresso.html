@@ -5227,6 +5227,8 @@
         return;
       }
 
+      if (pedido.volumesIdentidade && data?.versao) pedido.volumesIdentidade.versao=data.versao;
+      if(data?.notificacao?.success===false) window.alert(data.notificacao.error || 'Volumes gravados; aviso não confirmado.');
       pedido.fases = pedido.fases || {};
       const faseAtual = pedido.fases.QTDE_VOLUMES || {};
       pedido.fases.QTDE_VOLUMES = {
@@ -5303,7 +5305,7 @@
           const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/quantidade-volumes`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ quantidade: Number.parseInt(valorDigitado, 10) })
+            body: JSON.stringify({ quantidade: Number.parseInt(valorDigitado, 10), identidade: pedido?.volumesIdentidade })
           });
           aplicarQuantidadeVolumesNoEstado(numeroPedido, data);
         } catch (error) {
@@ -5340,7 +5342,9 @@
 
       try {
         const data = await request(`/api/legado/carradas-progresso/${encodeURIComponent(CODIGO_CARRADA)}/pedidos/${encodeURIComponent(numeroPedido)}/quantidade-volumes/calcular`, {
-          method: 'POST'
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identidade: obterPedido(numeroPedido)?.volumesIdentidade })
         });
         aplicarQuantidadeVolumesNoEstado(numeroPedido, data);
       } catch (error) {
@@ -5851,3 +5855,4 @@
   </script>
 </body>
 </html>
+
