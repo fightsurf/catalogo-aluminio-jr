@@ -53,7 +53,7 @@ router.post('/pedidos/:idMestre/calcular-volumes', requireAuth, exigirOrigemLoca
 router.post('/pedidos/:idMestre/copiar', requireAuth, exigirOrigemLocal, controller.copiarPedido);
 router.post('/pedidos/:idMestre/particionar', controller.particionarPedido);
 router.post('/pedidos/:idMestre/cancelar', requireAuth, exigirOrigemLocal, controller.cancelarPedido);
-router.put('/pedidos/:idMestre/carrada', controller.alterarCarradaPedido);
+router.put('/pedidos/:idMestre/carrada', requireAuth, exigirOrigemLocal, controller.alterarCarradaPedido);
 router.put('/pedidos/:idMestre/cliente', controller.alterarClientePedido);
 router.put('/pedidos/:idMestre', requireAuth, exigirOrigemLocal, controller.atualizarPedido);
 
