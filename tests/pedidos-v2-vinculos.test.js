@@ -235,10 +235,13 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  res=await req('/api/legado/pedidos-insercao-v2','POST',{});assert.equal(res.status,401);
  res=await req('/api/legado/pedidos-insercao-v2','POST',{},{cookie,origin:'https://outro.dominio'});assert.equal(res.status,403);
  res=await req('/api/legado/pedidos-insercao-v2','POST',{},auth);assert.equal(res.status,400);
- const insercao={...payload,itens:[{produto_id:1,quantidade:2,preco:35}],requisicaoId:require('node:crypto').randomUUID(),aviso_whatsapp_carrada:true};
+ const rateioNativo={versao:1,produto:{id:1,itemLegado:104635,nome:'PRODUTO'},valor:2,quantidadeTotal:2,acrescimoUnitario:1,totalDistribuido:2,diferenca:0,linhas:[{item:104635,quantidade:2,precoBase:34,precoAplicado:35,acrescimoUnitario:1}]};
+ const insercao={...payload,itens:[{produto_id:1,quantidade:2,preco:35}],valorEmbutido:rateioNativo,requisicaoId:require('node:crypto').randomUUID(),aviso_whatsapp_carrada:true};
  res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,201);
  const original=await res.json();assert.equal(original.avisoWhatsappCarrada.status,'aceito_pelo_provedor');
  assert.equal(avisosInsercao,1);
+ const meta=(await query('SELECT v.valor_embutido FROM erp_operacional.pedido_valor_embutido_v2 v JOIN erp_operacional.pedidos_v2 p USING(numero_pedido) WHERE p.saida_compat=$1',[original.pedido.idMestre])).rows;
+ assert.equal(meta.length,1);assert.equal(meta[0].valor_embutido.totalDistribuido,2);assert.equal(original.pedido.valorEmbutido.totalDistribuido,2);
  const totalInsercao=(await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n;
  await query("UPDATE public.produtos SET ativo=false WHERE id=1");
  res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,200);
@@ -247,6 +250,10 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n,totalInsercao);
  res=await req('/api/legado/pedidos-insercao-v2','POST',{...insercao,obs:'OUTRO'},auth);assert.equal(res.status,409);
  await query("UPDATE public.produtos SET ativo=true WHERE id=1");
+ res=await req('/api/legado/pedidos-insercao-v2','POST',{...insercao,requisicaoId:require('node:crypto').randomUUID(),valorEmbutido:{...rateioNativo,totalDistribuido:3}},auth);
+ assert.equal(res.status,400);assert.equal((await res.json()).codigo,'REQUISICAO_NAO_GRAVADA');assert.equal(avisosInsercao,1);
+ assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n,totalInsercao);
+ assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.pedido_valor_embutido_v2')).rows[0].n,1);
  res=await req(path+'/itens');
  assert.equal(res.status,200);
  const consulta=(await res.json()).data;
