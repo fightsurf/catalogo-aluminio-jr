@@ -54,8 +54,8 @@ async function listarItens(filters = {}) {
   return (await query(sql, params)).map(mapItem);
 }
 
-async function buscarItem(value) {
-  const rows = await query(SELECT_ITEMS + ' WHERE I.ITEM = ? LIMIT 1', [itemId(value)]);
+async function buscarItem(value, executar = query) {
+  const rows = await executar(SELECT_ITEMS + ' WHERE I.ITEM = ? LIMIT 1', [itemId(value)]);
   if (!rows.length) throw Object.assign(new Error('Item do legado não encontrado.'), { status: 404 });
   return mapItem(rows[0]);
 }
