@@ -663,7 +663,7 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
       require('./src/services/admin/migracao-firebird').startWorker();
       // Auditoria paralela autorizada: não substitui tabelas operacionais.
       const mapaPedidos = require('./src/services/admin/migracao-firebird/mapa-pedidos.service').executar();
-      mapaPedidos
+      const auditoriaLeitura = mapaPedidos
         .then(resultado => console.log('[mapa-pedidos] auditoria concluída', JSON.stringify(resultado)))
         .then(() => require('./src/services/admin/migracao-firebird/auditoria-pagamentos-origem.service').executar())
         .then(resultado => console.log('[auditoria-firebird-pagamentos]', JSON.stringify(resultado)))
@@ -683,7 +683,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         })
         .catch(err => console.error('[mapa-pedidos] auditoria falhou', err.code || 'ERRO', err.message));
       // Os pedidos e vínculos são testados após a estrutura local, sem chamar a ponte Firebird.
-      mapaPedidos
+      const testePedidos = mapaPedidos
+        .then(() => auditoriaLeitura)
         .then(() => require('./src/services/pedidos/identificadores-compat.service').preparar())
         .then(resultado => console.log('[pedidos-v2-identificadores]', JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').prepararSequenciaVinculos())
@@ -694,8 +695,11 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
         .then(() => require('./src/services/pedidos/pedidos-escrita.service').testarCicloInsercaoIdempotente({data:'2026-12-25',favorecido:257436,vendedor:42742,volumes:1,carrada_codigo:1718,itens:[{item:104635,descricao:'PANELA PRESSÃO 4.5L CRAQ S/ CAIXA',quantidade:1,preco:35}]}))
         .then(resultado => console.log('[pedidos-v2-insercao-idempotente]', JSON.stringify(resultado)))
         .catch(err => console.error('[pedidos-v2-ciclo-carradas/mutacoes] falhou', err.code || 'ERRO', err.message));
+      // Os testes de pedidos e pagamentos usam os mesmos locks e pedidos de referência.
+      // Executá-los em sequência evita falso negativo por timeout de lock entre os testes.
       // Teste PostgreSQL independente da ponte Firebird; todas as gravações são revertidas.
-      require('./src/services/pedidos/pagamentos-v2-escrita.service').prepararSequencia()
+      testePedidos
+        .then(() => require('./src/services/pedidos/pagamentos-v2-escrita.service').prepararSequencia())
         .then(() => require('./src/services/pedidos/pagamentos-v2-escrita.service').testarCiclo(20215))
         .then(resultado => console.log('[pagamentos-v2-ciclo]', JSON.stringify(resultado)))
         .then(() => require('./src/services/pedidos/pagamentos-v2-escrita.service').testarFluxoDireto({empresa:-1,saida:271974,pdv:0}))
