@@ -216,7 +216,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   };
   legado=require(legacyPath);router=require(routePath);routerInsercao=require(insercaoPath);
  }finally{Module._load=antigoLoad;}
- const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',PEDIDOS_V2_MUTACOES:'0'};
+ const vars={ADMIN_USER:'teste-mutacoes',ADMIN_PASSWORD:'senha-ficticia-testes',ADMIN_SESSION_SECRET:'chave-ficticia-testes-ajr',PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_PROJECAO:'1',CARRADAS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'0'};
  const ambiente=Object.fromEntries(Object.keys(vars).map(k=>[k,process.env[k]]));
  Object.assign(process.env,vars);
  t.after(()=>{for(const [k,v] of Object.entries(ambiente)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
@@ -242,8 +242,19 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  res=await req('/api/legado/pedidos-insercao-v2','POST',{},auth);assert.equal(res.status,400);
  const rateioNativo={versao:1,produto:{id:1,itemLegado:104635,nome:'PRODUTO'},valor:2,quantidadeTotal:2,acrescimoUnitario:1,totalDistribuido:2,diferenca:0,linhas:[{item:104635,quantidade:2,precoBase:34,precoAplicado:35,acrescimoUnitario:1}]};
  const insercao={...payload,itens:[{produto_id:1,quantidade:2,preco:35}],valorEmbutido:rateioNativo,requisicaoId:require('node:crypto').randomUUID(),aviso_whatsapp_carrada:true};
+ const antesFlags=(await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n;
+ process.env.PEDIDOS_V2_PROJECAO='0';
+ res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,400);
+ process.env.PEDIDOS_V2_PROJECAO='1';process.env.CARRADAS_V2_ESCRITA='0';
+ res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,400);
+ assert.equal((await query('SELECT count(*) AS n FROM erp_operacional.pedidos_v2')).rows[0].n,antesFlags);
+ process.env.CARRADAS_V2_ESCRITA='1';
  res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,201);
  const original=await res.json();assert.equal(original.avisoWhatsappCarrada.status,'aceito_pelo_provedor');
+ process.env.CARRADAS_V2_ESCRITA='0';
+ res=await req('/api/legado/pedidos-insercao-v2','POST',insercao,auth);assert.equal(res.status,200);
+ assert.equal((await res.json()).reutilizada,true);
+ process.env.CARRADAS_V2_ESCRITA='1';
  assert.equal(avisosInsercao,1);
  const meta=(await query('SELECT v.valor_embutido FROM erp_operacional.pedido_valor_embutido_v2 v JOIN erp_operacional.pedidos_v2 p USING(numero_pedido) WHERE p.saida_compat=$1',[original.pedido.idMestre])).rows;
  assert.equal(meta.length,1);assert.equal(meta[0].valor_embutido.totalDistribuido,2);assert.equal(original.pedido.valorEmbutido.totalDistribuido,2);
