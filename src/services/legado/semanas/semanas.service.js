@@ -1093,6 +1093,17 @@ async function criarSemana(payload) {
 }
 
 
+async function preverProximaSemanaV2() {
+  if (process.env.CARRADAS_V2_ESCRITA !== '1' || process.env.PEDIDOS_V2_PROJECAO !== '1' || process.env.PEDIDOS_V2_ESCRITA !== '1') {
+    throw criarErro('Criação de semanas v2 ainda não habilitada.', 503);
+  }
+  await garantirTabelasSemana();
+  const ultima = (await pool.query('SELECT data_final::text AS fim FROM public.semanas ORDER BY data_final DESC,id DESC LIMIT 1')).rows[0];
+  const dataInicial = ultima ? somarDiasIso(ultima.fim,1) : proximaSegundaIso(new Date());
+  if (ultima && !ehDomingo(ultima.fim)) throw criarErro('Última semana não termina em domingo.',409);
+  return {dataInicial,dataFinal:somarDiasIso(dataInicial,6)};
+}
+
 async function criarProximaSemanaV2(payload) {
   if (process.env.CARRADAS_V2_ESCRITA !== '1' || process.env.PEDIDOS_V2_PROJECAO !== '1' || process.env.PEDIDOS_V2_ESCRITA !== '1') {
     throw criarErro('Criação de semanas v2 ainda não habilitada.', 503);
@@ -1355,6 +1366,7 @@ module.exports = {
   criarSemana,
   criarProximaSemana,
   criarProximaSemanaV2,
+  preverProximaSemanaV2,
   atualizarSemana,
   excluirSemana,
   enviarWhatsappSemanaLote,
