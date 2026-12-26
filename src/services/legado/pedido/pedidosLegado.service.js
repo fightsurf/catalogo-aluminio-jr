@@ -339,13 +339,15 @@ async function buscarItensPedido(idMestre) {
   if (!pedido) {
     return null;
   }
+  const versaoCopia=process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PEDIDOS_V2_COPIA_LEITURA==='1'
+    ? await require('../../pedidos/pedidos-v2-leitura.service').consultarVersaoCopia(idMestre,pedido.itens) : undefined;
   if (pedido.origemPostgresV2 === true) return {
-    origemPostgresV2:true, versao:pedido.versao, carradaAtual:normalizarCarrada(pedido.carradaAtual),
+    versaoCopia, origemPostgresV2:true, versao:pedido.versao, carradaAtual:normalizarCarrada(pedido.carradaAtual),
     itens:pedido.itens, valorEmbutido:pedido.valorEmbutido, pedido:pedido.pedido
   };
 
   const resultado = {
-    carradaAtual: normalizarCarrada(pedido.carradaAtual),
+    versaoCopia, carradaAtual: normalizarCarrada(pedido.carradaAtual),
     itens: Array.isArray(pedido.itens)
       ? pedido.itens.map((item) => ({
           saidaItem: item?.saidaItem ?? item?.SAIDAITEM ?? null,
@@ -763,6 +765,11 @@ function normalizarPedidoComItensParticao(pedido) {
 }
 
 async function particionarPedido(idMestre, payload = {}) {
+  if(mutacoesNativasHabilitadas()&&process.env.PEDIDOS_V2_PARTICAO_SEM_PAGAMENTO==='1'){
+    exigirCamposNativos(payload,['versao','codigoCarrada','itens','requisicaoId']);
+    return require('../../pedidos/pedidos-escrita.service').particionar(idMestre,payload);
+  }
+  if(payload.versao!==undefined)throw new Error('Divisão ainda não liberada. Nenhum pedido gravado.');
   const valorEmbutido = await valorEmbutidoService.obterValorEmbutido(idMestre);
   if (valorEmbutido) {
     throw new Error('Retire o valor embutido na edição antes de dividir o pedido. Isso preserva a possibilidade de desfazer o acréscimo.');

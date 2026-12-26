@@ -452,7 +452,7 @@ async function trocarClienteNaTransacao(c,id,payload,{testeHistorico=false}={}){
  const versao=(await c.query('UPDATE '+H+' SET favorecido=$2,dtmodificacao='+VERSAO_NOVA+' WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao',[h.numero_pedido,novo])).rows[0].versao;
  return {sucesso:true,numero:h.numero_pedido,saidaCompat:id,versao};
 }
-async function copiarNaTransacao(c,id,payload){
+async function copiarNaTransacao(c,id,payload,{usarOrigemLeitura=process.env.PEDIDOS_V2_COPIA_LEITURA==='1'}={}){
  validarCampos(payload,['versao','carrada_codigo','data','requisicaoId']);
  const carrada=Number(payload.carrada_codigo);
  if(!Number.isSafeInteger(carrada)||carrada<1||carrada>2147483647)throw new Error('Informe a carrada de destino.');
@@ -468,7 +468,13 @@ async function copiarNaTransacao(c,id,payload){
    return {pedido:{saidaCompat:anterior.rows[0].saida_compat},reutilizada:true,precosAtualizados:0,itensSemPrecoAtual:0};
   }
  }
- const {h,itens}=await carregarMutavel(c,id,payload.versao);
+ let origem;
+ if(usarOrigemLeitura){
+  await c.query('SELECT pg_advisory_xact_lock(78219406)');
+  origem=await require('./pedidos-v2-leitura.service').consultarOrigemCopiaNaTransacao(c,id,{bloquear:true});
+  if(!origem||origem.versaoCopia!==payload.versao)throw new Error('Origem da cópia indisponível ou desatualizada. Reabra o pedido.');
+ }else origem=await carregarMutavel(c,id,payload.versao);
+ const {h,itens}=origem;
  const data=payload.data??(await c.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS data")).rows[0].data;
  const lista=[];
  let precosAtualizados=0;
@@ -482,6 +488,52 @@ async function copiarNaTransacao(c,id,payload){
  if(hash)await c.query('UPDATE '+H+' SET requisicao_id=$2::uuid,requisicao_hash=$3 WHERE numero_pedido=$1',[copia.pedido.numero,requisicaoId,hash]);
  return {...copia,precosAtualizados,itensSemPrecoAtual:0,reutilizada:false};
 }
+async function particionarNaTransacao(c,id,payload){
+ validarCampos(payload,['versao','codigoCarrada','itens','requisicaoId']);
+ if(typeof payload.requisicaoId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.requisicaoId))throw new Error('Identificador de requisição obrigatório e inválido se não for UUID.');
+ if(!Number.isSafeInteger(id)||id<=0||typeof payload.versao!=='string'||!payload.versao)throw new Error('Identidade ou versão inválida.');
+ const carrada=Number(payload.codigoCarrada);
+ if(!Number.isSafeInteger(carrada)||carrada<=0||carrada>2147483647)throw new Error('Carrada de destino inválida.');
+ if(!Array.isArray(payload.itens)||!payload.itens.length)throw new Error('Informe os itens a dividir.');
+ const hash=require('node:crypto').createHash('sha256').update(JSON.stringify(['particionar',id,payload.versao,carrada,payload.itens])).digest('hex');
+ const recibo=await c.query('SELECT requisicao_hash,requisicao_resultado FROM '+H+' WHERE requisicao_id=$1::uuid',[payload.requisicaoId]);
+ if(recibo.rowCount){
+  if(recibo.rowCount!==1||recibo.rows[0].requisicao_hash!==hash||!recibo.rows[0].requisicao_resultado?.pedidoOriginal||!recibo.rows[0].requisicao_resultado?.pedidoNovo)throw new Error('Identificador de requisição já utilizado com outros dados.');
+  return {...recibo.rows[0].requisicao_resultado,reutilizada:true};
+ }
+ // Somente pedidos sem pagamentos, créditos, produção, expedição,
+ // etiquetas ou valor embutido. Não transfere ou divide movimentações.
+ const {h,itens}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true});
+ const porId=new Map(itens.map(i=>[i.id_edicao,i])),selecionados=new Map();
+ for(const i of payload.itens){
+  validarCampos(i,['saidaItem','quantidade']);
+  const chave=Number(i.saidaItem),q=Number(i.quantidade),orig=porId.get(chave);
+  if(!orig||selecionados.has(chave)||!Number.isFinite(q)||q<=0||q>Number(orig.quantidade))throw new Error('Item ou quantidade de divisão inválida.');
+  selecionados.set(chave,q);
+ }
+ const restante=[],novo=[];
+ for(const i of itens){
+  const q=selecionados.get(i.id_edicao)??0;
+  const dados={item:i.item,descricao:i.descricao,preco:Number(i.preco)};
+  const original=Number(i.quantidade);
+  if(q>0)novo.push({...dados,quantidade:q});
+  // Subtração decimal exata no banco, não em ponto flutuante.
+  const saldo=(await c.query('SELECT $1::numeric-$2::numeric AS saldo',[String(original),String(q)])).rows[0].saldo;
+  if(Number(saldo)>0)restante.push({...dados,saidaItem:i.id_edicao,quantidade:Number(saldo)});
+ }
+ if(!restante.length)throw new Error('O pedido original precisa manter ao menos um item.');
+ const editado=await mutacaoDetalheNaTransacao(c,id,'editar',{versao:h.versao,volumes:0,itens:restante});
+ const data=(await c.query("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS data")).rows[0].data;
+ const inserido=await inserirNaTransacao(c,{data,favorecido:h.favorecido,vendedor:h.vendedor,obs:h.obs,volumes:0,carrada_codigo:carrada,itens:novo});
+ if(Math.round(editado.total*100)+Math.round(inserido.pedido.total*100)!==Math.round(Number(h.total)*100))throw new Error('A divisão alteraria o total por arredondamento. Ajuste as quantidades.');
+ const detalhe=await require('./pedidos-v2-leitura.service').consultarDetalheNativoNaTransacao(c,inserido.pedido.saidaCompat);
+ if(!detalhe)throw new Error('Novo pedido não confirmado.');
+ const resultado={pedidoOriginal:editado.detalhe,pedidoNovo:detalhe,pagamentos:{totalOriginal:0,totalNovo:0},reutilizada:false};
+ await c.query('UPDATE '+H+' SET requisicao_id=$2::uuid,requisicao_hash=$3,requisicao_resultado=$4::jsonb WHERE numero_pedido=$1',[inserido.pedido.numero,payload.requisicaoId,hash,JSON.stringify(resultado)]);
+ return resultado;
+}
+async function particionar(id,payload,{testeReversao=false}={}){return transacao(c=>particionarNaTransacao(c,Number(id),payload),{testeReversao});}
+
 async function cancelarNaTransacao(c,id,payload){
  validarCampos(payload,['versao','motivo']);
  const motivo=String(payload.motivo??'').trim();
@@ -649,4 +701,50 @@ async function testarCicloHistorico(){
  return {semCandidatoSeguro:true,semPersistencia:true};
 }
 
-module.exports={inserir,inserirComRequisicao,consultarInsercao,testarCicloInsercaoIdempotente,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes,testarCicloHistorico};
+// Testa as etapas comerciais e de progresso na mesma transação de
+// PostgreSQL, com pedido sintético e sem executar notificações.
+async function testarCicloOperacional(payload){
+ const assert=require('node:assert/strict');
+ const volumes=require('../legado/carradas-progresso/volumes-v2.service');
+ const expedicao=require('../legado/carradas-progresso/expedicao-v2.service');
+ const r=await transacao(async c=>{
+  await c.query('SELECT pg_advisory_xact_lock(78219406)');
+  const a=await inserirNaTransacao(c,{...payload,volumes:0,itens:[{...payload.itens[0],quantidade:4}]});
+  const pedido=a.pedido;
+  const divisao={versao:pedido.versao,codigoCarrada:payload.carrada_codigo,itens:[{saidaItem:pedido.itens[0].saidaItem,quantidade:1}],requisicaoId:require('node:crypto').randomUUID()};
+  const separado=await particionarNaTransacao(c,pedido.saidaCompat,divisao);
+  const replay=await particionarNaTransacao(c,pedido.saidaCompat,divisao);
+  assert.equal(replay.reutilizada,true);assert.equal(replay.pedidoNovo.idMestre,separado.pedidoNovo.idMestre);
+  assert.equal(separado.pedidoOriginal.total+separado.pedidoNovo.total,pedido.total);
+  await assert.rejects(()=>particionarNaTransacao(c,pedido.saidaCompat,{...divisao,itens:[{saidaItem:pedido.itens[0].saidaItem,quantidade:2}]}),/já utilizado/);
+  await c.query('LOCK TABLE public.carradas_pedidos_fases,public.carradas_pedidos_etiquetas_volumes IN SHARE ROW EXCLUSIVE MODE');
+  const d=separado.pedidoOriginal;
+  const identidade={codigoCarrada:payload.carrada_codigo,numeroPedido:d.numero,saida:d.idMestre,empresa:d.empresa,pdv:d.pdv,versao:d.versao};
+  const auto=await volumes.salvarNaTransacao(c,{...identidade,automatico:true,concluido:false});
+  assert.ok(Number.isSafeInteger(auto.quantidade));assert.equal(auto.concluido,false);
+  const conf=await volumes.salvarNaTransacao(c,{...identidade,versao:auto.versao,quantidade:auto.quantidade,concluido:true});
+  assert.equal(conf.confirmacaoNova,true);
+  const repetida=await volumes.salvarNaTransacao(c,{...identidade,versao:conf.versao,quantidade:auto.quantidade,concluido:true});
+  assert.equal(repetida.alterado,false);assert.equal(repetida.confirmacaoNova,false);
+  const exp=await expedicao.salvarNaTransacao(c,{...identidade,versao:conf.versao,dataAnterior:'',dataExpedicao:'26/12/2026'});
+  assert.equal(exp.alterado,true);assert.equal(exp.dataExpedicao,'26/12/2026');
+  const expReplay=await expedicao.salvarNaTransacao(c,{...identidade,versao:exp.versao,dataAnterior:exp.dataExpedicao,dataExpedicao:exp.dataExpedicao});
+  assert.equal(expReplay.alterado,false);
+  await assert.rejects(()=>volumes.salvarNaTransacao(c,{...identidade,versao:exp.versao,quantidade:2,concluido:false}),/expedido/);
+  const leitor=require('./pedidos-v2-leitura.service');
+  const origem=await leitor.consultarOrigemCopiaNaTransacao(c,d.idMestre);
+  assert.ok(origem?.versaoCopia);
+  const pedidoCopia={versao:origem.versaoCopia,carrada_codigo:payload.carrada_codigo,data:payload.data,requisicaoId:require('node:crypto').randomUUID()};
+  const copia=await copiarNaTransacao(c,d.idMestre,pedidoCopia,{usarOrigemLeitura:true});
+  const copiaReplay=await copiarNaTransacao(c,d.idMestre,pedidoCopia,{usarOrigemLeitura:true});
+  assert.equal(copiaReplay.reutilizada,true);assert.equal(copiaReplay.pedido.saidaCompat,copia.pedido.saidaCompat);
+  const detalheCopia=await leitor.consultarDetalheNativoNaTransacao(c,copia.pedido.saidaCompat);
+  assert.equal(detalheCopia.totalPago,0);assert.ok(!detalheCopia.dataExpedicao);assert.equal(detalheCopia.volumes,0);
+  assert.equal((await leitor.consultarOrigemCopiaNaTransacao(c,d.idMestre)).versaoCopia,origem.versaoCopia);
+  return {particao:true,particaoIdempotente:true,automatico:true,confirmacaoVolumes:true,semAvisoDuplicado:true,expedicao:true,expedicaoIdempotente:true,copia:true,copiaIdempotente:true,ids:[d.idMestre,separado.pedidoNovo.idMestre,copia.pedido.saidaCompat],numeros:[pedido.numero,Number(separado.pedidoNovo.numero),copia.pedido.numero],chaves:[divisao.requisicaoId,pedidoCopia.requisicaoId]};
+ },{testeReversao:true});
+ const v=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE saida_compat=ANY($1::int[]) OR requisicao_id=ANY($3::uuid[])) AS pedidos,(SELECT count(*) FROM '+I+' WHERE numero_pedido=ANY($2::int[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=ANY($2::int[])) AS vinculos,(SELECT count(*) FROM public.carradas_pedidos_fases WHERE saida=ANY($1::int[])) AS fases',[r.ids,r.numeros,r.chaves]);
+ assert.ok(Object.values(v.rows[0]).every(x=>Number(x)===0),'Teste operacional deixou resíduos');
+ return {particao:r.particao,particaoIdempotente:r.particaoIdempotente,automatico:r.automatico,confirmacaoVolumes:r.confirmacaoVolumes,semAvisoDuplicado:r.semAvisoDuplicado,expedicao:r.expedicao,expedicaoIdempotente:r.expedicaoIdempotente,copia:r.copia,copiaIdempotente:r.copiaIdempotente,semPersistencia:true};
+}
+module.exports={inserir,inserirComRequisicao,consultarInsercao,testarCicloInsercaoIdempotente,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes,testarCicloHistorico,particionar,testarCicloOperacional};

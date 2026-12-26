@@ -121,10 +121,43 @@ async function montarDetalhe(c,id,n,mapa){
 async function consultarDetalheNativo(idMestre){
  return leitura(c=>consultarDetalheNativoNaTransacao(c,idMestre));
 }
+// Cópia é uma operação de leitura da origem: não carrega pagamentos,
+// expedição, NF, fases, etiquetas ou rateio para o novo pedido. O token
+// identifica o cabeçalho e todos os itens apresentados ao usuário.
+async function consultarOrigemCopiaNaTransacao(c,id,{bloquear=false}={}){
+ id=Number(id);
+ if(!Number.isSafeInteger(id)||id<=0||id>2147483647)return null;
+ const nativo=await c.query('SELECT numero_pedido FROM erp_operacional.pedidos_v2 WHERE saida_compat=$1',[id]);
+ const mapa=await identificarHistorico(c,id);
+ if(nativo.rowCount+(mapa?1:0)!==1)return null;
+ if(nativo.rowCount&&(await c.query('SELECT 1 FROM fbw_9d6c6c740c584d28."SAIDAS" WHERE "SAIDA"=$1',[id])).rowCount)return null;
+ const n=mapa?mapa.numero_pedido:nativo.rows[0].numero_pedido;
+ const raw=await c.query('SELECT *,dtmodificacao::text AS versao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1'+(bloquear?' FOR SHARE':''),[n]);
+ if(raw.rowCount!==1)return null;
+ const h=raw.rows[0];
+ if(h.tipopadrao!==1||h.situacao!=='N'||h.datacancelamento!=null||!Number.isSafeInteger(h.favorecido)||!Number.isSafeInteger(h.vendedor)||h.favorecido<=0||h.vendedor<=0)return null;
+ if(mapa?(h.saida_compat!=null||String(h.numero??'').trim()!==String(mapa.numero_original).trim()):(h.saida_compat!==id))return null;
+ const itens=(await c.query('SELECT * FROM erp_operacional.pedidos_itens_v2 WHERE numero_pedido=$1 ORDER BY sequencia'+(bloquear?' FOR SHARE':''),[n])).rows;
+ const mapeados=await consultarItensLegadoNaTransacao(c,id);
+ if(!mapeados||!itens.length||mapeados.itens.length!==itens.length||new Set(mapeados.itens.map(i=>i.saidaItem)).size!==itens.length||itens.some(i=>i.situacao!=='N'))return null;
+ const assinatura=require('node:crypto').createHash('sha256').update(JSON.stringify([id,n,h.versao,h.favorecido,h.vendedor,h.obs,h.situacao,h.total,mapeados.itens])).digest('hex');
+ return {h,itens,itensExibidos:mapeados.itens,versaoCopia:'copia-v2:'+assinatura};
+}
+async function consultarVersaoCopia(id,itensExibidos){
+ return leitura(async c=>{
+  const origem=await consultarOrigemCopiaNaTransacao(c,id);
+  if(!origem)return null;
+  if(itensExibidos!==undefined){
+   const chave=itens=>Array.isArray(itens)?itens.map(i=>JSON.stringify([Number(i.saidaItem??i.SAIDAITEM),Number(i.item??i.ITEM),String(i.descricao??'').trim(),Number(i.quantidade),Number(i.preco)])).sort().join('|'):null;
+   if(chave(itensExibidos)!==chave(origem.itensExibidos))return null;
+  }
+  return origem.versaoCopia;
+ });
+}
 async function consultarDetalheEditavelNaTransacao(c,id){
  const nativo=await consultarDetalheNativoNaTransacao(c,id);
  if(nativo||process.env.PEDIDOS_V2_HISTORICO_EDICAO!=='1')return nativo;
  return consultarDetalheHistoricoNaTransacao(c,Number(id));
 }
 async function consultarDetalheEditavel(id){return leitura(c=>consultarDetalheEditavelNaTransacao(c,id));}
-module.exports={consultar,consultarItensLegado,consultarItensLegadoNaTransacao,consultarDetalheNativo,consultarDetalheNativoNaTransacao,consultarDetalheEditavel,consultarDetalheEditavelNaTransacao,consultarDetalheHistoricoNaTransacao,identificarHistorico};
+module.exports={consultar,consultarItensLegado,consultarItensLegadoNaTransacao,consultarDetalheNativo,consultarDetalheNativoNaTransacao,consultarDetalheEditavel,consultarDetalheEditavelNaTransacao,consultarDetalheHistoricoNaTransacao,identificarHistorico,consultarOrigemCopiaNaTransacao,consultarVersaoCopia};

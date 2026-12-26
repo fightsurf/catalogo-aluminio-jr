@@ -16,14 +16,14 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  CREATE SCHEMA fbw_9d6c6c740c584d28;
  CREATE TABLE public.clientes(id integer PRIMARY KEY, ativo boolean, nome text, cidade text, uf text, telefone_principal text);
  CREATE TABLE public.vendedores(id integer PRIMARY KEY, ativo boolean, nome text);
- CREATE TABLE public.produtos(id integer PRIMARY KEY,nome text,item_legado integer, preco numeric, ativo boolean);
- INSERT INTO public.produtos VALUES(1,'PRODUTO',104635,36,true);
+ CREATE TABLE public.produtos(id integer PRIMARY KEY,nome text,item_legado integer, preco numeric, ativo boolean,capacidade_caixa numeric DEFAULT 2);
+ INSERT INTO public.produtos(id,nome,item_legado,preco,ativo) VALUES(1,'PRODUTO',104635,36,true);
  CREATE TABLE erp_operacional.pedido_valor_embutido_v2(numero_pedido integer PRIMARY KEY,valor_embutido jsonb NOT NULL,atualizado_em timestamptz NOT NULL DEFAULT now());
  CREATE TABLE public.cliente_credito_lancamentos(origem_saida bigint,numero_pedido varchar);
  CREATE TABLE public.prestacao_pagamentos(origem_saida bigint);
  CREATE TABLE public.prestacao_pagamento_origens(origem_saida bigint);
- CREATE TABLE public.carradas_pedidos_fases(numero_pedido varchar,saida integer);
- CREATE TABLE public.carradas_pedidos_etiquetas_volumes(numero_pedido varchar,saida integer);
+ CREATE TABLE public.carradas_pedidos_fases(numero_pedido varchar,saida integer,codigo_carrada integer,fase_codigo text,valor_boolean boolean,updated_at timestamp,UNIQUE(codigo_carrada,numero_pedido,fase_codigo));
+ CREATE TABLE public.carradas_pedidos_etiquetas_volumes(numero_pedido varchar,saida integer,confirmado_boolean boolean,enviado_em timestamp);
  CREATE TABLE public.carradas_pedidos_local_entrega(numero_pedido varchar,saida integer);
  CREATE TABLE public.carradas_pedidos_fases_notificacoes(numero_pedido varchar);
  CREATE TABLE public.pedido_promocoes_posvenda(pedido_ref bigint,pedido_numero text);
@@ -100,6 +100,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.equal(impreciso.pedido.total,1.01);
  await assert.rejects(()=>service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:0.0000001,preco:35}]},{testeReversao:true}),/Precisão/);
  const mutacoes=await service.testarCicloMutacoes(payload,20216);
+ const oper=await service.testarCicloOperacional(payload);assert.ok(oper.particao && oper.particaoIdempotente && oper.automatico && oper.confirmacaoVolumes && oper.expedicao && oper.copia && oper.copiaIdempotente && oper.semPersistencia);
  assert.ok(mutacoes.edicao && mutacoes.remocao && mutacoes.trocaCliente && mutacoes.valorEmbutido && mutacoes.copia && mutacoes.cancelamento && mutacoes.semPersistencia && mutacoes.versaoProtegida);
  assert.equal((await query('SELECT count(*) AS total FROM erp_operacional.pedidos_v2')).rows[0].total,1);
  await ids.preparar(); // Não reinicia os identificadores.
@@ -374,6 +375,21 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   await query('INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,valor) VALUES(100,30000,10)');
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
   await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',{versao:trocado.versao,favorecidoAtual:257437,novoFavorecido:257436}),/dependências/);
+  const flagCopia=process.env.PEDIDOS_V2_COPIA_LEITURA;
+  try{
+   process.env.PEDIDOS_V2_COPIA_LEITURA='1';
+   await query("UPDATE erp_operacional.pedidos_v2 SET campo01='26/12/2026' WHERE numero_pedido=30000");
+   const origem=await leitor.consultarVersaoCopia(10001);
+   assert.match(origem,/^copia-v2:/);
+   const cp={versao:origem,carrada_codigo:1718,requisicaoId:require('node:crypto').randomUUID()};
+   const cop=await service.mutarComDetalhe(10001,'copiar',cp);
+   assert.equal(cop.detalhe.cliente.favorecido,257437);
+   assert.equal(cop.detalhe.totalPago,0);assert.equal(cop.detalhe.dataExpedicao,null);assert.equal(cop.detalhe.volumes,0);
+   assert.equal(Number((await query('SELECT valor FROM erp_operacional.pagamentos_v2 WHERE codigo=100')).rows[0].valor),10);
+   const re=await service.mutarComDetalhe(10001,'copiar',cp);assert.equal(re.reutilizada,true);assert.equal(re.detalhe.idMestre,cop.detalhe.idMestre);
+   await assert.rejects(()=>service.mutarComDetalhe(10001,'copiar',{...cp,requisicaoId:require('node:crypto').randomUUID(),versao:'desatualizada'}),/desatualizada/);
+   await query("UPDATE erp_operacional.pedidos_v2 SET campo01=NULL WHERE numero_pedido=30000");
+  }finally{if(flagCopia===undefined)delete process.env.PEDIDOS_V2_COPIA_LEITURA;else process.env.PEDIDOS_V2_COPIA_LEITURA=flagCopia;}
   await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=100');
   await query('INSERT INTO public.carradas_pedidos_fases VALUES ($1,$2)',['0030000',10001]);
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);

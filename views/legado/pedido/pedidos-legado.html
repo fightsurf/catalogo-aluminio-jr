@@ -911,6 +911,7 @@
     let importandoRelatorio = false;
     let copiaEmAndamento = false;
     let requisicaoCopiaNativa = null;
+    let requisicaoParticaoNativa = null;
     let copiaRelatorioEmAndamento = false;
     let pedidoAguardandoCopiaRelatorio = null;
     let particaoEmAndamento = false;
@@ -2520,6 +2521,9 @@
 
       try {
         setMensagem('Preparando cópia do pedido...');
+        // Reabrir o detalhe antes da confirmação: o token da cópia corresponde
+        // à lista exibida, inclusive se o pedido original já foi expedido.
+        await carregarPedidoSelecionado(pedidoCarregado);
         await carregarCarradasDisponiveis();
 
         const quantidadeItens = (pedidoCarregado.itens || []).reduce(
@@ -2566,8 +2570,9 @@
         btnFecharCopia.disabled = true;
         btnConfirmarCopia.textContent = 'Criando...';
 
-        if(pedidoCarregado.origemPostgresV2){
-          const contexto=JSON.stringify([pedidoCarregado.idMestre,pedidoCarregado.versao,codigoCarrada]);
+        const versaoCopia=pedidoCarregado.versaoCopia??(pedidoCarregado.origemPostgresV2?pedidoCarregado.versao:null);
+        if(versaoCopia){
+          const contexto=JSON.stringify([pedidoCarregado.idMestre,versaoCopia,codigoCarrada]);
           if(requisicaoCopiaNativa?.contexto!==contexto){
             requisicaoCopiaNativa={contexto,id:crypto.randomUUID()};
           }
@@ -2575,7 +2580,7 @@
         const json = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/copiar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ codigoCarrada, ...(pedidoCarregado.origemPostgresV2 ? {versao:pedidoCarregado.versao,requisicaoId:requisicaoCopiaNativa.id} : {}) })
+          body: JSON.stringify({ codigoCarrada, ...(versaoCopia ? {versao:versaoCopia,requisicaoId:requisicaoCopiaNativa.id} : {}) })
         });
 
         const novo = json?.data?.pedidoNovo;
@@ -2782,10 +2787,14 @@
         btnFecharParticao.disabled = true;
         btnConfirmarParticao.textContent = 'Criando...';
 
+        if(pedidoCarregado.origemPostgresV2){
+          const contexto=JSON.stringify([pedidoCarregado.idMestre,pedidoCarregado.versao,codigoCarrada,itens]);
+          if(requisicaoParticaoNativa?.contexto!==contexto)requisicaoParticaoNativa={contexto,id:crypto.randomUUID()};
+        }
         const json = await fetchJson(`/api/legado/pedidos/${pedidoCarregado.idMestre}/particionar`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ codigoCarrada, itens })
+          body: JSON.stringify({ codigoCarrada, itens, ...(pedidoCarregado.origemPostgresV2?{versao:pedidoCarregado.versao,requisicaoId:requisicaoParticaoNativa.id}:{}) })
         });
 
         const original = json?.data?.pedidoOriginal;
@@ -2794,6 +2803,7 @@
           throw new Error('A API não retornou os dois pedidos após a divisão.');
         }
 
+        requisicaoParticaoNativa=null;
         pedidoCarregado = original;
         calculoVolumesItens = [];
         pedidosEncontrados = [original, novo];
@@ -3411,6 +3421,7 @@
         saida: pedidoBase?.saida ?? pedidoBase?.idMestre ?? null,
         pdv: pedidoBase?.pdv ?? 0,
         carradaAtual: jsonItens?.data?.carradaAtual || null,
+        versaoCopia: jsonItens?.data?.versaoCopia ?? null,
         valorEmbutido: jsonItens?.data?.valorEmbutido ?? null,
         avisoValorEmbutido: jsonItens?.data?.avisoValorEmbutido || '',
         itens: Array.isArray(jsonItens?.data?.itens) ? jsonItens.data.itens : [],
