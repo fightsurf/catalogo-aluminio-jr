@@ -39,7 +39,22 @@ jobs:
           node --check server.js
           node -e 'const fs=require("fs");const h=fs.readFileSync("views/legado/semanas/semanas.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/semanas-ui.js",s[1])'
           node --check "$RUNNER_TEMP/semanas-ui.js"
+      - name: Sintaxe e volumes V2
+        run: |
+          node --check src/services/legado/carradas-progresso/volumes-v2.service.js
+          node --check tests/volumes-v2.test.js
+          NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules" node --test tests/volumes-v2.test.js
       - name: Regressao sem banco externo
         run: |
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
           node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js tests/pedidos-v2-vinculos.test.js tests/carradas-v2-cabecalho.test.js tests/carradas-v2-operacoes.test.js
+      - name: Regressao integrada de progresso, logistica e MCP (mocks sem envio)
+        run: |
+          node --check src/services/legado/carradas-progresso/carradas-progresso.service.js
+          node --check src/services/legado/carradas-progresso/carradas-status-resumo.service.js
+          node --check src/services/integracao/mcpPedidoGestao.service.js
+          node --check tests/progresso-etiqueta-logistica.test.js
+          node --check tests/progresso-local-entrega-sem-disparo.test.js
+          node --check tests/mcp-pedido-gestao.test.js
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js
