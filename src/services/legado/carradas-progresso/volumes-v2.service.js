@@ -14,7 +14,7 @@ const texto = n => String(n ?? '').trim();
 async function salvarNaTransacao(c, p) {
   const {codigoCarrada, numeroPedido, saida, empresa, pdv, quantidade, concluido, versao} = p;
   if (![codigoCarrada,saida,empresa,pdv,quantidade].every(inteiro) || codigoCarrada <= 0 || quantidade < 0 || typeof concluido !== 'boolean' || typeof versao !== 'string' || !versao || typeof numeroPedido !== 'string' || !numeroPedido || numeroPedido !== numeroPedido.trim()) fail('Identidade, versao ou volumes invalidos.');
-  const r = await c.query('SELECT h.*, h.dtmodificacao::text AS versao, m.numero_pedido AS mapa, m.numero_original, m.saida_origem, m.empresa_origem, m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE COALESCE(m.saida_origem,h.saida_compat)=$1 AND COALESCE(m.empresa_origem,-1)=$2 AND COALESCE(m.pdv_origem,0)=$3 FOR UPDATE OF h',[saida,empresa,pdv]);
+  const r = await c.query('SELECT h.*, h.dtmodificacao::text AS versao, m.numero_pedido AS mapa, m.numero_original, m.saida_origem, m.empresa_origem, m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE ((m.numero_pedido IS NOT NULL AND m.saida_origem=$1 AND m.empresa_origem=$2 AND m.pdv_origem=$3) OR (m.numero_pedido IS NULL AND h.saida_compat=$1 AND $2=-1 AND $3=0)) FOR UPDATE OF h',[saida,empresa,pdv]);
   if (r.rows.length !== 1) fail('Identidade de pedido inexistente ou ambigua.');
   const h = r.rows[0];
   if (texto(h.mapa == null ? h.numero : h.numero_original) !== numeroPedido) fail('Numero comercial divergente.');
@@ -28,8 +28,10 @@ async function salvarNaTransacao(c, p) {
   const fases = (await c.query("SELECT * FROM "+F+" WHERE fase_codigo='QTDE_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) FOR UPDATE",[saida,numeroPedido])).rows;
   if (fases.length > 1 || fases.some(f=>f.codigo_carrada!==codigoCarrada || f.saida!==saida || f.numero_pedido!==numeroPedido)) fail('Fase de volumes ambigua ou em outra carrada.');
   const etiquetas = (await c.query('SELECT 1 FROM '+E+' WHERE (saida=$1 OR trim(numero_pedido)=$2) AND (confirmado_boolean IS TRUE OR enviado_em IS NOT NULL) LIMIT 1',[saida,numeroPedido])).rows;
-  if (etiquetas.length && (Number(h.volumes)!==quantidade || Number(v.qtde_volume)!==quantidade || !concluido)) fail('Etiqueta enviada ou confirmada: revisao necessaria.');
+  // A confirmação silenciosa também pode existir apenas como fase booleana.
+  const etiquetasSilenciosas = (await c.query("SELECT 1 FROM "+F+" WHERE fase_codigo='ETIQUETA_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) AND valor_boolean IS TRUE LIMIT 1",[saida,numeroPedido])).rows;
   const anterior = fases[0];
+  if ((etiquetas.length || etiquetasSilenciosas.length) && (h.volumes == null || v.qtde_volume == null || Number(h.volumes)!==quantidade || Number(v.qtde_volume)!==quantidade || !concluido || anterior?.valor_boolean!==true)) fail('Etiqueta enviada ou confirmada: revisao necessaria.');
   if (h.volumes != null && v.qtde_volume != null && Number(h.volumes)===quantidade && Number(v.qtde_volume)===quantidade && anterior?.valor_boolean===concluido) return {alterado:false,versao,quantidade,concluido};
   const atualizado = (await c.query("UPDATE "+H+" SET volumes=$2,dtmodificacao=greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond') WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[h.numero_pedido,quantidade])).rows[0];
   await c.query('UPDATE '+V+' SET qtde_volume=$2 WHERE codigo=$1',[v.codigo,quantidade]);
