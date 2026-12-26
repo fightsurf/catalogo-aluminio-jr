@@ -23,7 +23,9 @@ jobs:
           node --check src/services/legado/carradas/carradas.service.js
           node --check src/services/legado/postgres-leitura/carradas.service.js
           node --check src/services/legado/postgres-leitura/query.js
+          node --check src/services/legado/carradas/carradas-v2-cabecalho.service.js
+          node --check tests/carradas-v2-cabecalho.test.js
       - name: Regressao sem banco externo
         run: |
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
-          node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js tests/pedidos-v2-vinculos.test.js
+          node --test tests/auditoria-pagamentos-origem-postgres.test.js tests/funcionarios-postgres-escrita.test.js tests/demais-postgres-itens-dispatcher.test.js tests/pedidos-v2-vinculos.test.js tests/carradas-v2-cabecalho.test.js
