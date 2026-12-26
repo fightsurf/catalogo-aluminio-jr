@@ -534,14 +534,14 @@ async function particionarNaTransacao(c,id,payload){
 }
 async function particionar(id,payload,{testeReversao=false}={}){return transacao(c=>particionarNaTransacao(c,Number(id),payload),{testeReversao});}
 
-async function cancelarNaTransacao(c,id,payload){
+async function cancelarNaTransacao(c,id,payload,{testeHistorico=false}={}){
  validarCampos(payload,['versao','motivo']);
  const motivo=String(payload.motivo??'').trim();
  if(!motivo||motivo.length>500)throw new Error('Informe o motivo do cancelamento (até 500 caracteres).');
- const {h,link}=await carregarMutavel(c,id,payload.versao);
+ const {h,link,mapa}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true,testeHistorico});
  const r=await c.query("UPDATE "+H+" SET situacao='C',datacancelamento=(now() AT TIME ZONE 'America/Sao_Paulo')::date,motivocancelamento=$2,dtmodificacao="+VERSAO_NOVA+" WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[h.numero_pedido,motivo]);
  await c.query("UPDATE "+I+" SET situacao='C' WHERE numero_pedido=$1",[h.numero_pedido]);
- return {sucesso:true,numero:h.numero_pedido,saidaCompat:id,versao:r.rows[0].versao,codigoVinculo:link?.codigo??null,situacao:'C'};
+ return {sucesso:true,numero:h.numero_pedido,saidaCompat:id,versao:r.rows[0].versao,codigoVinculo:link?.codigo??null,situacao:'C',historico:!!mapa};
 }
 async function editar(id,payload,{testeReversao=false}={}){return transacao(c=>editarNaTransacao(c,Number(id),payload),{testeReversao});}
 async function copiar(id,payload,{testeReversao=false}={}){return transacao(c=>copiarNaTransacao(c,Number(id),payload),{testeReversao});}
@@ -551,12 +551,12 @@ async function mutacaoDetalheNaTransacao(c,id,acao,payload,{testeHistorico=false
  let resultado;
  if(acao==='editar')resultado=await editarNaTransacao(c,id,payload,{testeHistorico});
  else if(acao==='copiar')resultado=await copiarNaTransacao(c,id,payload);
- else if(acao==='cancelar')resultado=await cancelarNaTransacao(c,id,payload);
+ else if(acao==='cancelar')resultado=await cancelarNaTransacao(c,id,payload,{testeHistorico});
  else if(acao==='trocar_cliente')resultado=await trocarClienteNaTransacao(c,id,payload,{testeHistorico});
  else throw new Error('Mutação inválida.');
  const saida=resultado.pedido?.saidaCompat??resultado.saidaCompat;
  const leitor=require('./pedidos-v2-leitura.service');
- const detalhe=testeHistorico?await leitor.consultarDetalheHistoricoNaTransacao(c,saida):await leitor.consultarDetalheEditavelNaTransacao(c,saida);
+ const detalhe=(testeHistorico||(acao==='cancelar'&&resultado.historico))?await leitor.consultarDetalheHistoricoNaTransacao(c,saida,{permitirCancelado:acao==='cancelar'}):await leitor.consultarDetalheEditavelNaTransacao(c,saida);
  if(!detalhe)throw new Error('Não foi possível confirmar a mutação no PostgreSQL.');
  return {...resultado,detalhe};
 }
@@ -685,7 +685,14 @@ async function testarCicloHistorico(){
     const removido=await mutacaoDetalheNaTransacao(c,id,'editar',{versao:ampliado.versao,itens:linhas},{testeHistorico:true});
     assert.equal(removido.detalhe.total,antes.total);
     assert.deepEqual(removido.detalhe.itens.map(i=>i.saidaItem),antes.itens.map(i=>i.saidaItem));
-    return {edicao:true,trocaCliente:true,inclusaoItem:true,remocaoItem:true,identidadePreservada:true,versaoProtegida:true};
+    const cancelado=await mutacaoDetalheNaTransacao(c,id,'cancelar',{versao:removido.versao,motivo:'TESTE REVERSÍVEL'},{testeHistorico:true});
+    assert.equal(cancelado.detalhe.situacao,'C');assert.equal(cancelado.detalhe.idMestre,id);
+    assert.equal(cancelado.detalhe.motivoCancelamento,'TESTE REVERSÍVEL');
+    assert.equal(cancelado.detalhe.numero,antes.numero);
+    assert.deepEqual(cancelado.detalhe.itens.map(i=>i.saidaItem),antes.itens.map(i=>i.saidaItem));
+    assert.equal((await c.query('SELECT count(*) AS n FROM '+I+" WHERE numero_pedido=$1 AND situacao<>'C'",[h.numero_pedido])).rows[0].n.toString(),'0');
+    await assert.rejects(()=>cancelarNaTransacao(c,id,{versao:cancelado.versao,motivo:'NOVO'},{testeHistorico:true}),/cancelado/);
+    return {edicao:true,trocaCliente:true,inclusaoItem:true,remocaoItem:true,cancelamento:true,identidadePreservada:true,versaoProtegida:true};
    },{testeReversao:true});
   }catch(e){
    // Candidato com dados de produção, identificação ou totais não elegíveis

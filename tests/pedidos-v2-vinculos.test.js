@@ -394,7 +394,15 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   await query('INSERT INTO public.carradas_pedidos_fases VALUES ($1,$2)',['0030000',10001]);
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
   await query('DELETE FROM public.carradas_pedidos_fases WHERE saida=10001');
-  await assert.rejects(()=>service.cancelar(10001,{versao:trocado.versao,motivo:'NÃO'}),/histórico/);
+  const antesCancelamento=await leitor.consultarDetalheEditavel(10001);
+  await assert.rejects(()=>service.cancelar(10001,{versao:'desatualizada',motivo:'NÃO'}),/Versão desatualizada/);
+  const cancelar=await service.mutarComDetalhe(10001,'cancelar',{versao:antesCancelamento.versao,motivo:'TESTE'},{testeReversao:true});
+  assert.equal(cancelar.detalhe.situacao,'C');assert.equal(cancelar.detalhe.idMestre,10001);assert.equal(cancelar.detalhe.motivoCancelamento,'TESTE');
+  assert.deepEqual(await leitor.consultarDetalheEditavel(10001),antesCancelamento);
+  const cancelado=await service.mutarComDetalhe(10001,'cancelar',{versao:antesCancelamento.versao,motivo:'TESTE'});
+  assert.equal(cancelado.detalhe.situacao,'C');assert.equal(Number((await query('SELECT count(*) AS n FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=10001')).rows[0].n),1);
+  assert.equal(await leitor.consultarDetalheEditavel(10001),null);
+  await assert.rejects(()=>service.cancelar(10001,{versao:cancelado.versao,motivo:'REPETIR'}),/cancelado/);
  }finally{if(flagHist===undefined)delete process.env.PEDIDOS_V2_HISTORICO_EDICAO;else process.env.PEDIDOS_V2_HISTORICO_EDICAO=flagHist;}
 
 });

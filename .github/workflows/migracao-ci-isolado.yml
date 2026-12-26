@@ -63,5 +63,5 @@ jobs:
           node --check tests/progresso-local-entrega-sem-disparo.test.js
           node --check tests/mcp-pedido-gestao.test.js
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
-          node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js
+          node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js tests/mcp-output-schemas.test.js
 

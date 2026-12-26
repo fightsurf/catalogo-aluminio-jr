@@ -36,7 +36,22 @@ test('cada ferramenta publicada possui contrato de saída significativo', () => 
       nomes.add(match[1]);
     }
   }
-  assert.equal(nomes.size, 34);
+  // Inventário explícito: detectar tanto contratos ausentes quanto ferramentas removidas.
+  const esperadas = [
+    'buscar_agencias_recebimento', 'buscar_carradas', 'buscar_cidades', 'buscar_clientes',
+    'buscar_prestacoes_fornecedor', 'buscar_produtos', 'buscar_vendedores',
+    'confirmar_alteracao_pedido', 'confirmar_cancelamento_pedido', 'confirmar_expedicao_pedido',
+    'confirmar_importacao_cidades', 'confirmar_local_entrega_pedido', 'confirmar_pagamento_fornecedor',
+    'confirmar_pedido', 'confirmar_whatsapp_pagamentos_cliente', 'confirmar_whatsapp_pedido',
+    'confirmar_whatsapp_resumo_fornecedor', 'consultar_acao_pedido', 'consultar_acao_prestacao',
+    'consultar_cliente', 'consultar_local_entrega_pedido', 'consultar_pedidos', 'consultar_rascunho',
+    'consultar_transportadoras', 'detalhar_pedido', 'listar_cidades_da_transportadora',
+    'listar_excursoes_transportadoras', 'preparar_alteracao_pedido', 'preparar_cancelamento_pedido',
+    'preparar_expedicao_pedido', 'preparar_importacao_cidades', 'preparar_local_entrega_pedido',
+    'preparar_pagamento_fornecedor', 'preparar_pedido', 'preparar_whatsapp_pagamentos_cliente',
+    'preparar_whatsapp_pedido', 'preparar_whatsapp_resumo_fornecedor', 'transportadoras_por_cidade'
+  ];
+  assert.deepEqual([...nomes].sort(), esperadas.sort());
   for (const nome of nomes) {
     const schema = outputSchemaFor(nome);
     assert.equal(schema.type, 'object', nome);
