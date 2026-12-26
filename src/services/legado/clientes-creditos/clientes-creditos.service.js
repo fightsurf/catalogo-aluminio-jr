@@ -1,5 +1,5 @@
 const pool = require('../../../../db/connection');
-const legadoBridgeService = require('../legadoBridge.service');
+const escritaHabilitada=()=>process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PAGAMENTOS_V2_ESCRITA==='1';
 
 const TIPOS = {
   BAIXA_PARA_CREDITO: 'BAIXA_PARA_CREDITO',
@@ -84,31 +84,7 @@ class ClientesCreditosService {
         ON cliente_credito_lancamentos (origem_empresa, origem_saida, origem_pdv)
       `);
 
-      await pool.query(`
-        UPDATE cliente_credito_lancamentos
-        SET
-          data_lancamento = (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Fortaleza')::date,
-          updated_at = NOW()
-        WHERE cancelado_em IS NULL
-          AND tipo = 'BAIXA_PARA_CREDITO'
-          AND data_lancamento <> (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Fortaleza')::date
-      `);
-
-      await pool.query(`
-        UPDATE cliente_credito_lancamentos
-        SET
-          descricao = CASE
-            WHEN COALESCE(descricao, '') NOT ILIKE '%vencimento%'
-              THEN CONCAT(COALESCE(NULLIF(TRIM(descricao), ''), 'Cheque recebido no crédito do cliente'), ' - vencimento ', TO_CHAR(data_lancamento, 'DD/MM/YYYY'))
-            ELSE descricao
-          END,
-          data_lancamento = (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Fortaleza')::date,
-          updated_at = NOW()
-        WHERE cancelado_em IS NULL
-          AND tipo = 'PAGAMENTO_CLIENTE'
-          AND COALESCE(descricao, '') ILIKE 'Cheque recebido no crédito do cliente%'
-          AND data_lancamento > (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Fortaleza')::date
-      `);
+      // Não reescrever datas ou descrições históricas durante a inicialização.
     })();
 
     return this._schemaReady;
@@ -699,10 +675,12 @@ class ClientesCreditosService {
     const favorecidoId = this._inteiro(favorecido, 'favorecido', { positivo: true });
     const result = await pool.query(
       `
-        SELECT *
-        FROM cliente_credito_lancamentos
-        WHERE favorecido = $1
-          AND cancelado_em IS NULL
+        SELECT l.*,p.versao_operacao,p.condicao AS pagamento_condicao,p.pago AS pagamento_situacao,
+          CASE WHEN l.tipo='PAGAMENTO_CLIENTE' THEN COALESCE(p.versao_operacao IS NOT NULL AND p.classificacao='financeiro_cliente' AND p.numero_pedido IS NULL AND p.cliente_id=l.favorecido AND ((p.condicao='V' AND p.pago='S') OR (p.condicao='C' AND p.pago='N')) AND EXISTS(SELECT 1 FROM erp_operacional.pagamentos_v2_operacoes o WHERE o.acao='credito_cliente_incluir' AND o.codigo=p.codigo),false)
+          WHEN l.tipo='BAIXA_PARA_CREDITO' THEN false ELSE true END AS editavel
+        FROM cliente_credito_lancamentos l
+        LEFT JOIN erp_operacional.pagamentos_v2 p ON l.tipo='PAGAMENTO_CLIENTE' AND l.origem_tipo='GEORGE_VENDAS_PGTO' AND l.origem_id=p.codigo::text
+        WHERE l.favorecido = $1 AND l.cancelado_em IS NULL
         ORDER BY data_lancamento ASC, id ASC
       `,
       [favorecidoId]
@@ -724,6 +702,7 @@ class ClientesCreditosService {
 
     return {
       favorecido: favorecidoId,
+      escritaHabilitada:escritaHabilitada(),
       clienteNome,
       cliente_nome: clienteNome,
       // O saldo de cada lançamento é calculado cronologicamente (ASC),
@@ -740,114 +719,33 @@ class ClientesCreditosService {
 
   async atualizarLancamento(favorecido, lancamentoId, data = {}) {
     await this._ensureSchema();
-
     const favorecidoId = this._inteiro(favorecido, 'favorecido', { positivo: true });
     const id = this._inteiro(lancamentoId, 'lancamento', { positivo: true });
-    const valor = this._valor(data.valor);
-    const dataLancamento = this._dataISO(data.dataLancamento || data.data_lancamento, 'dataLancamento');
-    const descricao = this._texto(data.descricao).slice(0, 300) || null;
-    const observacao = this._texto(data.observacao).slice(0, 500) || null;
-    const client = await pool.connect();
-    let pagamentoLegadoAtualizado = false;
-    let rollbackLegado = null;
-
-    try {
+    if(data.requisicaoId!=null||data.versaoOperacao!=null){
+      if(!escritaHabilitada())throw this._erro('Gravação de pagamentos desabilitada durante a migração.',409);
+      const r=await require('../../pedidos/pagamentos-v2-escrita.service').operarCreditoCliente(favorecidoId,id,data);
+      return {...r,lancamento:this._mapLancamento(r.lancamento)};
+    }
+    const valor=this._valor(data.valor),dataLancamento=this._dataISO(data.dataLancamento||data.data_lancamento,'dataLancamento');
+    const descricao=this._texto(data.descricao).slice(0,300)||null,observacao=this._texto(data.observacao).slice(0,500)||null;
+    const dt=new Date(dataLancamento+'T00:00:00Z');
+    if(!Number.isFinite(+dt)||dt.toISOString().slice(0,10)!==dataLancamento)throw this._erro('Informe uma data válida.');
+    const client=await pool.connect();
+    try{
       await client.query('BEGIN');
-
-      const atualResult = await client.query(
-        `
-          SELECT *
-          FROM cliente_credito_lancamentos
-          WHERE id = $1
-            AND favorecido = $2
-            AND cancelado_em IS NULL
-          FOR UPDATE
-        `,
-        [id, favorecidoId]
-      );
-
-      const atual = atualResult.rows[0];
-      if (!atual) {
-        throw this._erro('Lançamento não encontrado.', 404);
-      }
-
-      const tiposDebito = [TIPOS.BAIXA_PARA_CREDITO, TIPOS.AJUSTE_DEBITO, TIPOS.DIVIDA_AVULSA];
-      const tiposCredito = [TIPOS.PAGAMENTO_CLIENTE, TIPOS.AJUSTE_CREDITO, TIPOS.ESTORNO];
-
-      if (!tiposDebito.includes(atual.tipo) && !tiposCredito.includes(atual.tipo)) {
-        throw this._erro('Tipo de lançamento não pode ser alterado.');
-      }
-
-      const observacaoFinal = atual.tipo === TIPOS.PAGAMENTO_CLIENTE
-        ? this._texto(observacao).slice(0, 300) || null
-        : observacao;
-
-      if (atual.tipo === TIPOS.PAGAMENTO_CLIENTE) {
-        const codigoPagamento = this._inteiro(atual.origem_id, 'código do pagamento', { positivo: true });
-        rollbackLegado = {
-          codigoPagamento,
-          favorecido: favorecidoId,
-          valor: Number(atual.valor_credito || 0),
-          dataLancamento: this._formatarDataISO(atual.data_lancamento),
-          observacao: this._texto(atual.observacao)
-        };
-
-        await legadoBridgeService.put(`/api/pagamentos/credito-cliente/${encodeURIComponent(codigoPagamento)}`, {
-          favorecido: favorecidoId,
-          valor,
-          dataLancamento,
-          observacao: observacaoFinal
-        });
-        pagamentoLegadoAtualizado = true;
-      }
-
-      const valorDebito = tiposDebito.includes(atual.tipo) ? valor : 0;
-      const valorCredito = tiposCredito.includes(atual.tipo) ? valor : 0;
-
-      const atualizadoResult = await client.query(
-        `
-          UPDATE cliente_credito_lancamentos
-             SET data_lancamento = $1,
-                 descricao = $2,
-                 valor_debito = $3,
-                 valor_credito = $4,
-                 observacao = $5,
-                 updated_at = NOW()
-           WHERE id = $6
-             AND favorecido = $7
-             AND cancelado_em IS NULL
-          RETURNING *
-        `,
-        [dataLancamento, descricao, valorDebito, valorCredito, observacaoFinal, id, favorecidoId]
-      );
-
+      const atualResult=await client.query(`SELECT * FROM cliente_credito_lancamentos WHERE id=$1 AND favorecido=$2 AND cancelado_em IS NULL FOR UPDATE`,[id,favorecidoId]);
+      const atual=atualResult.rows[0];
+      if(!atual)throw this._erro('Lançamento não encontrado.',404);
+      if(atual.tipo===TIPOS.PAGAMENTO_CLIENTE||atual.tipo===TIPOS.BAIXA_PARA_CREDITO)throw this._erro('Pagamento ou baixa vinculada: alteração independente bloqueada.',409);
+      const tiposDebito=[TIPOS.AJUSTE_DEBITO,TIPOS.DIVIDA_AVULSA],tiposCredito=[TIPOS.AJUSTE_CREDITO,TIPOS.ESTORNO];
+      if(!tiposDebito.includes(atual.tipo)&&!tiposCredito.includes(atual.tipo))throw this._erro('Tipo de lançamento não pode ser alterado.');
+      const atualizadoResult=await client.query(`
+        UPDATE cliente_credito_lancamentos SET data_lancamento=$1,descricao=$2,valor_debito=$3,valor_credito=$4,observacao=$5,updated_at=NOW()
+        WHERE id=$6 AND favorecido=$7 AND cancelado_em IS NULL RETURNING *
+      `,[dataLancamento,descricao,tiposDebito.includes(atual.tipo)?valor:0,tiposCredito.includes(atual.tipo)?valor:0,observacao,id,favorecidoId]);
       await client.query('COMMIT');
       return this._mapLancamento(atualizadoResult.rows[0]);
-    } catch (error) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rollbackPgError) {
-        console.error('Falha ao desfazer edição do extrato no PostgreSQL:', rollbackPgError);
-      }
-
-      if (pagamentoLegadoAtualizado && rollbackLegado) {
-        try {
-          await legadoBridgeService.put(`/api/pagamentos/credito-cliente/${encodeURIComponent(rollbackLegado.codigoPagamento)}`, {
-            favorecido: rollbackLegado.favorecido,
-            valor: rollbackLegado.valor,
-            dataLancamento: rollbackLegado.dataLancamento,
-            observacao: rollbackLegado.observacao
-          });
-        } catch (rollbackLegadoError) {
-          console.error('Falha ao restaurar pagamento de crédito no Firebird:', rollbackLegadoError);
-          error.message = `${error.message} O extrato não foi alterado, mas o pagamento no sistema legado precisa ser conferido.`;
-        }
-      }
-
-      throw error;
-    } finally {
-      client.release();
-    }
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
 
   async _buscarNomeClienteSnapshot(favorecidoId) {
@@ -957,71 +855,9 @@ class ClientesCreditosService {
 
   async registrarPagamentoCliente(favorecido, data = {}) {
     await this._ensureSchema();
-    const favorecidoId = this._inteiro(favorecido, 'favorecido', { positivo: true });
-    const valor = this._valor(data.valor);
-    const condicao = this._texto(data.condicao).toUpperCase();
-
-    if (!['V', 'C'].includes(condicao)) {
-      throw this._erro('Condição de pagamento inválida.');
-    }
-
-    const payloadBridge = {
-      favorecido: favorecidoId,
-      condicao,
-      valor,
-      observacao: this._texto(data.observacao) || 'Pagamento de crédito do cliente'
-    };
-
-    let dataLancamento = null;
-    let descricaoLancamento = 'Pagamento recebido no crédito do cliente';
-
-    if (condicao === 'C') {
-      payloadBridge.dataVencimento = this._dataISO(data.dataVencimento || data.data_vencimento, 'dataVencimento');
-      payloadBridge.numeroCheque = this._texto(data.numeroCheque || data.numero_cheque).slice(0, 10);
-      payloadBridge.titularCheque = this._texto(data.titularCheque || data.titular_cheque).slice(0, 100);
-      dataLancamento = this._hojeBrasil();
-      descricaoLancamento = `Cheque recebido no crédito do cliente - vencimento ${this._formatarDataBR(payloadBridge.dataVencimento)}`;
-    } else {
-      payloadBridge.dataPgto = this._dataISO(data.dataPgto || data.data_pgto, 'dataPgto');
-      dataLancamento = payloadBridge.dataPgto;
-    }
-
-    const bridgeResponse = await legadoBridgeService.post('/api/pagamentos/credito-cliente', payloadBridge);
-    const pagamento = bridgeResponse?.dado?.pagamento || null;
-    const cliente = bridgeResponse?.dado?.cliente || null;
-    const codigoPagamento = pagamento?.codigo || bridgeResponse?.dado?.codigo || null;
-
-    const result = await pool.query(
-      `
-        INSERT INTO cliente_credito_lancamentos (
-          favorecido,
-          cliente_nome_snapshot,
-          data_lancamento,
-          tipo,
-          descricao,
-          origem_tipo,
-          origem_id,
-          valor_debito,
-          valor_credito,
-          observacao
-        ) VALUES ($1, $2, $3, 'PAGAMENTO_CLIENTE', $4, 'GEORGE_VENDAS_PGTO', $5, 0, $6, $7)
-        RETURNING *
-      `,
-      [
-        favorecidoId,
-        this._texto(cliente?.nome).slice(0, 200) || null,
-        dataLancamento,
-        descricaoLancamento,
-        codigoPagamento ? String(codigoPagamento) : null,
-        valor,
-        payloadBridge.observacao || null
-      ]
-    );
-
-    return {
-      lancamento: this._mapLancamento(result.rows[0]),
-      pagamento
-    };
+    if(!escritaHabilitada())throw this._erro('Gravação de pagamentos desabilitada durante a migração.',409);
+    const r=await require('../../pedidos/pagamentos-v2-escrita.service').operarCreditoCliente(favorecido,null,data);
+    return {...r,lancamento:this._mapLancamento(r.lancamento)};
   }
 }
 
