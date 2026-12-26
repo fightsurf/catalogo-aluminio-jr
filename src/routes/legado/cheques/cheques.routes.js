@@ -54,11 +54,11 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
     const rows = await select(`
       SELECT gce.codigo AS codigo, f.nome AS fornecedor,
         gce.descricao AS descricao, gce.data AS data_encaminhamento,
-        gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,
+        gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,gce.prestacao_vinculada,
         COALESCE(gce.quantidade_original,COUNT(gvp.codigo)) AS quantidade,
         COALESCE(gce.valor_original,SUM(ROUND(gvp.valor::numeric,2)),0) AS valor_total
       FROM (
-        SELECT codigo, favorecido, descricao, data, requisicao_encaminhamento,estornado_em,motivo_estorno,quantidade_original,valor_original
+        SELECT codigo, favorecido, descricao, data, requisicao_encaminhamento,estornado_em,motivo_estorno,quantidade_original,valor_original,prestacao_vinculada
         FROM george_cheques_encaminha
         ${where}
         ORDER BY codigo DESC LIMIT ${PAGE_SIZE + 1}
@@ -66,7 +66,7 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
       LEFT JOIN george_cheques_escolha gces ON gce.codigo = gces.cheque_encaminha_cod
       LEFT JOIN george_vendas_pgto gvp ON gces.carrada_pedidos_pgto_cod = gvp.codigo
       LEFT JOIN favorecidos f ON gce.favorecido = f.favorecido
-      GROUP BY gce.codigo, f.nome, gce.descricao, gce.data,gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,gce.quantidade_original,gce.valor_original
+      GROUP BY gce.codigo, f.nome, gce.descricao, gce.data,gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,gce.quantidade_original,gce.valor_original,gce.prestacao_vinculada
       ORDER BY gce.codigo DESC
     `);
     console.info('[cheques] Encaminhamentos: SQL do PostgreSQL respondeu em ' + (Date.now() - startedAt) + ' ms; grupos=' + rows.length);
@@ -78,7 +78,7 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
       count: numeric(r.quantidade, 'quantidade'),
       total: numeric(r.valortotal, 'valor_total'),
       nativo:Boolean(r.requisicaoencaminhamento),encaminhamentoId:r.requisicaoencaminhamento??null,
-      estornadoEm:r.estornadoem??null,motivoEstorno:r.motivoestorno??null
+      estornadoEm:r.estornadoem??null,motivoEstorno:r.motivoestorno??null,prestacaoVinculada:r.prestacaovinculada??null
     }));
     if (dados.some((g, i) => !integer(g.id, {min:1}) || (i > 0 && Number(g.id) >= Number(dados[i - 1].id)) || (cursor !== null && Number(g.id) >= cursor))) {
       throw new Error('Ordenação ou código inválido na lista de encaminhamentos.');
@@ -101,6 +101,12 @@ router.get('/encaminhamentos/fornecedores', requireAuth, async (req, res) => {
   }
 });
 
+router.get('/encaminhamentos/fornecedores/:codigo/prestacoes',requireAuth,async(req,res)=>{
+ const codigo=integer(req.params.codigo,{min:1});
+ if(codigo===null)return res.status(400).json({success:false,message:'Fornecedor inválido.'});
+ try{return res.json({success:true,...await financeiro.listarPrestacoesEncaminhamento(codigo)});}
+ catch(e){console.error('[cheques] Consulta de prestações:',e.code||'ERRO');return res.status(503).json({success:false,message:'Não foi possível consultar as prestações.'});}
+});
 function mutacao(operar,comCodigo=false){
  return async(req,res)=>{
   if(!req.is('application/json'))return res.status(415).json({success:false,message:'Envie JSON.'});
@@ -166,5 +172,6 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
 });
 
 module.exports = router;
+
 
 
