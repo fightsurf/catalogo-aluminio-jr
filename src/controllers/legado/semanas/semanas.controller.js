@@ -84,6 +84,15 @@ async function criarProximaSemana(req, res) {
   }
 }
 
+async function criarProximaSemanaV2(req,res) {
+  try {
+    const data=await semanasService.criarProximaSemanaV2(req.body);
+    return res.status(data.reutilizada?200:201).json({success:true,data});
+  } catch(error) {
+    return responderErro(res,error,'Erro ao criar semana v2.');
+  }
+}
+
 async function atualizarSemana(req, res) {
   try {
     const data = await semanasService.atualizarSemana(req.params.id, req.body);
@@ -166,6 +175,7 @@ module.exports = {
   buscarResumoSemana,
   criarSemana,
   criarProximaSemana,
+  criarProximaSemanaV2,
   atualizarSemana,
   enviarWhatsappSemanaLote,
   excluirSemana
