@@ -4,6 +4,12 @@ const { createHash, randomUUID } = require('node:crypto');
 const C = 'erp_operacional.carradas_v2';
 const S = 'erp_operacional.carradas_v2_codigo_seq';
 
+function conflito(message) {
+  const error=new Error(message);
+  error.statusCode=409;
+  return error;
+}
+
 async function transacao(fn, testeReversao = false) {
   const c = await pool.connect();
   try {
@@ -101,7 +107,7 @@ async function criarSemana(payload, {testeReversao = false, proximaSemHistorico 
     await c.query('LOCK TABLE public.semana_carradas IN SHARE ROW EXCLUSIVE MODE');
     const anterior = await c.query('SELECT requisicao_hash,requisicao_resultado FROM public.semanas WHERE requisicao_id=$1::uuid',[id]);
     if (anterior.rows.length) {
-      if (anterior.rows[0].requisicao_hash !== hash || !anterior.rows[0].requisicao_resultado) throw new Error('Requisição reutilizada com dados diferentes ou recibo indisponível.');
+      if (anterior.rows[0].requisicao_hash !== hash || !anterior.rows[0].requisicao_resultado) throw conflito('Requisição reutilizada com dados diferentes ou recibo indisponível.');
       return {...anterior.rows[0].requisicao_resultado,reutilizada:true};
     }
     if (proximaSemHistorico !== null) {
@@ -109,22 +115,22 @@ async function criarSemana(payload, {testeReversao = false, proximaSemHistorico 
       let esperada = proximaSemHistorico;
       if (ultima) {
         const ultimoDia = new Date(ultima.fim+'T00:00:00Z');
-        if (!Number.isFinite(ultimoDia.getTime()) || ultimoDia.getUTCDay() !== 0) throw new Error('Última semana não termina em domingo.');
+        if (!Number.isFinite(ultimoDia.getTime()) || ultimoDia.getUTCDay() !== 0) throw conflito('Última semana não termina em domingo.');
         esperada = new Date(ultimoDia.getTime()+86400000).toISOString().slice(0,10);
       }
-      if (inicio !== esperada) throw new Error('Próxima semana mudou; confira o intervalo antes de criar.');
+      if (inicio !== esperada) throw conflito('Próxima semana mudou; confira o intervalo antes de criar.');
     }
     const conflito = await c.query('SELECT id FROM public.semanas WHERE data_inicial <= $2::date AND data_final >= $1::date',[inicio,fim]);
-    if (conflito.rows.length) throw new Error('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
+    if (conflito.rows.length) throw conflito('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
     const existentes = await c.query('SELECT codigo,data::date::text AS dia FROM '+C+' WHERE data >= $1::date AND data < $2::date+1 ORDER BY codigo',[inicio,fim]);
     const porDia = new Map();
     for (const row of existentes.rows) {
-      if (porDia.has(row.dia)) throw new Error('Mais de uma carrada na data '+row.dia+'; nenhuma associação alterada.');
+      if (porDia.has(row.dia)) throw conflito('Mais de uma carrada na data '+row.dia+'; nenhuma associação alterada.');
       porDia.set(row.dia,row.codigo);
     }
     if (porDia.size) {
       const vinculadas = await c.query('SELECT codigo_carrada FROM public.semana_carradas WHERE codigo_carrada = ANY($1::int[])',[Array.from(porDia.values())]);
-      if (vinculadas.rows.length) throw new Error('Carrada já vinculada a outra semana.');
+      if (vinculadas.rows.length) throw conflito('Carrada já vinculada a outra semana.');
     }
     const semana = (await c.query('INSERT INTO public.semanas(data_inicial,data_final,descricao) VALUES ($1::date,$2::date,$3) RETURNING id',[inicio,fim,descricao])).rows[0];
     const codigos = [];
