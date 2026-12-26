@@ -15,7 +15,8 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  CREATE TABLE erp_legado.favorecidos_origem(favorecido integer,dados jsonb);
  CREATE TABLE public.prestacao_pagamentos(origem_pagamento_codigo bigint,origem_empresa integer,origem_saida bigint,origem_pdv integer);
  CREATE TABLE public.prestacao_pagamento_origens(origem_pagamento_codigo bigint,origem_empresa integer,origem_saida bigint,origem_pdv integer);
- CREATE TABLE public.cliente_credito_lancamentos(origem_tipo text,origem_id text,tipo text,cancelado_em timestamp,origem_empresa integer,origem_saida bigint,origem_pdv integer);
+ CREATE TABLE public.cliente_credito_lancamentos(id bigserial PRIMARY KEY,favorecido integer,cliente_nome_snapshot text,data_lancamento date,descricao text,numero_pedido text,valor_debito numeric(14,2),valor_credito numeric(14,2),observacao text,origem_tipo text,origem_id text,tipo text,cancelado_em timestamp,origem_empresa integer,origem_saida bigint,origem_pdv integer);
+ CREATE UNIQUE INDEX uq_cliente_credito_baixa_pedido ON public.cliente_credito_lancamentos(origem_empresa,origem_saida,origem_pdv) WHERE tipo='BAIXA_PARA_CREDITO' AND cancelado_em IS NULL;
  CREATE TABLE erp_operacional.pedidos_v2(numero_pedido integer PRIMARY KEY,numero text,total numeric,favorecido integer,situacao text,saida_compat integer);
  CREATE TABLE erp_operacional.carradas_pedidos_v2(numero_pedido integer,codigo_carrada integer);
  CREATE TABLE erp_operacional.mapa_numero_pedido(numero_pedido integer PRIMARY KEY,saida_origem integer,empresa_origem integer,pdv_origem integer,numero_original text);
@@ -45,6 +46,8 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  const ref={empresa:-1,saida:271974,pdv:0},payload={...ref,condicao:'V',valor:'10,00',dataPgto:'2026-12-25',observacao:'TESTE',requisicaoId:uuid()};
  const rollback=await svc.testarFluxoDireto(ref);
  assert.ok(rollback.inclusaoIdempotente&&rollback.edicaoIdempotente&&rollback.exclusaoIdempotente&&rollback.semPersistencia);
+ const rb=await svc.testarBaixaCredito(ref);assert.ok(rb.saldoConfirmado&&rb.baixaIdempotente&&rb.semPersistencia);
+ assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,0);
  const novo=await svc.operarDireto('incluir',null,payload);
  assert.equal(novo.detalhe.resumo.totalPago,30);assert.equal(novo.detalhe.pedido.carradaAtual.codigo,1717);
  assert.equal(novo.detalhe.resumo.saldoRestante,70);
@@ -117,4 +120,14 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  res=await req(delPath,'DELETE',null,auth);assert.equal(res.status,200);
  res=await req(delPath,'DELETE',null,auth);assert.equal(res.status,200);assert.equal((await res.json()).data.reutilizada,true);
  assert.equal((await query('SELECT count(*)::int AS n FROM erp_operacional.pagamentos_v2 WHERE codigo IN (100,101)')).rows[0].n,2);
+ const baixa={...ref,saldoEsperado:'80,00',observacao:'TESTE BAIXA',requisicaoId:uuid()};
+ assert.equal((await req(path+'/baixa-credito','POST',baixa)).status,401);
+ assert.equal((await req(path+'/baixa-credito','POST',baixa,{cookie,origin:'https://outro.site'})).status,403);
+ res=await req(path+'/baixa-credito','POST',{...baixa,saldoEsperado:'79,99'},auth);assert.equal(res.status,409);assert.equal((await res.json()).pagamentoNaoGravado,true);
+ res=await req(path+'/baixa-credito','POST',baixa,auth);assert.equal(res.status,201);const rBaixa=(await res.json()).data.reciboOperacao;assert.equal(rBaixa.valorBaixado,'80.00');
+ res=await req(path+'/baixa-credito','POST',baixa,auth);assert.equal(res.status,200);assert.deepEqual((await res.json()).data.reciboOperacao,rBaixa);
+ res=await req(path+'/baixa-credito','POST',{...baixa,requisicaoId:uuid()},auth);assert.equal(res.status,409);
+ assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,1);
+ process.env.PAGAMENTOS_V2_ESCRITA='0';
+ res=await req(path+'/baixa-credito','POST',baixa,auth);assert.equal(res.status,409);assert.equal((await res.json()).codigoErro,'PAGAMENTOS_V2_DESABILITADO');
 });
