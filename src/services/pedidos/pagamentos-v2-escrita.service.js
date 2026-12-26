@@ -54,7 +54,7 @@ async function inserirNaTransacao(c,payload){
  const resultado=await c.query('INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,cliente_id,condicao,data_vencimento,pago,data_pgto,valor,titular_cheque,observacao,numero_cheque,classificacao) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *',[codigo,d.numero,pedido.rows[0].favorecido,d.condicao,d.condicao==='C'?d.data:null,d.condicao==='C'?'N':'S',d.condicao==='V'?d.data:null,d.valor,d.titular,d.observacao,d.cheque,'direto']);
  return resultado.rows[0];
 }
-async function alterarNaTransacao(c,codigo,payload,{excluir=false,prestacaoPagamentoId=null}={}){
+async function alterarNaTransacao(c,codigo,payload,{excluir=false,prestacaoPagamentoId=null,permitirCheque=false}={}){
  const id=Number(codigo),numero=Number(payload.numero_pedido);
  if(!Number.isInteger(id)||id<=0||!Number.isInteger(numero)||numero===0)throw new Error('Identificação inválida.');
  const d=excluir?null:validar(payload);
@@ -63,11 +63,17 @@ async function alterarNaTransacao(c,codigo,payload,{excluir=false,prestacaoPagam
  if(anterior.rowCount!==1)throw new Error('Pagamento não encontrado no pedido.');
  // Por enquanto somente registros novos, sem dependências históricas ou cheques.
  const p=anterior.rows[0];
- if(p.condicao!=='V'||(!excluir&&d.condicao!=='V'))throw new Error('Alteração de cheque ainda não integrada.');
- if(p.pago!=='S'||p.classificacao!=='direto')throw new Error('Pagamento fora do fluxo direto à vista.');
+ const cheque=p.condicao==='C';
+ if(cheque){
+  if(!permitirCheque||(!excluir&&d.condicao!=='C'))throw new Error('Alteração de cheque ainda não integrada ou mudança de condição não permitida.');
+  if(p.pago!=='N'||p.data_pgto!=null||prestacaoPagamentoId!=null||p.classificacao!=='direto')throw new Error('Cheque encaminhado, liquidado ou vinculado: alteração bloqueada.');
+  const encaminhado=await c.query('SELECT 1 FROM '+ORIGEM+'."GEORGE_CHEQUES_ESCOLHA" WHERE "CARRADA_PEDIDOS_PGTO_COD"=$1 LIMIT 1',[id]);
+  if(encaminhado.rowCount)throw new Error('Cheque encaminhado, liquidado ou vinculado: alteração bloqueada.');
+ }else if(p.condicao!=='V'||(!excluir&&d.condicao!=='V'))throw new Error('Alteração de cheque ou mudança de condição não permitida.');
+ else if(p.pago!=='S'||p.classificacao!=='direto')throw new Error('Pagamento fora do fluxo direto à vista.');
  const bloqueio=await c.query(`SELECT EXISTS(SELECT 1 FROM public.prestacao_pagamentos WHERE origem_pagamento_codigo=$1 AND ($2::integer IS NULL OR id<>$2) UNION ALL SELECT 1 FROM public.prestacao_pagamento_origens WHERE origem_pagamento_codigo=$1 UNION ALL SELECT 1 FROM public.cliente_credito_lancamentos WHERE origem_tipo='GEORGE_VENDAS_PGTO' AND origem_id::text=($1::bigint)::text UNION ALL SELECT 1 FROM fbw_9d6c6c740c584d28."GEORGE_VENDAS_PGTO" WHERE "CODIGO"=$1::bigint) AS bloqueado`,[id,prestacaoPagamentoId]);
  if(bloqueio.rows[0].bloqueado)throw new Error('Pagamento histórico ou vinculado: alteração bloqueada até integração completa.');
- const resultado=excluir?await c.query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=$1 RETURNING *',[id]):await c.query('UPDATE erp_operacional.pagamentos_v2 SET valor=$2,data_pgto=$3,observacao=$4 WHERE codigo=$1 RETURNING *',[id,d.valor,d.data,d.observacao]);
+ const resultado=excluir?await c.query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=$1 RETURNING *',[id]):cheque?await c.query('UPDATE erp_operacional.pagamentos_v2 SET valor=$2,data_vencimento=$3,observacao=$4,titular_cheque=$5,numero_cheque=$6 WHERE codigo=$1 RETURNING *',[id,d.valor,d.data,d.observacao,d.titular,d.cheque]):await c.query('UPDATE erp_operacional.pagamentos_v2 SET valor=$2,data_pgto=$3,observacao=$4 WHERE codigo=$1 RETURNING *',[id,d.valor,d.data,d.observacao]);
  return resultado.rows[0];
 }
 async function transacao(operacao,{testeReversao=false}={}){
@@ -118,7 +124,7 @@ function centavosBanco(v){
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function normalizarDireto(acao,codigo,p){
  if(!p||typeof p!=='object'||Array.isArray(p)||!['incluir','editar','excluir'].includes(acao))throw erroDireto('Operação inválida.');
- const aceitos=new Set(['empresa','saida','pdv','condicao','valor','dataPgto','observacao','requisicaoId','versaoOperacao','autorizarExcedente','prestacaoId','prestacao_id','adicionarPrestacao','adicionar_prestacao']);
+ const aceitos=new Set(['empresa','saida','pdv','condicao','valor','dataPgto','dataVencimento','numeroCheque','titularCheque','observacao','requisicaoId','versaoOperacao','autorizarExcedente','prestacaoId','prestacao_id','adicionarPrestacao','adicionar_prestacao']);
  if(Object.keys(p).some(k=>!aceitos.has(k)))throw erroDireto('Campos não integrados para pagamento direto.');
  const prestacaoId=normalizarPrestacao(p);
  if(acao!=='incluir'&&prestacaoId!==null)throw erroDireto('Não é permitido alterar a prestação de um pagamento existente.',409);
@@ -131,12 +137,18 @@ function normalizarDireto(acao,codigo,p){
   d.versaoOperacao=p.versaoOperacao.toLowerCase();
  }
  if(acao!=='excluir'){
-  if(p.condicao!=='V')throw erroDireto('Somente pagamento direto à vista está integrado nesta etapa.',409);
-  const data=String(p.dataPgto??'');
+  if(!['V','C'].includes(p.condicao))throw erroDireto('Somente pagamento direto à vista ou cheque novo está integrado.',409);
+  if(p.condicao==='C'&&prestacaoId!==null)throw erroDireto('Cheque vinculado à prestação ainda não integrado.',409);
+  if(p.condicao==='C'&&p.dataPgto!=null||p.condicao==='V'&&(p.dataVencimento!=null||p.numeroCheque!=null||p.titularCheque!=null))throw erroDireto('Campos incompatíveis com a condição de pagamento.');
+  const data=String((p.condicao==='C'?p.dataVencimento:p.dataPgto)??'');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isFinite(Date.parse(data+'T00:00:00Z'))||new Date(data+'T00:00:00Z').toISOString().slice(0,10)!==data)throw erroDireto('Data de pagamento inválida.');
   const obs=String(p.observacao??'');
   if(obs.length>4000)throw erroDireto('Observação muito extensa.');
-  Object.assign(d,{condicao:'V',centavos:centavosExatos(p.valor),dataPgto:data,observacao:obs,autorizarExcedente:p.autorizarExcedente===true});
+  if(p.condicao==='C'){
+   const titularCheque=String(p.titularCheque??'').trim(),numeroCheque=String(p.numeroCheque??'').trim();
+   if(!titularCheque||titularCheque.length>100||numeroCheque.length>10)throw erroDireto('Informe o titular do cheque (até 100 caracteres); número até 10 caracteres.');
+   Object.assign(d,{condicao:'C',centavos:centavosExatos(p.valor),dataVencimento:data,titularCheque,numeroCheque,observacao:obs,autorizarExcedente:p.autorizarExcedente===true});
+  }else Object.assign(d,{condicao:'V',centavos:centavosExatos(p.valor),dataPgto:data,observacao:obs,autorizarExcedente:p.autorizarExcedente===true});
  }
  const hash=crypto.createHash('sha256').update(JSON.stringify(['pagamento-direto-v1',d])).digest('hex');
  return {d,id:p.requisicaoId.toLowerCase(),hash};
@@ -163,7 +175,7 @@ async function detalheNaTransacao(c,d,numeroPedido=d.numeroPedido){
  return detalhe;
 }
 async function conferirSaldo(c,d,h,{permitirBaixa=false}={}){
- const ativos=await c.query(`SELECT p.*,p.data_pgto::date::text AS data_pgto_iso,a.revisao_cliente FROM erp_operacional.pagamentos_v2 p
+ const ativos=await c.query(`SELECT p.*,p.data_pgto::date::text AS data_pgto_iso,p.data_vencimento::date::text AS data_vencimento_iso,a.revisao_cliente FROM erp_operacional.pagamentos_v2 p
  LEFT JOIN erp_operacional.auditoria_vinculos_financeiros_v2 a ON a.codigo=p.codigo WHERE p.numero_pedido=$1 ORDER BY p.codigo`,[h.numero_pedido]);
  if(ativos.rows.some(p=>p.cliente_id!==h.favorecido||p.classificacao==='revisar'||(p.revisao_cliente&&p.revisao_cliente!=='cliente_coincidente')))throw erroDireto('Pedido possui divergência financeira em revisão.',409);
  const detalhe=await detalheNaTransacao(c,d,h.numero_pedido);
@@ -268,11 +280,13 @@ async function operarDiretoNaTransacao(c,acao,codigo,payload){
  const totaisAntes=await conferirPrestacao(c,prestacao);
  const h=await resolverPedido(c,d);
  const saldo=await conferirSaldo(c,d,h);
- const operacao={numero_pedido:h.numero_pedido,valor:d.centavos==null?undefined:(d.centavos/100).toFixed(2),condicao:'V',dataPgto:d.dataPgto,observacao:d.observacao};
+ const operacao={numero_pedido:h.numero_pedido,valor:d.centavos==null?undefined:(d.centavos/100).toFixed(2),condicao:d.condicao??'V',dataPgto:d.dataPgto,dataVencimento:d.dataVencimento,titularCheque:d.titularCheque,numeroCheque:d.numeroCheque,observacao:d.observacao};
  let existente=null,vinculo=null;
  if(acao!=='incluir'){
   existente=saldo.ativos.find(p=>p.codigo===d.codigo);
   if(!existente||existente.versao_operacao!==d.versaoOperacao)throw erroDireto('Pagamento histórico, inexistente ou versão desatualizada; releia o pedido.',409);
+  if(acao==='editar'&&existente.condicao!==d.condicao)throw erroDireto('Mudança de condição do pagamento não permitida.',409);
+  if(existente.condicao==='C'&&origem)throw erroDireto('Cheque vinculado à prestação requer integração específica.',409);
   vinculo=await conferirVinculoDireto(c,d,existente,prestacao,origem);
  }
  const proximo=saldo.lancado-(existente?centavosBanco(existente.valor):0)+(d.centavos??0);
@@ -285,10 +299,10 @@ async function operarDiretoNaTransacao(c,acao,codigo,payload){
    pagamento=await inserirNaTransacao(c,operacao);
    await c.query('UPDATE erp_operacional.pagamentos_v2 SET versao_operacao=$2::uuid WHERE codigo=$1',[pagamento.codigo,crypto.randomUUID()]);
   }else{
-   pagamento=await alterarNaTransacao(c,d.codigo,operacao,{excluir:acao==='excluir',prestacaoPagamentoId:vinculo?.id??null});
+   pagamento=await alterarNaTransacao(c,d.codigo,operacao,{excluir:acao==='excluir',prestacaoPagamentoId:vinculo?.id??null,permitirCheque:existente?.condicao==='C'});
    if(acao==='editar')await c.query('UPDATE erp_operacional.pagamentos_v2 SET versao_operacao=$2::uuid WHERE codigo=$1',[pagamento.codigo,crypto.randomUUID()]);
   }
- }catch(e){if(!e.code&&/Pagamento histórico ou vinculado|Alteração de cheque|fora do fluxo/.test(e.message))throw erroDireto(e.message,409);throw e;}
+ }catch(e){if(!e.code&&/Pagamento histórico ou vinculado|Alteração de cheque|Cheque encaminhado|fora do fluxo/.test(e.message))throw erroDireto(e.message,409);throw e;}
  let info=null;
  if(prestacao){
   const cliente=saldo.detalhe.pedido.cliente?.nome;
@@ -305,6 +319,10 @@ async function operarDiretoNaTransacao(c,acao,codigo,payload){
  }
  const confirmado=await conferirSaldo(c,d,h);
  if(confirmado.lancado!==proximo)throw new Error('Saldo após operação não corresponde ao valor esperado.');
+ if(d.condicao==='C'&&acao!=='excluir'){
+  const x=confirmado.ativos.find(v=>v.codigo===pagamento.codigo);
+  if(!x||x.condicao!=='C'||x.pago!=='N'||x.data_pgto!=null||x.data_vencimento_iso!==d.dataVencimento||x.titular_cheque!==d.titularCheque||x.numero_cheque!==d.numeroCheque)throw Error('Cheque não conferiu após gravação.');
+ }
  const recibo={requisicaoId:id,acao,codigo:pagamento.codigo,numeroPedido:h.numero_pedido,empresa:d.empresa,saida:d.saida,pdv:d.pdv};
  if(info)recibo.prestacaoVinculada=info;
  await guardarRecibo(c,id,hash,recibo);
@@ -559,7 +577,7 @@ async function estornarDistribuicaoNaTransacao(c,payload){
  const atualizadas=[];
  for(const {a,h,saldo,valor} of plano){
   try{await alterarNaTransacao(c,a.codigo,{numero_pedido:h.numero_pedido},{excluir:true});}
-  catch(e){if(!e.code&&/Pagamento histórico ou vinculado|Alteração de cheque|fora do fluxo/.test(e.message))throw erroDireto(e.message,409);throw e;}
+  catch(e){if(!e.code&&/Pagamento histórico ou vinculado|Alteração de cheque|Cheque encaminhado|fora do fluxo/.test(e.message))throw erroDireto(e.message,409);throw e;}
   const novo=await conferirSaldo(c,a,h);
   if(novo.lancado!==saldo.lancado-valor)throw Error('Saldo do pedido não conferiu após estorno.');
   atualizadas.push({...a,codigoCarrada:novo.detalhe.pedido.carradaAtual?.codigo??null,saldoAposEstorno:(novo.total-novo.lancado)/100});
@@ -586,6 +604,25 @@ async function buscarDistribuicoesPorCodigos(codigos){
  const mapa=new Map();
  for(const r of res.rows){if(mapa.has(r.codigo))throw Error('Pagamento em mais de uma distribuição.');mapa.set(r.codigo,{id:r.id,valor:Number(r.valor),quantidade:r.quantidade,prestacaoId:r.prestacao?.id??null,prestacaoTitulo:r.prestacao?.titulo??null});}
  return mapa;
+}
+async function testarCheque(ref){
+ const assert=require('node:assert/strict');
+ const r=await transacao(async c=>{
+  const p={...ref,condicao:'C',valor:'1,00',dataVencimento:'2027-01-25',numeroCheque:'TESTE',titularCheque:'TESTE_REVERSAO_CHEQUE',observacao:'TESTE_REVERSAO_CHEQUE',requisicaoId:crypto.randomUUID()};
+  const a=await operarDiretoNaTransacao(c,'incluir',null,p),re=await operarDiretoNaTransacao(c,'incluir',null,p);assert.equal(re.reutilizada,true);
+  const pg=a.detalhe.pagamentos.find(v=>v.codigo===a.recibo.codigo);assert.equal(pg.condicao,'C');assert.equal(pg.pago,'N');assert.equal(pg.numeroCheque,'TESTE');
+  const preparar=require('../legado/postgres-leitura/query').prepare,tx={query:async(sql,params)=>{const x=preparar(sql,params,ORIGEM,{v2:true,vendedores:true});return (await c.query(x.text,x.values)).rows;}};
+  const ctl=require('../legado/postgres-leitura/cheques.service');
+  const lista=await ctl.listarCheques({codigo:a.recibo.codigo},tx);assert.equal(lista.length,1);assert.equal(lista[0].numeroCheque,'TESTE');assert.equal(lista[0].pago,'N');assert.ok(lista[0].numeroPedido);assert.ok(lista[0].cliente);
+  const ed={...p,valor:'2,35',numeroCheque:'TESTE2',requisicaoId:crypto.randomUUID(),versaoOperacao:pg.versaoOperacao};
+  const b=await operarDiretoNaTransacao(c,'editar',a.recibo.codigo,ed),linha=b.detalhe.pagamentos.find(v=>v.codigo===a.recibo.codigo);assert.equal(linha.numeroCheque,'TESTE2');assert.equal(linha.valor,2.35);
+  const del={...ref,requisicaoId:crypto.randomUUID(),versaoOperacao:linha.versaoOperacao};
+  const e=await operarDiretoNaTransacao(c,'excluir',a.recibo.codigo,del);assert.ok(!e.detalhe.pagamentos.some(v=>v.codigo===a.recibo.codigo));assert.equal((await operarDiretoNaTransacao(c,'excluir',a.recibo.codigo,del)).reutilizada,true);
+  assert.equal((await ctl.listarCheques({codigo:a.recibo.codigo},tx)).length,0);
+  return {codigo:a.recibo.codigo,ids:[p.requisicaoId,ed.requisicaoId,del.requisicaoId],inclusao:true,edicao:true,exclusao:true,consultaControle:true,pagoN:true,reenvioIdempotente:true};
+ },{testeReversao:true});
+ const o=r.pagamento,x=await pool.query('SELECT (SELECT count(*) FROM erp_operacional.pagamentos_v2 WHERE codigo=$1) pagamentos,(SELECT count(*) FROM '+OPERACOES+' WHERE requisicao_id=ANY($2::uuid[])) operacoes',[o.codigo,o.ids]);assert.ok(Object.values(x.rows[0]).every(n=>Number(n)===0));
+ return {...o,semPersistencia:true};
 }
 async function testarFluxoDireto(ref){
  const assert=require('node:assert/strict');
@@ -650,4 +687,4 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque};
