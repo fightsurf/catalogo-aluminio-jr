@@ -1,6 +1,6 @@
 'use strict';
 const pool = require('../../../../db/connection');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const C = 'erp_operacional.carradas_v2';
 const S = 'erp_operacional.carradas_v2_codigo_seq';
 
@@ -50,10 +50,7 @@ function normalizar(payload) {
   return {data, descricao, id, hash:createHash('sha256').update(JSON.stringify([data,descricao])).digest('hex')};
 }
 
-async function criar(payload, {testeReversao = false} = {}) {
-  const n = normalizar(payload);
-  await preparar();
-  return transacao(async c => {
+async function criarNaTransacao(c, n) {
     const anterior = await c.query('SELECT codigo,requisicao_hash FROM ' + C + ' WHERE requisicao_id=$1::uuid', [n.id]);
     if (anterior.rows.length) {
       if (anterior.rows[0].requisicao_hash !== n.hash) throw new Error('Requisição reutilizada com dados diferentes.');
@@ -64,8 +61,58 @@ async function criar(payload, {testeReversao = false} = {}) {
     if (!Number.isSafeInteger(codigo) || codigo <= max || codigo > 2147483647) throw new Error('Sequência de carradas atrás dos códigos existentes.');
     await c.query('INSERT INTO ' + C + ' (codigo,data,motorista,analisado,requisicao_id,requisicao_hash) VALUES ($1,$2::date,$3,$4,$5::uuid,$6)', [codigo,n.data,Buffer.from(n.descricao,'latin1'),Buffer.from('N'),n.id,n.hash]);
     return {codigo,reutilizada:false};
-  }, testeReversao);
+}
+
+async function criar(payload, {testeReversao = false} = {}) {
+  const n = normalizar(payload);
+  await preparar();
+  return transacao(c => criarNaTransacao(c, n), testeReversao);
+}
+
+// Intervalo explícito: não calcula a próxima semana depois de uma resposta perdida.
+// A rota/UI ainda deve fornecer o intervalo confirmado pelo operador.
+async function criarSemana(payload, {testeReversao = false} = {}) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      Object.keys(payload).some(k => !['dataInicial','dataFinal','descricao','dias'].includes(k)) ||
+      !Array.isArray(payload.dias) || payload.dias.length !== 7) {
+    throw new Error('Informe uma semana completa de sete dias.');
+  }
+  const dias = payload.dias.map(d => normalizar({...d,requisicaoId:randomUUID()}));
+  const inicio = dias[0].data, fim = dias[6].data;
+  const inicioMs = Date.parse(inicio + 'T00:00:00Z');
+  if (inicio !== payload.dataInicial || fim !== payload.dataFinal ||
+      new Date(inicioMs).getUTCDay() !== 1 ||
+      dias.some((d,i) => Date.parse(d.data+'T00:00:00Z') !== inicioMs+i*86400000)) {
+    throw new Error('A semana deve ter sete datas consecutivas de segunda a domingo.');
+  }
+  const descricao = String(payload.descricao ?? '').trim();
+  if (!descricao || descricao.length > 255 || /[\x00-\x1f\x7f]/.test(descricao)) throw new Error('Descrição da semana inválida.');
+  await preparar();
+  return transacao(async c => {
+    await c.query('LOCK TABLE public.semanas IN SHARE ROW EXCLUSIVE MODE');
+    await c.query('LOCK TABLE public.semana_carradas IN SHARE ROW EXCLUSIVE MODE');
+    const conflito = await c.query('SELECT id FROM public.semanas WHERE data_inicial <= $2::date AND data_final >= $1::date',[inicio,fim]);
+    if (conflito.rows.length) throw new Error('Intervalo já cadastrado ou sobreposto; consulte a semana existente.');
+    const existentes = await c.query('SELECT codigo,data::date::text AS dia FROM '+C+' WHERE data >= $1::date AND data < $2::date+1 ORDER BY codigo',[inicio,fim]);
+    const porDia = new Map();
+    for (const row of existentes.rows) {
+      if (porDia.has(row.dia)) throw new Error('Mais de uma carrada na data '+row.dia+'; nenhuma associação alterada.');
+      porDia.set(row.dia,row.codigo);
+    }
+    if (porDia.size) {
+      const vinculadas = await c.query('SELECT codigo_carrada FROM public.semana_carradas WHERE codigo_carrada = ANY($1::int[])',[Array.from(porDia.values())]);
+      if (vinculadas.rows.length) throw new Error('Carrada já vinculada a outra semana.');
+    }
+    const semana = (await c.query('INSERT INTO public.semanas(data_inicial,data_final,descricao) VALUES ($1::date,$2::date,$3) RETURNING id',[inicio,fim,descricao])).rows[0];
+    const codigos = [];
+    for (const d of dias) {
+      const codigo = porDia.get(d.data) ?? (await criarNaTransacao(c,d)).codigo;
+      await c.query('INSERT INTO public.semana_carradas(semana_id,codigo_carrada,ordem) VALUES ($1,$2,$3)',[semana.id,codigo,codigos.length]);
+      codigos.push(codigo);
+    }
+    return {id:semana.id,codigos};
+  },testeReversao);
 }
 
 // Interno: ainda não conectado a rotas ou inicialização de produção.
-module.exports = {preparar,criar};
+module.exports = {preparar,criar,criarSemana};
