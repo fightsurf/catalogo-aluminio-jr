@@ -196,12 +196,14 @@ async function enriquecerVinculosPrestacao(detalhe) {
 
   const vinculos = await prestacaoContasService.listarVinculosPagamentosPedido(codigos);
   const porCodigo = new Map(vinculos.map((vinculo) => [Number(vinculo.origem_pagamento_codigo), vinculo]));
+  const distribuicoes=financeiroV2Ativo()?await require('../../pedidos/pagamentos-v2-escrita.service').buscarDistribuicoesPorCodigos(codigos):new Map();
 
   return {
     ...detalhe,
     pagamentos: detalhe.pagamentos.map((pagamento) => ({
       ...pagamento,
-      prestacaoVinculada: porCodigo.get(Number(pagamento.codigo)) || null
+      prestacaoVinculada: porCodigo.get(Number(pagamento.codigo)) || null,
+      distribuicaoNativa: distribuicoes.get(Number(pagamento.codigo))||null
     }))
   };
 }
@@ -418,6 +420,12 @@ async function distribuirPagamento(payload = {}) {
   return {...r.recibo,reciboOperacao:r.recibo,reutilizada:r.reutilizada};
 }
 
+async function estornarDistribuicao(payload={}){
+  if(!financeiroV2Ativo())throw Object.assign(new Error('Estorno de distribuição ainda não habilitado.'),{status:409,statusCode:409,code:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true});
+  const r=await require('../../pedidos/pagamentos-v2-escrita.service').estornarDistribuicao(payload);
+  return indicarFinanceiroV2(await enriquecerVinculosPrestacao({...r.detalhe,reciboOperacao:r.recibo,aplicacoes:r.recibo.aplicacoes,reutilizada:r.reutilizada}));
+}
+
 async function criarPagamento(payload = {}) {
   const response=await request('/api/pagamentos',{method:'POST',body:JSON.stringify(payload)});
   return indicarFinanceiroV2(await enriquecerVinculosPrestacao(response.dado));
@@ -441,6 +449,7 @@ module.exports = {
   buscarPedidoComPagamentos,
   baixarPedidoParaCredito,
   distribuirPagamento,
+  estornarDistribuicao,
   criarPagamento,
   atualizarPagamento,
   excluirPagamento
