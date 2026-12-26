@@ -2,7 +2,7 @@ const express = require('express');
 const controller = require('../../../controllers/legado/cheques/cheques.controller');
 const postgres = require('../../../services/legado/postgres-leitura/query');
 const cadastros = require('../../../services/legado/postgres-leitura/cadastros.service');
-const bridge = require('../../../services/legado/legadoBridge.service');
+const financeiro = require('../../../services/pedidos/pagamentos-v2-escrita.service');
 const { requireAuth } = require('../../../middlewares/adminAuth.middleware');
 
 const router = express.Router();
@@ -89,7 +89,7 @@ router.get('/encaminhamentos/fornecedores', requireAuth, async (req, res) => {
   try {
     const fornecedores = await cadastros.listarFornecedoresEncaminhamento();
     const dados = fornecedores.map(f => ({id: integer(String(f.id), {min:1}), nome: String(f.nome || '').trim()})).filter(f => f.id !== null && f.nome);
-    return res.json({success:true, dados});
+    return res.json({success:true, dados, escritaHabilitada:process.env.PEDIDOS_V2_PROJECAO==='1'&&process.env.PAGAMENTOS_V2_ESCRITA==='1'});
   } catch (error) {
     console.error('[cheques] Cadastro PostgreSQL de fornecedores indisponível:', error.message);
     return res.status(503).json({success:false,message:'Não foi possível consultar os fornecedores no PostgreSQL.'});
@@ -98,25 +98,18 @@ router.get('/encaminhamentos/fornecedores', requireAuth, async (req, res) => {
 
 router.post('/encaminhamentos', requireAuth, async (req, res) => {
   if (!req.is('application/json')) return res.status(415).json({success:false,message:'Envie JSON.'});
-  const body = req.body || {};
-  const data = typeof body.data === 'string' ? body.data : '';
-  const dt = new Date(data+'T00:00:00Z');
-  const fornecedorId = integer(String(body.fornecedorId ?? ''), {min:1});
-  const observacao = body.observacao ?? '';
-  const cheques = Array.isArray(body.cheques) ? body.cheques.map(x => integer(String(x), {min:1})) : [];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !Number.isFinite(+dt) || dt.toISOString().slice(0,10)!==data || Number(data.slice(0,4))<1900 || fornecedorId===null ||
-      typeof observacao !== 'string' || observacao.length>100 || cheques.length<1 || cheques.length>200 || cheques.includes(null) || new Set(cheques).size!==cheques.length) {
-    return res.status(400).json({success:false,message:'Confira a data, o fornecedor, a observação (até 100 caracteres) e os cheques (1 a 200, sem repetição).'});
-  }
+  const origin=req.get('origin');
+  if(origin){try{if(new URL(origin).host!==req.get('host'))return res.status(403).json({success:false,message:'Origem não autorizada.'});}
+    catch(_){return res.status(403).json({success:false,message:'Origem inválida.'});}}
+  if(process.env.PEDIDOS_V2_PROJECAO!=='1'||process.env.PAGAMENTOS_V2_ESCRITA!=='1')
+    return res.status(409).json({success:false,codigoErro:'CHEQUES_V2_DESABILITADO',message:'Gravações suspensas durante a migração para PostgreSQL.'});
   try {
-    const result = await bridge.post('/api/cheques/encaminhamentos', {data,fornecedorId,observacao,cheques});
-    const codigo = integer(String(result?.dados?.codigo ?? ''), {min:1});
-    if (result?.success !== true || codigo===null || Number(result.dados.quantidade)!==cheques.length || !Number.isFinite(Number(result.dados.valorTotal))) throw new Error('Confirmação de gravação inválida');
-    return res.status(201).json({success:true,dados:{codigo,quantidade:cheques.length,valorTotal:Number(result.dados.valorTotal)}});
+    const dados=await financeiro.encaminharCheques(req.body);
+    return res.status(dados.reutilizada?200:201).json({success:true,dados});
   } catch(error) {
-    if (error.code === 'FIREBIRD_SOMENTE_LEITURA') return res.status(409).json({ success: false, message: error.message });
-    console.error('[cheques] gravação não confirmada:', error.message);
-    return res.status(502).json({success:false,message:'Gravação não confirmada. Confira os encaminhamentos e os cheques disponíveis antes de tentar novamente.'});
+    if(error.status===400||error.status===409)return res.status(error.status).json({success:false,codigoErro:error.code,message:error.message,gravacaoNaoEfetuada:error.pagamentoNaoGravado===true});
+    console.error('[cheques] gravação não confirmada:', error.code||'ERRO');
+    return res.status(502).json({success:false,message:'Gravação não confirmada. Reenvie a mesma requisição para conferir o resultado.'});
   }
 });
 
@@ -135,7 +128,8 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
       FROM george_cheques_escolha gc
       JOIN george_vendas_pgto gvp ON gc.carrada_pedidos_pgto_cod = gvp.codigo
       LEFT JOIN george_vendas gv ON gvp.cod_venda = gv.codigo
-      LEFT JOIN favorecidos f ON gv.favorecido = f.favorecido
+      LEFT JOIN saidas s ON gvp.cod_venda IS NULL AND gvp.versao_operacao IS NOT NULL AND s.empresa=gvp.empresa AND s.saida=gvp.saida AND s.pdv=gvp.pdv
+      LEFT JOIN favorecidos f ON COALESCE(gv.favorecido,s.favorecido) = f.favorecido
       WHERE gc.cheque_encaminha_cod = ${codigo}
       ORDER BY gvp.data_vencimento ASC NULLS FIRST, gc.codigo LIMIT ${DETAIL_SIZE + 1} OFFSET ${offset}
     `);
@@ -154,3 +148,4 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
 });
 
 module.exports = router;
+
