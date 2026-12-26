@@ -463,31 +463,25 @@ async function listarCarradasDisponiveis(idMestre) {
 }
 
 async function alterarCarradaPedido(idMestre, codigoCarrada) {
-  const response = await legadoBridgeService.put(
-    `/api/legado/pedidos/${idMestre}/carrada`,
-    { codigoCarrada: codigoCarrada || null }
-  );
-
-  const data = response?.data || {};
-  const pedido = normalizarPedido(data.pedido || {});
-  const carradaAnterior = normalizarCarrada(data.carradaAnterior);
-  const carradaAtual = normalizarCarrada(data.carradaAtual);
-
-  const notificacoes = await enviarNotificacoesAlteracaoCarrada({
-    pedido,
-    carradaAnterior,
-    carradaAtual
-  });
-
-  return {
-    pedido: {
-      ...pedido,
-      carradaAtual
-    },
-    carradaAnterior,
-    carradaAtual,
-    notificacoes
-  };
+  const writer=require('../carradas/carradas-escrita.service');
+  if(writer.habilitada()){
+    const antes=await buscarDetalhePedido(idMestre);
+    if(!antes)throw new Error('Pedido não encontrado.');
+    const r=await writer.alterarPorSaida(idMestre,codigoCarrada);
+    const pedido={...antes,carradaAtual:r.carradaAtual,...(r.versao?{versao:r.versao}:{})};
+    const notificacoes=r.alterada?await enviarNotificacoesAlteracaoCarrada({pedido,carradaAnterior:r.carradaAnterior,carradaAtual:r.carradaAtual}):[];
+    if(r.alterada){
+      const status=require('../carradas-progresso/carradas-status-resumo.service');
+      for(const c of [r.carradaAnterior,r.carradaAtual].filter(Boolean)){
+        try{await status.recalcularStatusCarrada(c.codigo);}
+        catch(error){console.error('[carradas-status] falha após alteração',{codigo:c.codigo,erro:error.code||'ERRO'});}
+      }
+    }
+    return {pedido,carradaAnterior:r.carradaAnterior,carradaAtual:r.carradaAtual,notificacoes,reutilizada:!r.alterada};
+  }
+  // Enquanto as três flags não estiverem prontas, não procure outra fonte
+  // de escrita nem tente a API antiga.
+  throw Object.assign(new Error('Escrita V2 de carradas ainda não liberada. Nenhuma alteração realizada.'),{statusCode:409});
 }
 
 async function calcularESalvarVolumesPedido(idMestre, payload={}) {
