@@ -131,6 +131,79 @@ async function inserirNaTransacao(c,payload,{valorEmbutido=null}={}){
 async function inserir(payload,{testeReversao=false,valorEmbutido=null}={}){
  return transacao(c=>inserirNaTransacao(c,payload,{valorEmbutido}),{testeReversao});
 }
+// O hash é dos dados recebidos, antes de resolver o catálogo. Uma nova leitura de
+// preço, descrição, estado do cliente ou data não pode invalidar um recibo salvo.
+function identificarInsercao(solicitacao){
+ if(!solicitacao||typeof solicitacao!=='object'||Array.isArray(solicitacao))throw Object.assign(new Error('Pedido inválido.'),{isValidation:true,pedidoNaoGravado:true});
+ const {requisicaoId,...dados}=solicitacao;
+ if(typeof requisicaoId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requisicaoId))throw Object.assign(new Error('Identificador de requisição obrigatório e inválido se não for UUID.'),{isValidation:true,pedidoNaoGravado:true});
+ // Ordena somente chaves de objetos; a ordem das linhas do pedido continua significativa.
+ const serial=JSON.stringify(['inserir-v1',dados],(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+ const hash=require('node:crypto').createHash('sha256').update(serial).digest('hex');
+ return {requisicaoId,hash};
+}
+async function reciboInsercao(c,{requisicaoId,hash}){
+ const r=await c.query('SELECT saida_compat,numero_pedido,requisicao_hash,requisicao_resultado FROM '+H+' WHERE requisicao_id=$1::uuid',[requisicaoId]);
+ if(!r.rowCount)return null;
+ const anterior=r.rows[0],recibo=anterior.requisicao_resultado;
+ if(r.rowCount!==1||anterior.requisicao_hash!==hash||!anterior.saida_compat||!recibo||recibo.pedido?.saidaCompat!==anterior.saida_compat||recibo.pedido?.numero!==anterior.numero_pedido){
+  throw Object.assign(new Error('Identificador de requisição já utilizado com outros dados ou operação. Consulte o pedido antes de repetir.'),{status:409,code:'REQUISICAO_CONFLITANTE'});
+ }
+ return {...recibo,reutilizada:true};
+}
+async function inserirComRequisicaoNaTransacao(c,solicitacao,preparar){
+ const identidade=identificarInsercao(solicitacao);
+ const anterior=await reciboInsercao(c,identidade);
+ if(anterior)return anterior;
+ let dados;
+ try{dados=await preparar(c,solicitacao);}catch(e){
+  // Apenas este ponto comprova que a chave ainda não tinha pedido E nenhuma
+  // gravação foi tentada. Um erro de COMMIT não recebe esta marca.
+  if(e.isValidation)Object.assign(e,{pedidoNaoGravado:true,code:'REQUISICAO_NAO_GRAVADA'});
+  throw e;
+ }
+ const resultado=await inserirNaTransacao(c,dados,{valorEmbutido:solicitacao.valorEmbutido??null});
+ const r=await c.query('UPDATE '+H+' SET requisicao_id=$2::uuid,requisicao_hash=$3,requisicao_resultado=$4::jsonb WHERE numero_pedido=$1 RETURNING numero_pedido',[resultado.pedido.numero,identidade.requisicaoId,identidade.hash,JSON.stringify(resultado)]);
+ if(r.rowCount!==1)throw new Error('Não foi possível guardar o recibo da requisição.');
+ return {...resultado,reutilizada:false};
+}
+async function inserirComRequisicao(solicitacao,preparar,{testeReversao=false}={}){
+ return transacao(c=>inserirComRequisicaoNaTransacao(c,solicitacao,preparar),{testeReversao});
+}
+// Consulta não grava e não dispara aviso. Não interpreta ausência como falha definitiva
+// (uma transação concorrente ainda pode não ter confirmado).
+async function consultarInsercao(solicitacao){
+ const identidade=identificarInsercao(solicitacao);
+ const c=await pool.connect();
+ try{return await reciboInsercao(c,identidade);}finally{c.release();}
+}
+async function testarCicloInsercaoIdempotente(payload){
+ const assert=require('node:assert/strict');
+ const solicitacao={...payload,requisicaoId:require('node:crypto').randomUUID(),aviso_whatsapp_carrada:false};
+ const r=await transacao(async c=>{
+  let preparacoes=0;
+  const preparar=async()=>{preparacoes++;return payload;};
+  const a=await inserirComRequisicaoNaTransacao(c,solicitacao,preparar);
+  const b=await inserirComRequisicaoNaTransacao(c,Object.fromEntries(Object.entries(solicitacao).reverse()),async()=>{throw new Error('Não deve consultar cadastro de novo');});
+  assert.equal(a.reutilizada,false);
+  assert.equal(b.reutilizada,true);
+  assert.equal(preparacoes,1);
+  assert.deepEqual(b.pedido,a.pedido);
+  assert.equal(b.carradaVinculada.codigoVinculo,a.carradaVinculada.codigoVinculo);
+  await assert.rejects(()=>inserirComRequisicaoNaTransacao(c,{...solicitacao,obs:'DADOS ALTERADOS'},preparar),/já utilizado/);
+  const quantidade=await c.query('SELECT count(*) AS total FROM '+H+' WHERE requisicao_id=$1::uuid',[solicitacao.requisicaoId]);
+  assert.equal(Number(quantidade.rows[0].total),1);
+  // O comprovante é imutável mesmo após alterações posteriores.
+  await c.query('UPDATE '+H+' SET obs=$2 WHERE numero_pedido=$1',[a.pedido.numero,'ALTERAÇÃO POSTERIOR TESTE']);
+  const replay=await inserirComRequisicaoNaTransacao(c,solicitacao,preparar);
+  assert.deepEqual(replay.pedido,a.pedido);
+  assert.equal(preparacoes,1);
+  return {numero:a.pedido.numero,saida:a.pedido.saidaCompat,itens:a.pedido.itens.map(i=>i.saidaItem),vinculo:a.carradaVinculada.codigoVinculo,reenvioMesmaChave:true,conflitoBloqueado:true,comprovanteImutavel:true,cadastroNaoReconsultado:true};
+ },{testeReversao:true});
+ const v=await pool.query('SELECT (SELECT count(*) FROM '+H+' WHERE saida_compat=$1 OR requisicao_id=$2::uuid) AS pedidos,(SELECT count(*) FROM '+I+' WHERE saidaitem_compat=ANY($3::integer[])) AS itens,(SELECT count(*) FROM erp_operacional.carradas_pedidos_v2 WHERE codigo=$4) AS vinculos',[r.saida,solicitacao.requisicaoId,r.itens,r.vinculo]);
+ assert.ok(Object.values(v.rows[0]).every(x=>Number(x)===0),'Teste deixou registros persistentes');
+ return {...r,semPersistencia:true};
+}
 async function moverCarrada(numero,carrada,{testeReversao=false}={}){
  return transacao(c=>moverNaTransacao(c,Number(numero),Number(carrada)),{testeReversao});
 }
@@ -412,4 +485,4 @@ async function testarCicloMutacoes(payload,saidaHistorica){
  return {...r,semPersistencia:true};
 }
 
-module.exports={inserir,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes};
+module.exports={inserir,inserirComRequisicao,consultarInsercao,testarCicloInsercaoIdempotente,moverCarrada,editar,copiar,cancelar,mutarComDetalhe,prepararSequenciaVinculos,testarCicloCarradas,testarCicloMutacoes};
