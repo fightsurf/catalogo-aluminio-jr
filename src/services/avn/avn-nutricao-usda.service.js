@@ -162,4 +162,12 @@ async function exemplosPorNutriente(codigo,unidade){
  return data;
 }
 
-module.exports={search,detail,fromFood,reformulateLocal,exemplosPorNutriente};
+// Para montar a dieta, a própria busca já traz a composição por 100 g.
+// Usa somente termos do dicionário, sem reformular ou traduzir via IA.
+async function genericos(query){
+ const data=await request('/foods/search?'+new URLSearchParams({
+  query,pageSize:'15',dataType:'Foundation,SR Legacy'
+ }));
+ return (data.foods||[]).filter(f=>['Foundation','SR Legacy'].includes(f.dataType));
+}
+module.exports={search,detail,fromFood,reformulateLocal,exemplosPorNutriente,genericos,FONTES_EXEMPLOS};

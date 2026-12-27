@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {PGlite}=require('@electric-sql/pglite');
-const {gerar,salvar}=require('../src/services/avn/avn-dieta-gerada.service');
+const {gerar,sugerirExternas,salvar}=require('../src/services/avn/avn-dieta-gerada.service');
 
 let db;
 const pool={connect:async()=>({query:(...args)=>db.query(...args),release(){}})};
@@ -144,4 +144,101 @@ test('preserva os perfis anteriores, dia, medicamento e porção fixa do supleme
  assert.ok(novos.every(i=>Number(i.dia_semana)===3));
  assert.equal(Number(novos.find(i=>String(i.alimento_id)==='6').quantidade_g),2.125);
  assert.deepEqual(await consultar('SELECT * FROM avn_dieta_medicamentos'),remedios);
+});
+function modeloComRevisao(permitir=true){
+ const ia=simular(),geracao=ia.fetchImpl;
+ ia.fetchImpl=async(url,req)=>{
+  const payload=JSON.parse(req.body);
+  if(payload.text.format.name!=='avn_dieta_conferir_trocas')return geracao(url,req);
+  const input=JSON.parse(payload.input);
+  ia.chamadas.push({payload,input});
+  const text=JSON.stringify({compativeis:permitir?input.trocas.map(t=>t.indice):[]});
+  return {ok:true,json:async()=>({output:[{type:'message',content:[{type:'output_text',text}]}]})};
+ };
+ return ia;
+}
+
+test('aponta a receita incompleta e não aciona fontes por lacunas de cadastro',async()=>{
+ const original=await gerar(db,'1','',simular());
+ const zinco=original.micros.find(m=>m.codigo==='zinco_mg');
+ assert.deepEqual(zinco.faltam_em,['Prato pronto']);
+ assert.equal(original.buscar_externos,false);
+ let chamadas=0;
+ const res=await sugerirExternas(db,'1',confirmar(original),{buscarExternos:async()=>{chamadas++;}});
+ assert.deepEqual(res.sugestoes,[]);
+ assert.equal(chamadas,0);
+});
+
+test('segunda busca usa o cadastro inteiro, confere preferências e não grava na prévia',async()=>{
+ const dietaAntes=await consultar('SELECT * FROM avn_dieta_itens ORDER BY id');
+ await db.exec(`UPDATE avn_metas_nutricionais SET micros='{"ferro_mg":16}' WHERE usuario_id=1;
+  UPDATE avn_alimentos SET micronutrientes_100g='{"ferro_mg":15,"sodio_mg":10,"zinco_mg":3}' WHERE id=8`);
+ const ia=modeloComRevisao();
+ const r=await gerar(db,'1','Preferir pratos simples',ia);
+ assert.ok(r.ajustes_base.length>0);
+ assert.equal(r.ajustes_base[0].entrada.alimento_id,'8');
+ assert.ok(r.escore>r.ajustes_base[0].antes);
+ assert.equal(ia.chamadas[1].input.preferencias,'Preferir pratos simples');
+ assert.doesNotMatch(ia.chamadas[1].payload.input,/Privado|data_nascimento|usuario_id|Medicamento/);
+ assert.deepEqual(await consultar('SELECT * FROM avn_dieta_itens ORDER BY id'),dietaAntes);
+ const veto=await gerar(db,'1','Excluir o item compartilhado',modeloComRevisao(false));
+ assert.equal(veto.ajustes_base.length,0);
+ assert.ok(!veto.itens.some(i=>i.alimento_id==='8'));
+ assert.equal(veto.buscar_externos,true);
+ await db.exec(`UPDATE avn_alimentos SET micronutrientes_100g='{"ferro_mg":2,"sodio_mg":10,"zinco_mg":3}' WHERE id=8;
+  UPDATE avn_metas_nutricionais SET micros='{"ferro_mg":12}' WHERE usuario_id=1`);
+});
+function novaFonte(id){
+ return {alimento_id:'taco:'+id,tipo:'alimento',nome:'Exemplo '+id,preparo:'Pronto',fonte:'taco',
+  fonte_referencia:'https://brolesi.github.io/taco/foods/'+id+'.json',kcal_fonte:297,
+  composicao_100g:{kcal:290,proteinas_g:20,carboidratos_g:30,gorduras_g:10,fibras_g:4,
+   micros:{ferro_mg:15,sodio_mg:10,zinco_mg:3}}};
+}
+
+test('opções externas assinadas, só com aceite, sem duplicar cadastros e com rollback integral',async()=>{
+ const dietaAntes=await consultar('SELECT * FROM avn_dieta_itens ORDER BY id');
+ await db.exec(`UPDATE avn_metas_nutricionais SET micros='{"ferro_mg":16}' WHERE usuario_id=1`);
+ const r=await gerar(db,'1','',modeloComRevisao(false));
+ const anterior=await consultar('SELECT * FROM avn_alimentos ORDER BY id');
+ const ia=modeloComRevisao();
+ let consultadas;
+ ia.buscarExternos=async pendencias=>{
+  consultadas=pendencias.map(p=>p.codigo);
+  return {alimentos:[{...novaFonte(33),nome:'ALIMÉNTO'},...[20,21,22,23].map(novaFonte)],avisos:[]};
+ };
+ const chamada={...confirmar(r),instrucoes:'Preferir pratos simples'};
+ const res=await sugerirExternas(db,'1',chamada,ia);
+ assert.deepEqual(consultadas,['ferro_mg']);
+ assert.equal(res.sugestoes.length,3);
+ assert.ok(res.sugestoes.every(s=>s.depois>s.antes&&s.entrada.alimento_id!=='taco:33'));
+ assert.deepEqual(await consultar('SELECT * FROM avn_alimentos ORDER BY id'),anterior);
+ const s=res.sugestoes[0],dados={...confirmar(s.previa),externo:s.previa.externo};
+ await assert.rejects(salvar(pool,'1',dados),{status:400});
+ dados.aprovar_cadastro=true;
+ const alterada=structuredClone(dados);
+ alterada.externo.composicao_100g.micros.ferro_mg=999;
+ await assert.rejects(salvar(pool,'1',alterada),{status:409});
+ await assert.rejects(salvar(pool,'2',dados),{status:409});
+ await assert.rejects(sugerirExternas(db,'1',{...chamada,versao:'invalida'},ia),{status:409});
+ const falha={connect:async()=>({query:async(sql,args)=>{
+  if(sql.includes('INSERT INTO public.avn_dieta_itens'))throw Error('Falha na gravação das refeições');
+  return db.query(sql,args);
+ },release(){}})};
+ await assert.rejects(salvar(falha,'1',dados),/Falha na gravação/);
+ assert.deepEqual(await consultar('SELECT * FROM avn_alimentos ORDER BY id'),anterior);
+ assert.deepEqual(await consultar('SELECT * FROM avn_dieta_itens ORDER BY id'),dietaAntes);
+ await db.exec(`INSERT INTO avn_alimentos(usuario_id,nome) VALUES(1,'${s.entrada.nome}')`);
+ await assert.rejects(salvar(pool,'1',dados),{status:409});
+ await db.query('DELETE FROM avn_alimentos WHERE nome=$1',[s.entrada.nome]);
+ const resposta=await salvar(pool,'1',JSON.parse(JSON.stringify(dados)));
+ assert.equal(resposta.ok,true);
+ await assert.rejects(salvar(pool,'1',dados),{status:409});
+ const novos=await consultar(`SELECT a.nome,a.fonte_referencia,a.kcal_100g,a.micronutrientes_100g,i.quantidade_g FROM avn_alimentos a
+  JOIN avn_dieta_itens i ON a.id=i.alimento_id WHERE a.fonte='taco'`);
+ assert.equal(novos.length,1);
+ assert.equal(novos[0].fonte_referencia,s.fonte_url);
+ assert.equal(Number(novos[0].kcal_100g),297);
+ assert.equal(Number(novos[0].quantidade_g),s.entrada.quantidade_g);
+ assert.equal(novos[0].micronutrientes_100g.ferro_mg,15);
+ assert.deepEqual(await consultar('SELECT * FROM avn_diario_alimentar'),[]);
 });

@@ -4,7 +4,9 @@ const crypto=require('node:crypto');
 const {composicao,MACROS}=require('./avn-receitas-calculo.service');
 const {DRI,referenceProfile,compute}=require('../../../public/js/avn-dieta-micros-referencias');
 const {otimizarPorcoes,totais}=require('./avn-dieta-porcoes.service');
-const {propor}=require('./avn-dieta-gerada-ia.service');
+const {propor,conferirTrocas}=require('./avn-dieta-gerada-ia.service');
+const {ranquear,escore}=require('./avn-dieta-busca.service');
+const {buscarExternos}=require('./avn-dieta-fontes.service');
 
 const erro=(msg,status=422)=>Object.assign(new Error(msg),{status});
 const conflito=()=>erro('A dieta, as metas ou o cadastro mudaram. Gere uma nova prévia antes de salvar.',409);
@@ -42,7 +44,9 @@ function analisarMicros(itens,micros){
  const diagnostico={missingFor:(aid,k)=>incompletos.get(aid)?.has(k)?[k]:[]};
  return micros.map(m=>{
   const {amount,found,miss}=compute(itens,m.codigo,diagnostico);
-  return {...m,atual:found?amount:null,faltantes:miss};
+  const faltam_em=miss?[...new Set(itens.filter(i=>!valido(i.composicao_100g.micros?.[m.codigo])||
+   incompletos.get(i.alimento_id)?.has(m.codigo)).map(i=>i.nome))]:[];
+  return {...m,atual:found?amount:null,faltantes:miss,faltam_em};
  });
 }
 
@@ -147,10 +151,11 @@ function versao(ctx,itens){
  const dados=JSON.stringify({uid,pid,dia,perfis,atuais,metas,micros,itens});
  return crypto.createHmac('sha256',segredo).update('avn/dieta-gerada/v1\n').update(dados).digest('hex');
 }
-function montar(ctx,lista,otimizar){
+function montar(ctx,lista,otimizar,externo=null){
  const invalida=()=>otimizar?erro('A proposta não contém refeições e porções válidas. Gere outra dieta.'):conflito();
  if(!Array.isArray(lista)||!lista.length||lista.length>30)throw invalida();
  const porId=new Map(ctx.catalogo.map(a=>[a.alimento_id,a]));
+ if(externo)porId.set(externo.alimento_id,externo);
  const usados=new Set(),horarios=new Set(),alternativas=[];
  function porcao(i,refeicao){
   const alimento=porId.get(i?.alimento_id);
@@ -183,19 +188,130 @@ function avaliar(ctx,itens){
  if(fora.length)avisos.push('A diferença supera 3% em pelo menos uma meta de energia, macros ou fibras. Confira a comparação.');
  const distante=Math.abs(atual.kcal-metas.kcal)>metas.kcal*0.1;
  if(distante)avisos.push('A energia ficou a mais de 10% da meta. Gere outra combinação ou confira o cadastro.');
- return {atual,metas,micros,avisos,pode_salvar:!distante&&!excedidos.length};
+ return {atual,metas,micros,avisos,escore:escore(itens,alvos),pode_salvar:!distante&&!excedidos.length};
 }
 
-async function gerar(db,uid,instrucoes='',opcoes){
- if(typeof instrucoes!=='string'||instrucoes.length>2000)throw erro('Use até 2.000 caracteres nas instruções.',400);
+
+// Dados parciais são pendências de cadastro. Só os déficits comprovados dão
+// origem a novas trocas. Tetos também ficam fora do denominador do escore.
+function deficits(micros){
+ return alvosMicros(micros).filter(m=>!m.limite&&m.meta>0&&m.atual!=null&&!m.faltantes&&m.atual<m.meta)
+  .sort((a,b)=>a.atual/a.meta-b.atual/b.meta);
+}
+function resumirItem(i){
+ if(!i)return null;
+ const {refeicao,alimento_id,nome,tipo,quantidade_g,composicao_100g:c}=i;
+ return {refeicao,alimento_id,nome,tipo,quantidade_g,kcal:c.kcal*quantidade_g/100};
+}
+function resumoTroca(c){
+ return {antes:c.antes,depois:c.depois,entrada:resumirItem(c.entrada),
+  saida:resumirItem(c.saida),reducao:resumirItem(c.reducao)};
+}
+function previa(ctx,itens,externo=null){
+ const avaliacao=avaliar(ctx,itens);
+ return {...avaliacao,versao:versao(ctx,itens),itens:itens.map(resumirItem),
+  buscar_externos:!externo&&deficits(avaliacao.micros).length>0,...(externo?{externo}:{})};
+}
+function preferencias(texto=''){
+ if(typeof texto!=='string'||texto.length>2000)throw erro('Use até 2.000 caracteres nas instruções.',400);
+ return texto.trim();
+}
+async function gerar(db,uid,instrucoes='',opcoes={}){
+ const texto=preferencias(instrucoes);
  const ctx=await contexto(db,uid);
- const proposta=await propor({...ctx,instrucoes:instrucoes.trim()},opcoes);
- const itens=montar(ctx,proposta,true);
- return {...avaliar(ctx,itens),versao:versao(ctx,itens),
-  itens:itens.map(({refeicao,alimento_id,nome,tipo,quantidade_g,composicao_100g:c})=>
-   ({refeicao,alimento_id,nome,tipo,quantidade_g,kcal:c.kcal*quantidade_g/100}))};
+ const proposta=await propor({...ctx,instrucoes:texto},opcoes);
+ let itens=montar(ctx,proposta,true);
+ const ajustes_base=[];
+ let avaliados_base=0;
+ // Diferentemente da seleção inicial do modelo, cada rodada percorre todos
+ // os alimentos e receitas elegíveis. Não manter uma conexão presa durante IA.
+ const prazo=Date.now()+16000;
+ for(let rodada=0;rodada<3&&deficits(analisarMicros(itens,ctx.micros)).length;rodada++){
+  avaliados_base=ctx.catalogo.length;
+  const candidatos=ranquear(itens,ctx.catalogo,ctx.metas,alvosMicros(ctx.micros));
+  if(!candidatos.length)break;
+  const tempo=Math.min(9500,prazo-Date.now());
+  if(tempo<500)break;
+  let avaliados;
+  try{
+   avaliados=await conferirTrocas(itens,candidatos,texto,{...opcoes,tempo});
+  }catch{
+   ctx.avisos.push('A revisão das trocas adicionais não respondeu. Mantivemos as porções já calculadas.');
+   break;
+  }
+  const melhor=avaliados[0];
+  if(!melhor)break;
+  itens=montar(ctx,melhor.itens.filter(i=>i.tipo!=='suplemento'),false);
+  ajustes_base.push(resumoTroca(melhor));
+ }
+ return {...previa(ctx,itens),ajustes_base,avaliados_base};
 }
 
+const chaveNome=nome=>String(nome).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+async function filtroNovos(db,uid){
+ const {rows}=await db.query(`SELECT nome,fonte_referencia FROM public.avn_alimentos
+  WHERE usuario_id=$1 OR (usuario_id IS NULL AND ativo)`,[uid]);
+ const nomes=new Set(rows.map(a=>chaveNome(a.nome)));
+ const refs=new Set(rows.map(a=>a.fonte_referencia).filter(Boolean));
+ return a=>!nomes.has(chaveNome(a.nome))&&!refs.has(a.fonte_referencia);
+}
+function externoValido(a){
+ if(!a||a.tipo!=='alimento'||typeof a.alimento_id!=='string'||typeof a.nome!=='string'||!a.nome.trim()||a.nome.length>180)return false;
+ const [fonte,n]=a.alimento_id.split(':');
+ if(!id(n)||a.alimento_id!==fonte+':'+n)return false;
+ if(fonte==='usda')return a.fonte==='usda_fdc'&&a.fonte_referencia==='https://fdc.nal.usda.gov/food-details/'+n+'/nutrients';
+ return fonte==='taco'&&Number(n)<=597&&a.fonte==='taco'&&a.fonte_referencia==='https://brolesi.github.io/taco/foods/'+n+'.json';
+}
+function verificarPrevia(ctx,body,externo=null){
+ const lista=body?.itens;
+ if(typeof body?.versao!=='string'||!Array.isArray(lista)||!lista.length||lista.length>500||
+  lista.some(i=>!i||(!id(i.alimento_id)&&(!externo||i.alimento_id!==externo.alimento_id))||!refeicoes.includes(i.refeicao)||!Number.isFinite(i.quantidade_g)))throw conflito();
+ const n=lista.length-ctx.fixos.length;
+ if(n<1||ctx.fixos.some((f,index)=>{
+  const i=lista[n+index];
+  return f.refeicao!==i.refeicao||f.alimento_id!==i.alimento_id||f.quantidade_g!==i.quantidade_g;
+ }))throw conflito();
+ if(externo&&lista.filter(i=>i.alimento_id===externo.alimento_id).length!==1)throw conflito();
+ const itens=montar(ctx,lista.slice(0,n),false,externo);
+ // A assinatura inclui os nutrientes e a procedência do alimento sugerido,
+ // além das porções, metas e perfis. Nada vindo da tela é gravado sem conferência.
+ if(versao(ctx,itens)!==body.versao)throw conflito();
+ return itens;
+}
+
+async function sugerirExternas(db,uid,body,opcoes={}){
+ const texto=preferencias(body?.instrucoes);
+ const ctx=await contexto(db,uid);
+ const itens=verificarPrevia(ctx,body);
+ const faltas=deficits(analisarMicros(itens,ctx.micros));
+ if(!faltas.length)return {sugestoes:[],avisos:[]};
+ const novo=await filtroNovos(db,uid);
+ const buscar=opcoes.buscarExternos||buscarExternos;
+ const {alimentos,avisos}=await buscar(faltas.map(({codigo,nome,unidade,meta,atual})=>({codigo,nome,unidade,meta,atual})),ctx.micros);
+ const opcoesNovas=alimentos.filter(a=>externoValido(a)&&novo(a)&&(!(ctx.metas.fibras_g>0)||a.composicao_100g.fibras_g!=null));
+ const porId=new Map(opcoesNovas.map(a=>[a.alimento_id,a]));
+ const candidatos=ranquear(itens,opcoesNovas,ctx.metas,alvosMicros(ctx.micros));
+ let aceitos=[];
+ try{
+  aceitos=await conferirTrocas(itens,candidatos,texto,opcoes);
+ }catch{
+  return {sugestoes:[],avisos:[...avisos,'Não foi possível conferir as novas opções com suas instruções. A prévia original está preservada.']};
+ }
+ const sugestoes=[],vistos=new Set();
+ for(const c of aceitos){
+  const externo=porId.get(c.entrada.alimento_id);
+  if(!externo||vistos.has(chaveNome(externo.nome)))continue;
+  const novos=montar(ctx,c.itens.filter(i=>i.tipo!=='suplemento'),false,externo);
+  const simulacao=previa(ctx,novos,externo);
+  if(!simulacao.pode_salvar||!(simulacao.escore>c.antes))continue;
+  vistos.add(chaveNome(externo.nome));
+  sugestoes.push({...resumoTroca(c),fonte:externo.fonte==='taco'?'TACO':'USDA',
+   fonte_url:externo.fonte_referencia,previa:simulacao});
+  if(sugestoes.length===3)break;
+ }
+ return {sugestoes,avisos:sugestoes.length||avisos.length?avisos:
+  ['Nenhuma opção nova melhorou o escore dentro das suas metas e preferências.']};
+}
 async function ativar(db,ctx,itens){
  const pid=ctx.pid??(await db.query("INSERT INTO public.avn_dieta_planos(usuario_id,nome,ativo) VALUES($1,'Dieta padrão',TRUE) RETURNING id",[ctx.uid])).rows[0].id;
  const agora=new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
@@ -216,22 +332,34 @@ async function ativar(db,ctx,itens){
  [pid,ctx.dia,JSON.stringify(linhas)]);
  return {ok:true,perfil:nome};
 }
+
+async function cadastrar(db,uid,a){
+ const novo=await filtroNovos(db,uid);
+ if(!novo(a))throw erro('Este alimento já está no cadastro. Gere outra prévia para usá-lo.',409);
+ const c=a.composicao_100g;
+ const r=await db.query(`INSERT INTO public.avn_alimentos
+  (usuario_id,nome,preparo,tipo,fonte,fonte_referencia,kcal_100g,proteinas_g_100g,carboidratos_g_100g,gorduras_g_100g,fibras_g_100g,micronutrientes_100g)
+  VALUES($1,$2,$3,'alimento',$4,$5,$6,$7,$8,$9,$10,$11::jsonb) RETURNING id`,
+  [uid,a.nome,a.preparo||null,a.fonte,a.fonte_referencia,a.kcal_fonte??null,c.proteinas_g,c.carboidratos_g,c.gorduras_g,c.fibras_g,JSON.stringify(c.micros)]);
+ return String(r.rows[0].id);
+}
 async function salvar(pool,uid,body){
- const lista=body?.itens;
- if(typeof body?.versao!=='string'||!Array.isArray(lista)||!lista.length||lista.length>500||
-  lista.some(i=>!id(i?.alimento_id)||!refeicoes.includes(i.refeicao)||!Number.isFinite(i.quantidade_g)))throw conflito();
+ const lista=body?.itens,externo=body?.externo??null;
+ if(!Array.isArray(lista)||!lista.length||lista.length>500||typeof body?.versao!=='string')throw conflito();
+ if(externo!=null){
+  if(body.aprovar_cadastro!==true)throw erro('Confirme o cadastro do novo alimento e a inclusão na dieta.',400);
+  if(!externoValido(externo))throw conflito();
+ }
  const db=await pool.connect();
  try{
   await db.query('BEGIN');
-  const ctx=await contexto(db,uid,lista.map(i=>i.alimento_id));
-  const n=lista.length-ctx.fixos.length;
-  if(n<1||ctx.fixos.some((f,index)=>{
-   const i=lista[n+index];
-   return f.refeicao!==i.refeicao||f.alimento_id!==i.alimento_id||f.quantidade_g!==i.quantidade_g;
-  }))throw conflito();
-  const itens=montar(ctx,lista.slice(0,n),false);
-  if(versao(ctx,itens)!==body.versao)throw conflito();
+  const ctx=await contexto(db,uid,lista.map(i=>i?.alimento_id).filter(id));
+  const itens=verificarPrevia(ctx,body,externo);
   if(!avaliar(ctx,itens).pode_salvar)throw erro('A proposta está fora dos limites. Gere outra dieta.');
+  if(externo){
+   const novoId=await cadastrar(db,uid,externo);
+   itens.find(i=>i.alimento_id===externo.alimento_id).alimento_id=novoId;
+  }
   const resposta=await ativar(db,ctx,itens);
   await db.query('COMMIT');
   return resposta;
@@ -241,4 +369,4 @@ async function salvar(pool,uid,body){
   throw e;
  }finally{db.release();}
 }
-module.exports={gerar,salvar};
+module.exports={gerar,sugerirExternas,salvar};

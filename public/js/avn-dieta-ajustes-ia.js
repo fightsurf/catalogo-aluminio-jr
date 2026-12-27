@@ -10,6 +10,7 @@ const MACROS=[['kcal','Energia','kcal'],['proteinas_g','Proteínas','g'],
  ['carboidratos_g','Carboidratos','g'],['gorduras_g','Gorduras','g'],['fibras_g','Fibras','g']];
 const modal=$('modalAjustesDietaIA'),campo=$('ajustesIaInstrucoes');
 let usuario='',aplicadas=[],resultado=null,previa=null,revisao=0;
+let original=null,opcoes=[],teste=null;
 let analisando=false,gerando=false,salvando=false;
 // Cada modo mantém a sua simulação. Descartar respostas de outra abertura ou usuário.
 const vigente=id=>id===revisao&&modal.open&&usuario===state.usuarioId;
@@ -27,6 +28,10 @@ function controles(){
  $('ajustesIaGerar').disabled=gerando||salvando;
  $('ajustesIaGerar').textContent=gerando?'Gerando…':previa?'Gerar outra dieta':'Gerar dieta';
  $('ajustesIaSalvarGerada').disabled=gerando||salvando||!previa?.pode_salvar;
+ $('ajustesIaSalvarGerada').textContent=teste?'Cadastrar e incluir':'Salvar dieta programada';
+ $('ajustesIaVoltar').hidden=!teste;
+ $('ajustesIaVoltar').disabled=salvando;
+ $('ajustesIaOpcoes').querySelectorAll('button').forEach(b=>b.disabled=salvando);
  const ocupado=analisando||salvando;
  $('ajustesIaSalvar').disabled=ocupado||!aplicadas.length;
  $('ajustesIaReanalisar').disabled=ocupado;
@@ -65,7 +70,9 @@ function tabelaMicros(titulo,linhas,alvo){
    const pessoal=m.origem==='pessoal';
    const origem=!alvo?'Sem meta':pessoal?'Minhas metas':'Referência AVN';
    const referencia=pessoal&&m.referencia!=null&&m.referencia!==m.meta?'<small>AVN '+fmt(m.referencia,4)+'</small>':'';
-   const previsto=m.atual==null?'—':fmt(m.atual,4)+(m.incompleto?'<small>Parcial</small>':'');
+   const corrigir=m.incompleto&&m.faltam_em?.length?'<details><summary>Onde falta</summary>'+
+    esc(m.faltam_em.join(', '))+'</details>':'';
+   const previsto=(m.atual==null?'—':fmt(m.atual,4)+(m.incompleto?'<small>Parcial</small>':''))+corrigir;
    const metaMaisRestrita=pessoal&&m.referencia!=null&&(m.limite?m.meta<m.referencia:m.meta>m.referencia);
    const situacao=m.excedido?(metaMaisRestrita?'Excedeu o limite pessoal':'Excedido'):
     m.atual==null?'Sem dados':m.incompleto?'Incompleto':!alvo?'Informativo':
@@ -76,7 +83,8 @@ function tabelaMicros(titulo,linhas,alvo){
     '<td class="'+classe+'">'+situacao+coberturaMicro(m)+'</td></tr>';
   }).join('')+'</tbody></table>';
 }
-function micronutrientes(micros){
+const percentual=n=>n==null?'—':n<100&&n>=99.95?'&lt;100%':fmt(n,1)+'%';
+function micronutrientes(micros,escore){
  if(!micros?.length)return '';
  const linhas=micros.map(m=>{
   const alvos=[m.meta,m.referencia].filter(v=>v!=null);
@@ -93,13 +101,17 @@ function micronutrientes(micros){
  const abaixo=metas.filter(m=>!m.incompleto&&!m.atingido).length;
  const incompletos=linhas.filter(m=>m.incompleto).length;
  const excedidos=limites.filter(m=>m.excedido).length;
+ const avaliadas=atingidas+abaixo;
+ const rotulo=avaliadas<metas.length?'Escore parcial':'Escore';
  return '<section class="avn-ajustes-micros" aria-label="Cobertura de micronutrientes">'+
-  '<h4>Micronutrientes</h4><dl>'+
+  '<h4>Micronutrientes</h4>'+
+  '<p class="avn-ajustes-escore"><strong>'+rotulo+' '+percentual(escore)+'</strong> · '+avaliadas+' de '+metas.length+' metas com dados completos</p><dl>'+
   '<div><dt>Metas atingidas</dt><dd>'+atingidas+' de '+metas.length+'</dd></div>'+
   '<div><dt>Abaixo da meta</dt><dd>'+abaixo+'</dd></div>'+
   '<div><dt>Dados incompletos</dt><dd>'+incompletos+'</dd></div>'+
   '<div><dt>Limites excedidos</dt><dd class="'+(excedidos?'excedido':'')+'">'+excedidos+'</dd></div></dl>'+
   '<details><summary>Conferir micronutrientes ('+linhas.length+')</summary>'+
+  (escore!=null?'<p class="muted">O escore é a média da cobertura das metas com dados completos. Cada nutriente conta até 100%. Os limites ficam fora da média.</p>':'')+
   '<p class="muted">Uma meta conta como atingida com dados completos e 100% da referência da Análise Nutricional e da meta pessoal, quando disponíveis. Os limites indicam o máximo.</p>'+
   (incompletos?'<p class="muted">Os valores e percentuais parciais somam só os itens com dados. Eles já podem exceder um limite. O traço indica que falta o valor em todos os itens.</p>':'')+
   tabelaMicros('Limites máximos',limites,'Limite')+tabelaMicros('Metas diárias',metas,'Meta')+
@@ -108,6 +120,68 @@ function micronutrientes(micros){
 function avisos(lista){
  return (lista||[]).map(x=>'<p class="muted">'+esc(x)+'</p>').join('');
 }
+function troca({entrada,saida,reducao}){
+ const porcao=i=>fmt(i.quantidade_g,3)+' g de '+esc(i.nome);
+ const compensacao=reducao?' · Reduzir '+porcao(reducao)+(reducao.refeicao!==entrada.refeicao?' ('+esc(MEALS[reducao.refeicao])+')':''):'';
+ return esc(MEALS[entrada.refeicao])+' · '+(saida?porcao(saida)+' → ':'Adicionar ')+porcao(entrada)+compensacao;
+}
+function ganho({antes,depois}){
+ return 'Escore '+percentual(antes)+' → '+percentual(depois);
+}
+function ajustesBase(ajustes){
+ if(!ajustes?.length)return '';
+ return '<details class="avn-ajustes-busca"><summary>Melhorias com seu cadastro ('+ajustes.length+')</summary>'+
+  ajustes.map(a=>'<p>'+troca(a)+'<br><small>'+ganho(a)+'</small></p>').join('')+'</details>';
+}
+function impacto(s){
+ const r=s.previa;
+ const ganhos=[];
+ for(const m of r.micros||[]){
+  const meta=Math.max(m.meta||0,m.referencia||0);
+  if(!meta||m.limite||m.faltantes||m.atual==null)continue;
+  const antigo=original.micros?.find(a=>a.codigo===m.codigo);
+  if(!antigo||antigo.faltantes||antigo.atual==null||antigo.atual>=meta||antigo.atual>=m.atual)continue;
+  ganhos.push(esc(m.nome)+' '+percentual(100*antigo.atual/meta)+' → '+percentual(100*m.atual/meta));
+ }
+ return (ganhos.length?'<p>'+ganhos.join(' · ')+'</p>':'')+
+  '<details><summary>Comparar calorias e macros</summary>'+
+  '<table class="avn-ajustes-tabela"><thead><tr><th>Nutriente</th><th>Antes</th><th>Depois</th><th>Meta</th></tr></thead><tbody>'+
+  MACROS.map(([k,nome,u])=>'<tr><th scope="row">'+nome+' ('+u+')</th>'+
+   [original.atual[k],r.atual[k],r.metas[k]].map(n=>'<td>'+(n==null?'—':fmt(n,1))+'</td>').join('')+'</tr>').join('')+
+  '</tbody></table></details>';
+}
+function fonte(s){
+ const url=s.fonte_url;
+ const valido=/^https:\/\/(?:fdc\.nal\.usda\.gov\/food-details\/\d+\/nutrients|brolesi\.github\.io\/taco\/foods\/\d+\.json)$/.test(url);
+ return valido?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(s.fonte)+'</a>':esc(s.fonte);
+}
+function exibirOpcoes(){
+ $('ajustesIaOpcoes').innerHTML=opcoes.map((s,i)=>
+  '<article class="avn-ajustes-sugestao'+(s===teste?' em-teste':'')+'"><div>'+
+  '<h4>'+troca(s)+'</h4><p>'+fonte(s)+' · <strong>'+ganho(s)+'</strong></p>'+impacto(s)+'</div>'+
+  '<div class="avn-ajustes-acoes-externas"><button type="button" class="secondary" data-testar="'+i+'">'+
+  (s===teste?'Desfazer teste':'Testar na dieta')+'</button>'+
+  (s.previa.pode_salvar?'<button type="button" class="primary" data-cadastrar="'+i+'">Cadastrar e incluir</button>':'')+'</div></article>').join('');
+}
+const porcoes=r=>r.itens.map(({refeicao,alimento_id,quantidade_g})=>({refeicao,alimento_id,quantidade_g}));
+async function buscarExternos(base){
+ const id=revisao;
+ const atual=()=>vigente(id)&&base===original&&campo.value.trim()===base.instrucoes;
+ const area=$('ajustesIaFontes');
+ area.textContent='Consultando TACO e USDA. Você já pode revisar a prévia.';
+ try{
+  const r=await enviar('sugestoes-externas',{versao:base.versao,itens:porcoes(base),instrucoes:base.instrucoes});
+  if(!atual())return;
+  opcoes=(r.sugestoes||[]).filter(s=>s.previa?.externo&&s.previa.versao&&s.previa.itens?.length).slice(0,3);
+  area.innerHTML=avisos(r.avisos)+(opcoes.length?
+   'Cada opção parte da prévia original. Ao confirmar, você cadastra o alimento e salva a dieta completa com a mudança.':
+   r.avisos?.length?'':'Nenhuma sugestão externa disponível para esta dieta.');
+  exibirOpcoes();
+  controles();
+ }catch(e){
+  if(atual())area.textContent='Não foi possível consultar as sugestões. '+e.message;
+ }
+}
 function refeicoes(itens){
  return Object.entries(MEALS).map(([ref,nome])=>{
   const porcoes=itens.filter(i=>i.refeicao===ref);
@@ -115,17 +189,39 @@ function refeicoes(itens){
   const energia=porcoes.every(i=>i.kcal!=null)?fmt(porcoes.reduce((s,i)=>s+Number(i.kcal),0),0)+' kcal':'';
   return '<section class="avn-ajustes-refeicao"><h4>'+esc(nome)+'<span>'+energia+'</span></h4><ul>'+
    porcoes.map(i=>{
-    const tipo=i.tipo==='receita'?'Receita pronta':i.tipo==='suplemento'?'Suplemento mantido':'';
+    const tipo=teste&&teste.entrada.alimento_id===i.alimento_id?'Novo alimento em teste':
+     i.tipo==='receita'?'Receita pronta':i.tipo==='suplemento'?'Suplemento mantido':'';
     return '<li><span>'+esc(i.nome)+(tipo?'<small>'+tipo+'</small>':'')+'</span>'+
      '<strong>'+fmt(i.quantidade_g,3)+' g</strong></li>';
    }).join('')+'</ul></section>';
  }).join('');
 }
 function descartarPrevia(){
- previa=null;
+ original=previa=teste=null;opcoes=[];
+ $('ajustesIaOpcoes').replaceChildren();
+ $('ajustesIaExternas').hidden=true;
  $('ajustesIaPrevia').hidden=true;
  status('',false,true);
  controles();
+}
+function exibirPrevia(){
+ const r=previa;
+ $('ajustesIaTotais').innerHTML=tabela(r.atual,r.metas)+micronutrientes(r.micros,r.escore);
+ const busca=r.avaliados_base?'<p class="muted">Busca no seu cadastro · '+fmt(r.avaliados_base,0)+' opções avaliadas</p>':'';
+ $('ajustesIaAlertas').innerHTML=avisos(r.avisos)+(teste?'':busca+ajustesBase(r.ajustes_base));
+ $('ajustesIaRefeicoes').innerHTML=refeicoes(r.itens);
+ $('ajustesIaPrevia').hidden=false;
+ $('ajustesIaExternas').hidden=!original.buscar_externos;
+ const texto=teste?'Simulação com '+teste.entrada.nome+'. Nada foi cadastrado.':
+  'Prévia do dia. Confira as metas e as porções antes de salvar.';
+ status(r.pode_salvar?texto:'Esta proposta ainda não pode ser salva. Confira os avisos e gere outra dieta.',!r.pode_salvar,true);
+}
+function simular(opcao){
+ if(!original||!modal.open||salvando||gerando||usuario!==state.usuarioId)return;
+ teste=opcao===teste?null:opcao;
+ previa=teste?{...teste.previa,instrucoes:original.instrucoes}:original;
+ exibirPrevia();exibirOpcoes();controles();
+ $('ajustesIaGeracaoStatus').scrollIntoView?.({block:'center'});
 }
 async function gerar(){
  if(gerando||salvando||usuario!==state.usuarioId)return;
@@ -138,13 +234,9 @@ async function gerar(){
   const r=await enviar('gerar',{instrucoes});
   if(!vigente(id)||instrucoes!==campo.value.trim())return;
   if(!r.versao||!r.itens?.length)throw Error('Não foi possível montar a dieta. Tente novamente.');
-  $('ajustesIaTotais').innerHTML=tabela(r.atual,r.metas)+micronutrientes(r.micros);
-  $('ajustesIaAlertas').innerHTML=avisos(r.avisos);
-  $('ajustesIaRefeicoes').innerHTML=refeicoes(r.itens);
-  previa={...r,instrucoes};
-  $('ajustesIaPrevia').hidden=false;
-  status(r.pode_salvar?'Prévia do dia. Confira as metas e as porções antes de salvar.':
-   'Esta proposta ainda não pode ser salva. Confira os avisos e gere outra dieta.',!r.pode_salvar,true);
+  original=previa={...r,instrucoes};
+  exibirPrevia();
+  if(r.buscar_externos)buscarExternos(original);
  }catch(e){
   if(vigente(id))status(e.message,true,true);
  }finally{
@@ -223,22 +315,27 @@ async function salvar(completa){
  if(completa?(gerando||!previa?.pode_salvar):(analisando||!aplicadas.length||!resultado))return;
  if(completa&&campo.value.trim()!==previa.instrucoes){descartarPrevia();return;}
  if(usuario!==state.usuarioId){modal.close();show('O usuário mudou. Reabra os ajustes.',true);return;}
- const pergunta=completa?'Salvar esta dieta para todos os dias? Os perfis anteriores continuarão disponíveis em cada refeição.':
+ const cadastrar=completa&&teste!==null;
+ const pergunta=cadastrar?'Cadastrar “'+teste.entrada.nome+'” no seu catálogo e salvar a dieta completa simulada para todos os dias?\n'+
+  MEALS[teste.entrada.refeicao]+' · '+fmt(teste.entrada.quantidade_g,3)+' g de '+teste.entrada.nome+
+  (teste.saida?' no lugar de '+teste.saida.nome:teste.reducao?' e reduzir '+fmt(teste.reducao.quantidade_g,3)+' g de '+teste.reducao.nome:'')+'.\nOs perfis anteriores continuarão disponíveis.':
+  completa?'Salvar esta dieta para todos os dias? Os perfis anteriores continuarão disponíveis em cada refeição.':
   'Salvar os '+aplicadas.length+' ajuste(s) de porção na dieta programada?';
  if(!confirm(pergunta))return;
  const id=revisao;
  const dados=completa?{
   versao:previa.versao,
-  itens:previa.itens.map(({refeicao,alimento_id,quantidade_g})=>({refeicao,alimento_id,quantidade_g}))
+  itens:porcoes(previa),
+  ...(cadastrar?{externo:previa.externo,aprovar_cadastro:true}:{})
  }:{versao:resultado.versao,aplicadas};
  salvando=true;controles();modal.scrollTop=0;
  status('Salvando a dieta programada…',false,completa);
  try{
   const r=await enviar(completa?'salvar-gerada':'salvar',dados);
   if(!vigente(id))return;
-  const mensagem=completa?'Dieta salva com o perfil “'+r.perfil+'”.':r.alteracoes+' ajuste(s) salvo(s) na dieta.';
+  const mensagem=completa?(cadastrar?'Alimento cadastrado. ':'')+'Dieta salva com o perfil “'+r.perfil+'”.':r.alteracoes+' ajuste(s) salvo(s) na dieta.';
   let erro=false;
-  try{await loadDiet();}catch{erro=true;}
+  try{await Promise.all([loadDiet(),cadastrar?core.loadFoods():null]);}catch{erro=true;}
   if(!vigente(id))return;
   modal.close();
   show(erro?'Dieta salva. Recarregue a página para ver a atualização.':mensagem,erro);
@@ -257,6 +354,18 @@ campo.addEventListener('input',descartarPrevia);
 $('ajustesIaCompleta').addEventListener('click',()=>modo(true));
 $('ajustesIaPorcoes').addEventListener('click',()=>modo(false));
 $('ajustesIaGerar').addEventListener('click',gerar);
+$('ajustesIaOpcoes').addEventListener('click',e=>{
+ const b=e.target.closest('button');
+ if(!b||salvando||gerando)return;
+ const s=opcoes[b.dataset.testar??b.dataset.cadastrar];
+ if(!s)return;
+ if(b.hasAttribute('data-testar'))simular(s);
+ else{
+  if(s!==teste)simular(s);
+  if(s===teste)salvar(true);
+ }
+});
+$('ajustesIaVoltar').addEventListener('click',()=>simular(null));
 $('ajustesIaSalvarGerada').addEventListener('click',()=>salvar(true));
 $('ajustesIaReanalisar').addEventListener('click',()=>analisar(aplicadas));
 $('ajustesIaReiniciar').addEventListener('click',()=>analisar([],true));

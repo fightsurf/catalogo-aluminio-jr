@@ -204,6 +204,10 @@ router.post('/gerar',route(async(req,res)=>{
  const previa=await dietaGerada.gerar(pool,req.params.usuarioId,req.body?.instrucoes);
  res.set('Cache-Control','no-store').json(previa);
 }));
+router.post('/sugestoes-externas',route(async(req,res)=>{
+ const opcoes=await dietaGerada.sugerirExternas(pool,req.params.usuarioId,req.body);
+ res.set('Cache-Control','no-store').json(opcoes);
+}));
 router.post('/salvar-gerada',route(async(req,res)=>{
  const resultado=await dietaGerada.salvar(pool,req.params.usuarioId,req.body);
  res.set('Cache-Control','no-store').json(resultado);

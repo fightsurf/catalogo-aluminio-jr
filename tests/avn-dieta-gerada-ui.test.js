@@ -28,11 +28,13 @@ function abrir(t){
  modal.close=()=>{modal.open=false;modal.dispatchEvent(new window.Event('close'));};
  window.confirm=()=>false;
  window.AVNNutricaoInterno={
-  state,MEALS:{almoco:'Almoço'},userGuard(){},show(){},loadDiet:t.mock.fn(),
+  state,MEALS:{almoco:'Almoço'},userGuard(){},show(){},loadDiet:t.mock.fn(),loadFoods:t.mock.fn(),
   fmt:(valor,casas)=>valor.toLocaleString('pt-BR',{maximumFractionDigits:casas}),
   esc:valor=>String(valor).replaceAll('&','&amp;').replaceAll('<','&lt;'),
-  send:(url,metodo,dados)=>new Promise(resolve=>{
-   chamadas.push({url,metodo,dados:structuredClone(dados),responder:async resposta=>{
+  send:(url,metodo,dados)=>new Promise((resolve,reject)=>{
+   chamadas.push({url,metodo,dados:structuredClone(dados),falhar:async msg=>{
+    reject(new Error(msg));await new Promise(setImmediate);
+   },responder:async resposta=>{
     resolve(resposta);await new Promise(setImmediate);
    }});
   })
@@ -128,4 +130,94 @@ test('ajustar as porções atuais continua disponível sem gerar uma nova dieta'
  assert.deepEqual(chamadas[2].dados,chamadas[1].dados);
  await chamadas[2].responder({alteracoes:1});
  assert.equal(modal.open,false);
+});
+
+const base={...previa,buscar_externos:true,escore:90,
+ ajustes_base:[{entrada:itens[0],saida:null,reducao:{...itens[0],quantidade_g:15},antes:85,depois:90}],
+ micros:[
+  {codigo:'calcio_mg',nome:'Cálcio',unidade:'mg',meta:1000,atual:900},
+  {codigo:'zinco_mg',nome:'Zinco',unidade:'mg',meta:10,atual:null,faltantes:1,faltam_em:['<img src=x> Feijão']}
+ ]};
+const entrada={alimento_id:'taco:42',refeicao:'almoco',nome:'Novo <i>alimento</i>',tipo:'alimento',quantidade_g:190,kcal:260};
+const simulada={...previa,itens:[entrada,itens[1]],versao:'v2',externo:{assinatura:'simulada'},escore:100,
+ atual:{...metas,kcal:1960},micros:[{...base.micros[0],atual:1000},base.micros[1]]};
+const opcao={entrada,saida:itens[0],antes:90,depois:100,fonte:'TACO',fonte_url:'https://brolesi.github.io/taco/foods/42.json',previa:simulada};
+function porcoes(dieta){
+ return dieta.itens.map(({refeicao,alimento_id,quantidade_g})=>({refeicao,alimento_id,quantidade_g}));
+}
+test('mostra ajustes locais, escore parcial e cadastro incompleto antes de consultar outras fontes',async t=>{
+ const {$,chamadas,window}=abrir(t);
+ $('ajustesIaInstrucoes').value='Sem leite';
+ $('ajustesIaGerar').click();
+ await chamadas[0].responder(base);
+ assert.match($('ajustesIaTotais').textContent,/Escore parcial 90% · 1 de 2 metas/);
+ assert.match($('ajustesIaTotais').textContent,/<img src=x> Feijão/);
+ assert.equal($('ajustesIaTotais').querySelector('img'),null);
+ assert.match($('ajustesIaAlertas').textContent,/Reduzir 15 g/);
+ assert.equal(chamadas[1].url,'/dieta/7/ajustes-ia/sugestoes-externas');
+ assert.deepEqual(chamadas[1].dados,{versao:'v1',itens:porcoes(base),instrucoes:'Sem leite'});
+ assert.equal($('ajustesIaSalvarGerada').disabled,false);
+ await chamadas[1].falhar('Fontes indisponíveis');
+ assert.match($('ajustesIaFontes').textContent,/Fontes indisponíveis/);
+ window.confirm=()=>true;
+ $('ajustesIaSalvarGerada').click();
+ assert.deepEqual(chamadas[2].dados,{versao:'v1',itens:porcoes(base)});
+});
+test('testar e voltar são locais, evitam HTML externo e não aprovam cadastro',async t=>{
+ const {$,chamadas,window}=abrir(t);
+ $('ajustesIaGerar').click();
+ await chamadas[0].responder(base);
+ await chamadas[1].responder({sugestoes:[opcao,{...opcao,fonte_url:'javascript:alert(1)'}]});
+ const area=$('ajustesIaOpcoes');
+ assert.equal(area.querySelectorAll('a').length,1);
+ assert.equal(area.querySelector('a').href,opcao.fonte_url);
+ assert.equal(area.querySelector('i'),null);
+ assert.match(area.textContent,/Cálcio 90% → 100%/);
+ assert.match(area.textContent,/Comparar calorias e macros/);
+ area.querySelector('[data-testar]').click();
+ assert.equal($('ajustesIaVoltar').hidden,false);
+ assert.match($('ajustesIaRefeicoes').textContent,/Novo alimento em teste/);
+ assert.equal($('ajustesIaSalvarGerada').textContent,'Cadastrar e incluir');
+ $('ajustesIaVoltar').click();
+ assert.equal($('ajustesIaVoltar').hidden,true);
+ assert.match($('ajustesIaRefeicoes').textContent,/Feijão & arroz/);
+ assert.equal(chamadas.length,2);
+ window.confirm=()=>true;
+ $('ajustesIaSalvarGerada').click();
+ assert.deepEqual(chamadas[2].dados,{versao:'v1',itens:porcoes(base)});
+});
+test('a confirmação do cadastro envia apenas a simulação escolhida e recarrega o catálogo',async t=>{
+ const {$,chamadas,window,modal}=abrir(t);
+ $('ajustesIaGerar').click();
+ await chamadas[0].responder(base);
+ await chamadas[1].responder({sugestoes:[opcao]});
+ let texto='';
+ window.confirm=msg=>{texto=msg;return false;};
+ modal.querySelector('[data-cadastrar]').click();
+ assert.match(texto,/Cadastrar .*Novo .* e salvar a dieta completa/);
+ assert.equal(chamadas.length,2);
+ window.confirm=()=>true;
+ $('ajustesIaSalvarGerada').click();
+ modal.querySelector('[data-cadastrar]').click();
+ assert.equal(chamadas.length,3);
+ assert.equal(chamadas[2].url,'/dieta/7/ajustes-ia/salvar-gerada');
+ assert.deepEqual(chamadas[2].dados,{versao:'v2',itens:porcoes(simulada),externo:simulada.externo,aprovar_cadastro:true});
+ await chamadas[2].responder({ok:true,perfil:'Dieta IA'});
+ assert.equal(window.AVNNutricaoInterno.loadFoods.mock.callCount(),1);
+ assert.equal(window.AVNNutricaoInterno.loadDiet.mock.callCount(),1);
+ assert.equal(modal.open,false);
+});
+test('sugestões atrasadas não contaminam outra prévia nem sobrevivem à edição',async t=>{
+ const {$,chamadas,window,modal}=abrir(t);
+ $('ajustesIaGerar').click();
+ await chamadas[0].responder(base);
+ $('ajustesIaGerar').click();
+ await chamadas[2].responder(base);
+ await chamadas[1].responder({sugestoes:[opcao]});
+ assert.equal(modal.querySelector('[data-testar]'),null);
+ $('ajustesIaInstrucoes').value='Somente da minha base';
+ $('ajustesIaInstrucoes').dispatchEvent(new window.Event('input'));
+ await chamadas[3].responder({sugestoes:[opcao]});
+ assert.equal(modal.querySelector('[data-testar]'),null);
+ assert.ok($('ajustesIaPrevia').hidden);
 });
