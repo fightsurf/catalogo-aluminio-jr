@@ -747,6 +747,10 @@
       }
 
       const mensagem = montarMensagemWhatsappPagamento();
+      if (!mensagem) {
+        mostrarStatus('warning', 'Resumo financeiro não confirmado. Confira os pagamentos antes de enviar.');
+        return;
+      }
       const botao = document.getElementById('btnEnviarWhatsappInterno');
       const textoOriginal = botao ? botao.innerHTML : '';
 
