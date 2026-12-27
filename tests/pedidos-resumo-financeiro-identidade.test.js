@@ -60,3 +60,49 @@ test('resumo interno divergente exige nova consulta; falha sinaliza ausência', 
   const [p] = await m.consultar();
   assert.equal(p.saida,1864); assert.equal(p.resumoFinanceiroDisponivel,false); assert.equal(m.consultas(),1);
 });
+
+// Regressão da mesma distinção financeira no progresso de carradas (issue #152).
+const progressoSource = fs.readFileSync(path.join(__dirname, '../src/services/legado/carradas-progresso/carradas-progresso.service.js'), 'utf8');
+const progressoMod = { exports: {} };
+const progresso = new Function('require', 'module', 'exports', progressoSource +
+  '\nreturn { calcularPagamentoQuitado, montarResumoPedido, montarFasesDoPedido };')(
+    id => id === 'crypto' ? require('node:crypto') : {}, progressoMod, progressoMod.exports);
+test('progresso: ausência e valores inválidos não implicam quitação nem saldo zero', () => {
+  const invalidos = [null, undefined, '', ' ', false, true, [], {}, NaN, Infinity, -Infinity, '0'];
+  const detalhes = [null, {}, { resumo: {} }, ...invalidos.map(saldoRestante => ({ resumo: { saldoRestante } })),
+    { resumo: { saldoRestante: 0, saldoConfirmado: false } },
+    { resumo: { saldoRestante: 0, resumoFinanceiroDisponivel: false } }];
+  for (const detalhePagamento of detalhes) {
+    assert.equal(progresso.calcularPagamentoQuitado(detalhePagamento), false);
+    const resumo = progresso.montarResumoPedido({}, detalhePagamento);
+    assert.equal(resumo.saldoRestante, null);
+    assert.equal(resumo.saldoConfirmado, false);
+    const fase = progresso.montarFasesDoPedido({ pedido: {}, detalhePagamento }).PAGAMENTO_QUITADO;
+    assert.equal(fase.concluido, false);
+    assert.equal(fase.automaticoQuitado, false);
+    assert.equal(fase.saldoRestante, null);
+    assert.equal(fase.saldoConfirmado, false);
+  }
+});
+test('progresso: saldo numérico, excedente, baixa e marcação manual mantêm semântica', () => {
+  for (const [saldoRestante, quitado] of [[0, true], [-10, true], [33.44, false]]) {
+    const detalhePagamento = { resumo: { saldoRestante, totalPago: 100 } };
+    const fase = progresso.montarFasesDoPedido({ pedido: {}, detalhePagamento }).PAGAMENTO_QUITADO;
+    assert.equal(fase.automaticoQuitado, quitado);
+    assert.equal(fase.concluido, quitado);
+    assert.equal(fase.saldoConfirmado, true);
+    assert.equal(fase.saldoRestante, saldoRestante);
+  }
+  const baixa = progresso.montarFasesDoPedido({ pedido: {}, detalhePagamento: { resumo: {
+    saldoRestante: 0, saldoRestanteReal: 80, baixadoParaCredito: true, valorBaixadoParaCredito: 80
+  } } }).PAGAMENTO_QUITADO;
+  assert.equal(baixa.baixadoParaCredito, true);
+  assert.equal(baixa.saldoRestanteReal, 80);
+  const manual = progresso.montarFasesDoPedido({ pedido: {}, booleanRows: {
+    PAGAMENTO_QUITADO: { valorBoolean: true }
+  } }).PAGAMENTO_QUITADO;
+  assert.equal(manual.concluido, true);
+  assert.equal(manual.marcadoManual, true);
+  assert.equal(manual.automaticoQuitado, false);
+  assert.equal(manual.saldoConfirmado, false);
+});

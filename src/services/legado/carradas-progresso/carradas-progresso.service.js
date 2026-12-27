@@ -310,9 +310,21 @@ function calcularQuantidadeItens(itens) {
   return (Array.isArray(itens) ? itens : []).reduce((acc, item) => acc + Number(item?.quantidade || 0), 0);
 }
 
+// O contrato financeiro PostgreSQL fornece números; não converta ausência em zero.
+function valorFinanceiroConfirmado(valor) {
+  return typeof valor === 'number' && Number.isFinite(valor) ? valor : null;
+}
+
+function saldoFinanceiroConfirmado(detalhePagamento) {
+  const resumo = detalhePagamento?.resumo;
+  if (resumo?.resumoFinanceiroDisponivel === false || resumo?.saldoConfirmado === false ||
+      detalhePagamento?.resumoFinanceiroDisponivel === false) return null;
+  return valorFinanceiroConfirmado(resumo?.saldoRestante);
+}
+
 function calcularPagamentoQuitado(detalhePagamento) {
-  const saldo = Number(detalhePagamento?.resumo?.saldoRestante ?? 0);
-  return saldo <= 0.009;
+  const saldo = saldoFinanceiroConfirmado(detalhePagamento);
+  return saldo !== null && saldo <= 0.009;
 }
 
 function normalizarTelefonePedido(detalhePagamento) {
@@ -556,8 +568,9 @@ function montarResumoPedido(pedido, detalhePagamento = null) {
       telefonePrincipal: clientePagamento.telefonePrincipal || clientePagamento.telefone1 || pedido?.cliente?.telefonePrincipal || ''
     },
     valorPedido: Number(detalhePagamento?.pedido?.total ?? pedido?.total ?? 0),
-    totalPago: Number(resumoPagamento.totalPago ?? 0),
-    saldoRestante: Number(resumoPagamento.saldoRestante ?? 0),
+    totalPago: valorFinanceiroConfirmado(resumoPagamento.totalPago),
+    saldoRestante: saldoFinanceiroConfirmado(detalhePagamento),
+    saldoConfirmado: saldoFinanceiroConfirmado(detalhePagamento) !== null,
     quantidadeTiposItens: Array.isArray(pedido?.itens) ? pedido.itens.length : 0,
     quantidadeItens: calcularQuantidadeItens(pedido?.itens),
     itens: Array.isArray(pedido?.itens) ? pedido.itens : []
@@ -927,11 +940,13 @@ function montarFasesDoPedido({ pedido, booleanRows = {}, etiquetaRow = null, loc
       marcadoManual: pagamentoMarcadoManual,
       automaticoQuitado: pagamentoQuitadoAutomatico,
       updatedAt: booleanRows.PAGAMENTO_QUITADO?.updatedAt || null,
-      totalPago: Number(detalhePagamento?.resumo?.totalPago ?? 0),
-      saldoRestante: Number(detalhePagamento?.resumo?.saldoRestante ?? 0),
-      saldoRestanteReal: Number(detalhePagamento?.resumo?.saldoRestanteReal ?? detalhePagamento?.resumo?.saldoRestante ?? 0),
-      baixadoParaCredito: Boolean(detalhePagamento?.resumo?.baixadoParaCredito),
-      valorBaixadoParaCredito: Number(detalhePagamento?.resumo?.valorBaixadoParaCredito ?? 0),
+      totalPago: valorFinanceiroConfirmado(detalhePagamento?.resumo?.totalPago),
+      saldoRestante: saldoFinanceiroConfirmado(detalhePagamento),
+      saldoConfirmado: saldoFinanceiroConfirmado(detalhePagamento) !== null,
+      saldoRestanteReal: saldoFinanceiroConfirmado(detalhePagamento) === null ? null
+        : valorFinanceiroConfirmado(detalhePagamento?.resumo?.saldoRestanteReal ?? detalhePagamento?.resumo?.saldoRestante),
+      baixadoParaCredito: saldoFinanceiroConfirmado(detalhePagamento) !== null && Boolean(detalhePagamento?.resumo?.baixadoParaCredito),
+      valorBaixadoParaCredito: valorFinanceiroConfirmado(detalhePagamento?.resumo?.valorBaixadoParaCredito),
       statusFinanceiroLabel: detalhePagamento?.resumo?.statusFinanceiroLabel || ''
     },
     DATA_EXPEDICAO: {
@@ -1097,8 +1112,8 @@ async function buscarMatriz(codigoCarradaParam) {
   let saldoReceberCentavos = 0;
   let saldosIndisponiveis = 0;
   pedidos.forEach((pedido) => {
-    const saldo = pagamentoMap.get(chaveFinanceiraMatriz(pedido))?.resumo?.saldoRestante;
-    if (saldo === undefined || saldo === null || saldo === '' || !Number.isFinite(Number(saldo))) {
+    const saldo = saldoFinanceiroConfirmado(pagamentoMap.get(chaveFinanceiraMatriz(pedido)));
+    if (saldo === null) {
       saldosIndisponiveis += 1;
       return;
     }

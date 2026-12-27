@@ -2809,6 +2809,7 @@
         if (faseData?.marcadoManual && !faseData?.automaticoQuitado) {
           return 'Manual';
         }
+        if (faseData?.saldoConfirmado === false || faseData?.saldoRestante == null) return 'Não confirmado';
         return faseData?.concluido ? 'Quitado' : 'Pendente';
       }
 
@@ -2859,7 +2860,8 @@
         if (faseData?.baixadoParaCredito) {
           return `Baixado: ${formatarMoeda(faseData?.valorBaixadoParaCredito || 0)}`;
         }
-        return `Saldo: ${formatarMoeda(faseData?.saldoRestante || 0)}`;
+        if (faseData?.saldoConfirmado === false || faseData?.saldoRestante == null) return 'Saldo indisponível';
+        return `Saldo: ${formatarMoeda(faseData.saldoRestante)}`;
       }
 
       return '';
@@ -2890,13 +2892,20 @@
 
       const totaisClientes = new Map();
       const clientesComSaldo = new Set();
+      const clientesComSaldoIndisponivel = new Set();
       const ultimoPedidoCliente = new Map();
       pedidos.forEach((pedido, indice) => {
         const chave = chaveCliente(pedido);
         if (!coresClientes.has(chave)) return;
-        totaisClientes.set(chave, (totaisClientes.get(chave) || 0) + Math.round(Number(pedido.fases?.PAGAMENTO_QUITADO?.saldoRestante ?? pedido.resumoPedido?.saldoRestante ?? 0) * 100));
-        const saldo = pedido.fases?.PAGAMENTO_QUITADO?.saldoRestante ?? pedido.resumoPedido?.saldoRestante;
-        if (saldo == null || !Number.isFinite(Number(saldo)) || Math.round(Number(saldo) * 100) > 0) clientesComSaldo.add(chave);
+        const fasePagamento = pedido.fases?.PAGAMENTO_QUITADO;
+        const saldo = fasePagamento?.saldoRestante ?? pedido.resumoPedido?.saldoRestante;
+        if (fasePagamento?.saldoConfirmado === false || pedido.resumoPedido?.saldoConfirmado === false || !Number.isFinite(saldo)) {
+          clientesComSaldoIndisponivel.add(chave);
+          clientesComSaldo.add(chave);
+        } else {
+          totaisClientes.set(chave, (totaisClientes.get(chave) || 0) + Math.round(saldo * 100));
+          if (Math.round(saldo * 100) > 0) clientesComSaldo.add(chave);
+        }
         ultimoPedidoCliente.set(chave, indice);
       });
 
@@ -3080,7 +3089,7 @@
             <tr class="cliente-subtotal">
               <td class="sticky-col"></td>
               ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
-                ? `<td aria-label="Saldo restante dos pedidos do cliente">Saldo restante: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
+                ? `<td aria-label="Saldo restante dos pedidos do cliente">Saldo restante: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(clientesComSaldoIndisponivel.has(chaveCliente(pedido)) ? 'Indisponível' : formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(clientesComSaldoIndisponivel.has(chaveCliente(pedido)) ? 'Indisponível' : formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
                 : '<td></td>').join('')}
             </tr>` : ''}
         `;
@@ -3272,8 +3281,8 @@
           <div class="summary-box">
             <h4 style="margin:0 0 10px 0;">Resumo financeiro</h4>
             <div class="pedido-meta">
-              Total pago: <strong>${escapeHtml(formatarMoeda(resumoPedido.totalPago))}</strong><br>
-              Saldo restante: <strong>${escapeHtml(formatarMoeda(resumoPedido.saldoRestante))}</strong><br>
+              Total pago: <strong>${escapeHtml(Number.isFinite(resumoPedido.totalPago) ? formatarMoeda(resumoPedido.totalPago) : 'Indisponível')}</strong><br>
+              Saldo restante: <strong>${escapeHtml(resumoPedido.saldoConfirmado !== false && Number.isFinite(resumoPedido.saldoRestante) ? formatarMoeda(resumoPedido.saldoRestante) : 'Indisponível')}</strong><br>
               Tipos de itens: <strong>${escapeHtml(resumoPedido.quantidadeTiposItens)}</strong><br>
               Quantidade total de itens: <strong>${escapeHtml(resumoPedido.quantidadeItens)}</strong>
             </div>
