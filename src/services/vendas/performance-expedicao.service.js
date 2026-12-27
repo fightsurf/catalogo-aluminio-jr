@@ -1,5 +1,4 @@
 const legadoBridgeService = require('../legado/legadoBridge.service');
-const clientesCreditosService = require('../legado/clientes-creditos/clientes-creditos.service');
 
 async function carregarPerformanceMensal(filtros = {}) {
   const response = await legadoBridgeService.get('/api/vendas/performance-expedicao', {
@@ -55,26 +54,8 @@ async function listarExpedidosPagamentoPendente() {
     pedidos: []
   };
 
-  const pedidos = Array.isArray(dados.pedidos) ? dados.pedidos : [];
-  if (!pedidos.length) {
-    return dados;
-  }
-
-  // A Baixa para crédito é registrada no PostgreSQL do Render, e não no
-  // Firebird legado. Consultamos todas as chaves de pedido em lote para não
-  // transformar o auto-refresh da tela em consultas individuais por pedido.
-  const chavesBaixadas = await clientesCreditosService.listarChavesPedidosComBaixaParaCredito(pedidos);
-  const pedidosFiltrados = pedidos.filter((pedido) => {
-    const chave = `${Number(pedido?.empresa ?? -1)}:${Number(pedido?.saida)}:${Number(pedido?.pdv ?? 0)}`;
-    return !chavesBaixadas.has(chave);
-  });
-
-  return {
-    ...dados,
-    quantidade_pedidos: pedidosFiltrados.length,
-    total_pendente: Number(pedidosFiltrados.reduce((total, pedido) => total + Number(pedido?.valor || 0), 0).toFixed(2)),
-    pedidos: pedidosFiltrados
-  };
+  // O serviço PostgreSQL valida a baixa antes de filtrar os candidatos.
+  return dados;
 }
 
 module.exports = {

@@ -78,3 +78,12 @@ jobs:
           node --check "$RUNNER_TEMP/pagamentos-ui.js"
           node --check "$RUNNER_TEMP/pagamentos-mobile-ui.js"
           node --test tests/mcp-pagamentos-whatsapp.test.js
+
+      - name: Expedidos pendentes e baixas em revisao
+        run: |
+          node --check src/services/legado/postgres-leitura/performance-expedicao.service.js
+          node --check src/services/vendas/performance-expedicao.service.js
+          node --check tests/expedidos-baixas-revisao.test.js
+          node -e 'const fs=require("fs");const h=fs.readFileSync("views/vendas/expedidos-pendentes.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/expedidos-ui.js",s[1])'
+          node --check "$RUNNER_TEMP/expedidos-ui.js"
+          node --test tests/expedidos-baixas-revisao.test.js
