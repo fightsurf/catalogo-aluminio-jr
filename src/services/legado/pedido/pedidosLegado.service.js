@@ -233,94 +233,60 @@ function normalizarResumoPagamento(item, numeroPedidoOriginal) {
   };
 }
 
-function escolherResumoPagamento(resumos, pedidoBase) {
-  if (!Array.isArray(resumos) || !resumos.length) {
-    return null;
-  }
-
-  const numeroPedido = normalizarNumeroPedido(pedidoBase?.numero);
-  const idMestre = String(pedidoBase?.idMestre ?? '').trim();
-
-  const resumoExatoPorSaida = resumos.find((item) => {
-    const resumo = normalizarResumoPagamento(item, numeroPedido);
-    return idMestre && String(resumo.saida ?? '').trim() === idMestre;
-  });
-
-  if (resumoExatoPorSaida) {
-    return normalizarResumoPagamento(resumoExatoPorSaida, numeroPedido);
-  }
-
-  const resumoExatoPorNumero = resumos.find((item) => {
-    const resumo = normalizarResumoPagamento(item, numeroPedido);
-    return resumo.numero === numeroPedido;
-  });
-
-  if (resumoExatoPorNumero) {
-    return normalizarResumoPagamento(resumoExatoPorNumero, numeroPedido);
-  }
-
-  return normalizarResumoPagamento(resumos[0], numeroPedido);
+function chaveFinanceira(item) {
+  const numero = normalizarNumeroPedido(item?.numero ?? item?.NUMERO);
+  const campos = [item?.empresa ?? item?.EMPRESA, item?.saida ?? item?.SAIDA ?? item?.idMestre,
+    item?.pdv ?? item?.PDV];
+  if (!numero || campos.some(v => v == null || !/^-?\d+$/.test(String(v).trim()) || !Number.isSafeInteger(Number(v)))) return null;
+  return JSON.stringify([numero, ...campos.map(Number)]);
 }
 
-async function buscarResumoPagamentoPorNumero(numeroPedido, pedidoBase) {
-  const numeroNormalizado = normalizarNumeroPedido(numeroPedido);
+function escolherResumoPagamento(resumos, pedidoBase) {
+  const chave = chaveFinanceira(pedidoBase);
+  if (!chave || !Array.isArray(resumos)) return null;
+  const cliente = pedidoBase?.cliente?.favorecido;
+  const exatos = resumos.filter(item => {
+    if (chaveFinanceira(item) !== chave) return false;
+    const clienteResumo = item?.cliente?.favorecido ?? item?.favorecido ?? item?.FAVORECIDO;
+    return clienteResumo == null || cliente == null || String(clienteResumo).trim() === String(cliente).trim();
+  });
+  return exatos.length === 1 ? normalizarResumoPagamento(exatos[0], pedidoBase.numero) : null;
+}
 
-  if (!numeroNormalizado) {
-    return null;
-  }
-
+async function buscarResumosPagamentoPorNumero(numeroPedido) {
   try {
     const response = await legadoBridgeService.get('/api/pagamentos/pedidos/por-numero', {
-      numero: numeroNormalizado
+      numero: numeroPedido
     });
-
-    const dados = Array.isArray(response?.dados) ? response.dados : [];
-    return escolherResumoPagamento(dados, pedidoBase);
+    return Array.isArray(response?.dados) ? response.dados : [];
   } catch (error) {
-    return null;
+    return [];
   }
 }
 
 async function enriquecerPedidosComPagamentos(pedidos, resumoFinanceiro = null) {
-  const mapaResumoPorNumero = new Map();
+  const consultasPorNumero = new Map();
   const pedidosNormalizados = Array.isArray(pedidos) ? pedidos : [];
 
-  await Promise.all(
-    pedidosNormalizados.map(async (pedido) => {
-      const numeroPedido = normalizarNumeroPedido(pedido?.numero);
-
-      if (!numeroPedido || mapaResumoPorNumero.has(numeroPedido)) {
-        return;
+  return Promise.all(pedidosNormalizados.map(async pedido => {
+    const numero = normalizarNumeroPedido(pedido?.numero);
+    // Reutilize apenas a resposta da consulta, nunca o resumo selecionado de outro pedido.
+    let resumo = pedidosNormalizados.length === 1
+      ? escolherResumoPagamento([resumoFinanceiro], pedido) : null;
+    if (!resumo && numero && chaveFinanceira(pedido)) {
+      if (!consultasPorNumero.has(numero)) {
+        consultasPorNumero.set(numero, buscarResumosPagamentoPorNumero(numero));
       }
-
-      // A referência originou-se da mesma consulta do cabeçalho. Confirme
-      // a identidade antes de reutilizar; qualquer caso não elegível usa o
-      // fluxo financeiro original.
-      const reutilizar = pedidosNormalizados.length === 1 && resumoFinanceiro &&
-        resumoFinanceiro.numero === numeroPedido && String(resumoFinanceiro.saida) === String(pedido.idMestre) &&
-        resumoFinanceiro.empresa === pedido.empresa && resumoFinanceiro.pdv === pedido.pdv;
-      const resumo = reutilizar ? normalizarResumoPagamento(resumoFinanceiro, numeroPedido)
-        : await buscarResumoPagamentoPorNumero(numeroPedido, pedido);
-      mapaResumoPorNumero.set(numeroPedido, resumo);
-    })
-  );
-
-  return pedidosNormalizados.map((pedido) => {
-    const numeroPedido = normalizarNumeroPedido(pedido?.numero);
-    const resumo = mapaResumoPorNumero.get(numeroPedido);
-
+      resumo = escolherResumoPagamento(await consultasPorNumero.get(numero), pedido);
+    }
     return {
       ...pedido,
       totalPago: numeroSeguro(resumo?.totalPago, 0),
-      saldoRestante: numeroSeguro(
-        resumo?.saldoRestante,
-        Math.max(numeroSeguro(pedido?.total, 0) - numeroSeguro(resumo?.totalPago, 0), 0)
-      ),
-      empresa: resumo?.empresa ?? pedido?.empresa ?? -1,
-      saida: resumo?.saida ?? pedido?.saida ?? pedido?.idMestre ?? null,
-      pdv: resumo?.pdv ?? pedido?.pdv ?? 0
+      saldoRestante: numeroSeguro(resumo?.saldoRestante,
+        Math.max(numeroSeguro(pedido?.total, 0) - numeroSeguro(resumo?.totalPago, 0), 0)),
+      resumoFinanceiroDisponivel: resumo !== null
     };
-  });
+  }));
 }
 
 async function pesquisarPedidos(filtros = {}) {
