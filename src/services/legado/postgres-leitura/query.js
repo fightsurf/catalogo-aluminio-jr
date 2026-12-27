@@ -139,13 +139,17 @@ function favorecidosProjection(edits = {}) {
   const base = `SELECT ${fields.join(', ')} FROM ${origem} o
     FULL JOIN ${clientes} c ON c.favorecido_firebird = o.favorecido${escopo ? ` WHERE COALESCE(c.id,o.favorecido) IN (${ids})` : ''}`;
   const refs = escopo ? 'refs_favorecidos_pedido AS MATERIALIZED (SELECT favorecido AS id FROM saidas UNION SELECT vendedor FROM saidas), ' : '';
-  if (!edits.vendedores) return `${refs}favorecidos AS ${escopo ? '' : 'NOT '}MATERIALIZED (${base})`;
+  // A união de cadastros deve ser calculada uma vez por consulta. Ao permitir
+  // inlining, estimativas baixas do filtro de pedidos faziam o Nested Loop
+  // reconstruir o FULL JOIN de todos os favorecidos para cada pedido.
+  // Os filtros de escopo acima continuam limitando a leitura individual.
+  if (!edits.vendedores) return `${refs}favorecidos AS MATERIALIZED (${base})`;
   const columns = ['favorecido', ...TEXT_FIELDS.map(n=>n.toLowerCase()), ...Object.keys(NUMBER_FIELDS).map(n=>n.toLowerCase())];
   const native = {favorecido:'v.id',nome:'v.nome',codigo:'v.codigo',comissao:'v.comissao',desativado:"CASE WHEN v.ativo THEN 'N' ELSE 'S' END",isvendedor:"'S'"};
   const projection = columns.map(n=>`${native[n] || 'b.'+n} AS ${n}`).join(', ');
   const baseRef = escopo ? 'base_favorecidos_pedido' : `(${base})`;
   const materializacao = escopo ? `base_favorecidos_pedido AS MATERIALIZED (${base}), ` : '';
-  return `${refs}${materializacao}favorecidos AS ${escopo ? '' : 'NOT '}MATERIALIZED (SELECT ${columns.map(n=>'b.'+n).join(', ')} FROM ${baseRef} b WHERE NOT EXISTS (SELECT 1 FROM public.vendedores v WHERE v.id=b.favorecido)
+  return `${refs}${materializacao}favorecidos AS MATERIALIZED (SELECT ${columns.map(n=>'b.'+n).join(', ')} FROM ${baseRef} b WHERE NOT EXISTS (SELECT 1 FROM public.vendedores v WHERE v.id=b.favorecido)
     UNION ALL SELECT ${projection} FROM public.vendedores v LEFT JOIN ${baseRef} b ON b.favorecido=v.id${escopo ? ` WHERE v.id IN (${ids})` : ''})`;
 }
 
