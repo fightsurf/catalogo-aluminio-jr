@@ -135,24 +135,6 @@ function formatarDataImagem(valor) {
   return data.toLocaleDateString('pt-BR');
 }
 
-function validarPedidosResumo(pedidos) {
-  if (!Array.isArray(pedidos) || pedidos.length === 0) {
-    throw new Error('Selecione pelo menos um pedido para enviar o resumo.');
-  }
-
-  if (pedidos.length > 150) {
-    throw new Error('O resumo aceita no máximo 150 pedidos por imagem.');
-  }
-
-  return pedidos.map((pedido) => ({
-    numero: textoSeguro(pedido?.numero) || '-',
-    data: pedido?.data || null,
-    total: numeroSeguro(pedido?.total),
-    totalPago: numeroSeguro(pedido?.totalPago),
-    saldoRestante: numeroSeguro(pedido?.saldoRestante)
-  }));
-}
-
 function montarSvgResumo({ clienteNome, pedidos }) {
   const largura = 1200;
   const margem = 56;
@@ -236,10 +218,10 @@ function montarSvgResumo({ clienteNome, pedidos }) {
   </svg>`;
 }
 
-async function enviarResumoImagemWhatsapp(payload = {}) {
+async function enviarResumoImagemWhatsapp(payload = {}, favorecido) {
   const telefone = zapiService.normalizarTelefone(payload.telefone);
   const clienteNome = textoSeguro(payload.clienteNome) || 'Cliente';
-  const pedidos = validarPedidosResumo(payload.pedidos);
+  const pedidos = await require('./resumo-imagem-financeiro.service').conferir(favorecido, payload.pedidos);
 
   if (!telefone) {
     throw new Error('Telefone do cliente não encontrado.');
