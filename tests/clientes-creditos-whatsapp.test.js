@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
 
 function criarCenario() {
   const estado = {
@@ -109,11 +110,31 @@ test('saldo negativo apresenta crédito, não dívida negativa', () => {
   assert.match(mensagem, /Crédito do cliente: \*R\$ 10,00\*$/);
 });
 
-test('HTML apresenta botão ao lado de registrar dívida e modal de confirmação', () => {
+test('HTML mantém dívida e WhatsApp na área de ações e confirmação no modal', t => {
   const html = fs.readFileSync(path.resolve(__dirname, '../views/legado/clientes-creditos/clientes-creditos-extrato.html'), 'utf8');
-  assert.match(html, /id="btnRegistrarDivida"[^>]+>Registrar dívida<\/button>\s*<button id="btnWhatsappExtrato" class="btn-whatsapp"/);
-  assert.match(html, /id="modalWhatsappExtrato"/);
-  assert.match(html, /id="btnConfirmarWhatsappExtrato"/);
+  const dom = new JSDOM(html);
+  t.after(() => dom.window.close());
+  const document = dom.window.document;
+  const acoes = document.querySelector('#formPagamento .actions');
+  assert.ok(acoes, 'o formulário deve manter a área de ações');
+  const divida = acoes.querySelector('button#btnRegistrarDivida');
+  const whatsapp = acoes.querySelector('button#btnWhatsappExtrato');
+  assert.ok(divida, 'Registrar dívida deve permanecer na área de ações');
+  assert.ok(whatsapp, 'WhatsApp deve permanecer na mesma área de ações');
+  assert.equal(divida.type, 'button');
+  assert.equal(divida.textContent.trim(), 'Registrar dívida');
+  assert.equal(whatsapp.type, 'button', 'abrir a prévia não deve submeter o pagamento');
+  assert.ok(whatsapp.classList.contains('btn-whatsapp'));
+  assert.equal(whatsapp.textContent.trim(), 'WhatsApp');
+  const modal = document.querySelector('#modalWhatsappExtrato[role="dialog"][aria-modal="true"]');
+  assert.ok(modal, 'a confirmação deve ocorrer no diálogo de WhatsApp');
+  assert.ok(modal.querySelector('#whatsappDestino'), 'o diálogo deve mostrar o destinatário');
+  assert.ok(modal.querySelector('#whatsappMensagem'), 'o diálogo deve mostrar a prévia da mensagem');
+  const confirmar = modal.querySelector('.modal-actions button#btnConfirmarWhatsappExtrato');
+  assert.ok(confirmar, 'a ação de confirmar deve pertencer ao modal');
+  assert.equal(confirmar.type, 'button');
+  assert.equal(confirmar.textContent.trim(), 'Confirmar e enviar');
+  assert.ok(modal.querySelector('.modal-actions button#btnCancelarWhatsappExtrato'));
   const script = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(script);
   assert.doesNotThrow(() => new vm.Script(script[1]));
