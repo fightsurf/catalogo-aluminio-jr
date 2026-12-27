@@ -147,12 +147,16 @@ async function createFixture({ tables: extraTables = [] } = {}) {
     }
   };
   const executor = createExecutor({ pool, metadataTTL: 0 });
-  function loadService(name) {
+  function loadService(name, dependencies = {}) {
     const filename = path.join(__dirname, '../../src/services/legado/postgres-leitura', name + '.service.js');
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
       module, exports: module.exports, Date: FixedDate, Intl, console, setTimeout, clearTimeout, process: { env: process.env },
-      require(id) { assert.equal(id, './query', 'Only the PostgreSQL executor is available in this fixture'); return executor; }
+      require(id) {
+        if (Object.hasOwn(dependencies, id)) return dependencies[id];
+        assert.equal(id, './query', 'Only explicitly injected dependencies and the PostgreSQL executor are available in this fixture');
+        return executor;
+      }
     }, { filename });
     return module.exports;
   }

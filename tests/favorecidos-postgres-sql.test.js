@@ -159,11 +159,32 @@ test('FAVORECIDOS read services execute against a real PostgreSQL engine', async
     assert.equal((await expedition.listarPedidosDoDia({ data: today })).data, today);
     assert.ok((await expedition.carregarPerformanceMensal({ mes, ano })).atual);
     for (const periodo of ['semana_corrente', 'semana_passada']) assert.ok(await expedition.listarPedidosSemExpedicaoSemanas({ periodo }));
-    const pending = await expedition.listarExpedidosPagamentoPendente();
+    // Os saldos agora exigem o mapa e a auditoria operacionais. A venda
+    // sintética de outro cliente deve permanecer em revisão, sem quitação.
+    await fixture.pg.exec(`
+      CREATE SCHEMA erp_operacional;
+      CREATE TABLE erp_operacional.pedidos_v2(numero_pedido int,numero text,data date,favorecido int,situacao text,tipopadrao int,total numeric,saida_compat int);
+      CREATE TABLE erp_operacional.mapa_numero_pedido(empresa_origem int,saida_origem int,pdv_origem int,numero_pedido int,numero_original text);
+      CREATE TABLE erp_operacional.pagamentos_v2(codigo int,numero_pedido int,cliente_id int,valor numeric,classificacao text);
+      CREATE TABLE erp_operacional.auditoria_vinculos_financeiros_v2(codigo int,revisao_cliente text);
+      INSERT INTO erp_operacional.pedidos_v2 VALUES(10,'0010',CURRENT_DATE,101,'N',1,100,NULL),(13,'0013',CURRENT_DATE,103,'N',1,10,NULL);
+      INSERT INTO erp_operacional.mapa_numero_pedido VALUES(-1,10,0,10,'0010'),(-1,13,0,13,'0013');
+      INSERT INTO erp_operacional.pagamentos_v2 VALUES(900,10,101,40,'direto'),(901,10,101,10,'via_venda'),(902,10,102,80,'via_venda');
+      INSERT INTO erp_operacional.auditoria_vinculos_financeiros_v2 VALUES(901,'cliente_coincidente'),(902,'cliente_distinto_revisar');
+    `);
+    const financeiro = require('../src/services/legado/postgres-leitura/pedidos-cliente-financeiro-v2.service');
+    const expeditionV2 = fixture.loadService('performance-expedicao', {
+      './pedidos-cliente-financeiro-v2.service': {conferir: lista => financeiro.conferir(lista,fixture.pg)},
+      '../clientes-creditos/clientes-creditos.service': {aplicarBaixasEmPedidos:async lista => lista}
+    });
+    const pending = await expeditionV2.listarExpedidosPagamentoPendente();
     const order = pending.pedidos.find(item => item.saida === 10);
     assert.ok(order);
-    assert.equal(order.total_pago, 50);
-    assert.equal(order.valor, 50);
+    assert.equal(order.total_pago, null);
+    assert.equal(order.valor, null);
+    assert.equal(order.em_revisao, true);
+    assert.equal(pending.pedidos.find(item => item.saida === 13).valor, 10);
+    assert.equal(pending.total_pendente, null);
   });
 
   await sqlTest('incomplete related copy fails closed and the next complete query recovers', async () => {
