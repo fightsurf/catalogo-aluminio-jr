@@ -70,7 +70,7 @@ test('o texto compartilhado respeita o botão preto, inclusive baixa para crédi
   assert.match(texto, /24\/11\/2026: \*R\$ 30,00\*/);
   assert.match(texto, /Restante a pagar: \*R\$ 70,00\*/);
   const baixa = mensagem.montarMensagem({ ...detalhe, resumo: {
-    ...detalhe.resumo, baixadoParaCredito: true, valorBaixadoParaCredito: 70
+    ...detalhe.resumo, saldoRestante: 0, baixadoParaCredito: true, valorBaixadoParaCredito: 70
   } }).replace(/\u00a0/g, ' ');
   assert.match(baixa, /Baixa para crédito/);
   assert.match(baixa, /Saldo do pedido: \*R\$ 0,00\*/);
@@ -149,4 +149,26 @@ test('falha incerta interrompe a sequência sem repetição automática', async 
   assert.equal(resultado.aceitos, 0);
   assert.equal(a.chamadas.enviados.length, 1);
   assert.equal(resultado.resultados[0].status, 'resultado_incerto');
+});
+
+test('texto e MCP rejeitam resumo indisponível, baixa em revisão e valor inválido sem enviar', async () => {
+  const detalhe = { pedido: { numero: '123', cliente: { nome: 'Cliente teste' } },
+    resumo: { totalVenda: 100, totalPago: 30, saldoRestante: 70 }, pagamentos: [{ valor: 30 }] };
+  for (const saldoRestante of [null, undefined, '', false, true, [], {}, NaN, Infinity]) {
+    assert.equal(mensagem.montarMensagem({ ...detalhe, resumo: { ...detalhe.resumo, saldoRestante } }), '');
+  }
+  for (const flags of [{ saldoConfirmado: false }, { resumoFinanceiroDisponivel: false }, { baixaCreditoEmRevisao: true }]) {
+    assert.equal(mensagem.montarMensagem({ ...detalhe, resumo: { ...detalhe.resumo, ...flags } }), '');
+    const a = carregar();
+    Object.assign(a.detalhesPorSaida.get(13).resumo, flags);
+    await assert.rejects(a.prepararEnvio({ favorecido: 91 }));
+    assert.deepEqual(a.chamadas.enviados, []);
+  }
+  assert.equal(mensagem.montarMensagem({ ...detalhe, pagamentos: [{ valor: null }] }), '');
+  assert.equal(mensagem.montarMensagem({ ...detalhe, resumo: { ...detalhe.resumo, baixadoParaCredito: true, valorBaixadoParaCredito: 70 } }), '');
+  const a = carregar();
+  const previa = await a.prepararEnvio({ favorecido: 91 });
+  a.detalhesPorSaida.get(13).resumo.saldoRestante = null;
+  await assert.rejects(a.executarEnvio(previa.payload, { registrarProgresso: a.registrarProgresso }));
+  assert.deepEqual(a.chamadas.enviados, []);
 });
