@@ -46,6 +46,8 @@ function lerPedido(pedido, pedidoId, clienteId) {
     prefixo + 'está cancelado.');
   exigir(!pedido.valorEmbutido && !pedido.avisoValorEmbutido,
     prefixo + 'já possui valor embutido ou salvamento pendente. Confira na edição individual antes de continuar.');
+  exigir(pedido.origemPostgresV2 === true && typeof pedido.versao === 'string' && pedido.versao.trim(),
+    prefixo + 'não possui uma versão de edição PostgreSQL disponível. Reabra o pedido antes de continuar.');
   exigir(Array.isArray(pedido.itens) && pedido.itens.length, prefixo + 'sem itens.');
   const itens = pedido.itens.map(i => {
     const quantidade = Number(i.quantidade), preco = Number(i.preco);
@@ -53,13 +55,16 @@ function lerPedido(pedido, pedidoId, clienteId) {
     exigir(Number.isFinite(preco) && preco >= 0 && Math.abs(preco*100 - Math.round(preco*100)) < 0.000001,
       prefixo + 'os preços devem ter até duas casas decimais.');
     return { item:id(i.item, 'Item'), descricao:String(i.descricao || ''), quantidade, preco,
-      saidaItem:i.saidaItem ?? null, sequencia:i.sequencia ?? null };
+      saidaItem:id(i.saidaItem, 'Identificador do item'), sequencia:i.sequencia ?? null };
   });
+  exigir(new Set(itens.map(i => i.saidaItem)).size === itens.length,
+    prefixo + 'possui identificadores de itens repetidos.');
   const total = itens.reduce((s,i) => s + centavos(i.preco)*i.quantidade, 0);
   exigir(Number.isSafeInteger(total) && total === centavos(pedido.total),
     prefixo + 'o total não corresponde à soma dos itens. Confira o pedido na edição individual.');
   return { id:pedidoId, numero:String(pedido.numero ?? pedidoId), data:dataVenda(pedido.data),
-    vendedor:id(pedido.vendedor?.favorecido, 'Vendedor'), obs:String(pedido.obs || ''), itens, total };
+    vendedor:id(pedido.vendedor?.favorecido, 'Vendedor'), obs:String(pedido.obs || ''),
+    versao:pedido.versao, itens, total };
 }
 
 // Cada pedido conserva seu próprio valor nominal e seu próprio histórico de retirada.
@@ -100,8 +105,8 @@ async function preparar(cliente, selecao, produtoId) {
     const valorEmbutido = rateio.serializar(itens, {
       produto:{id:produto.id,itemLegado:Number(produto.item_legado)||null,nome:produto.nome}, valor:quotas[i]/100
     });
-    const payload = {data:p.data,vendedor:p.vendedor,obs:p.obs,
-      itens:itens.map(({item,descricao,quantidade,preco}) => ({item,descricao,quantidade,preco})),valorEmbutido};
+    const payload = {versao:p.versao,data:p.data,vendedor:p.vendedor,obs:p.obs,
+      itens:itens.map(({saidaItem,item,descricao,quantidade,preco}) => ({saidaItem,item,descricao,quantidade,preco})),valorEmbutido};
     historico.normalizarValorEmbutido(valorEmbutido,payload.itens);
     const acrescimo = centavos(resumo.acrescimoUnitario)*quantidades[i];
     exigir(Number.isSafeInteger(p.total+acrescimo), 'Total do pedido acima do limite seguro.');

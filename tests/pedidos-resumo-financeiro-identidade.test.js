@@ -106,3 +106,81 @@ test('progresso: saldo numérico, excedente, baixa e marcação manual mantêm s
   assert.equal(manual.automaticoQuitado, false);
   assert.equal(manual.saldoConfirmado, false);
 });
+
+
+// A leitura de baixas não pode transformar divergências históricas em quitação.
+const creditoSource = fs.readFileSync(path.join(__dirname, '../src/services/legado/clientes-creditos/clientes-creditos.service.js'), 'utf8');
+const creditoMod = { exports: {} };
+vm.runInNewContext(creditoSource, { module: creditoMod, require: () => ({ query: () => { throw Error('teste não acessa banco'); } }), process: { env: {} } });
+const credito = creditoMod.exports;
+const pedidoBaixa = { empresa: -1, saida: 19485, pdv: 0, favorecido: 103068, cliente: { favorecido: 103068 }, saldoRestante: 33.44 };
+const baixaBase = { id: 129, origem_empresa: -1, origem_saida: 19485, origem_pdv: 0, favorecido: 103068, valor_debito: 33.44, valor_credito: 0 };
+test('baixa: cliente e chave exatos com saldo integral permitem quitação por transferência', async () => {
+  const detalhes = credito._aplicarBaixaNoResumo({ pedido: pedidoBaixa, resumo: { saldoRestante: 33.44 } }, baixaBase);
+  assert.equal(detalhes.resumo.saldoRestante, 0);
+  assert.equal(detalhes.resumo.saldoRestanteReal, 33.44);
+  assert.equal(detalhes.resumo.baixadoParaCredito, true);
+  assert.equal(detalhes.resumo.saldoConfirmado, true);
+  credito.buscarBaixasPedidos = async () => new Map([['-1|19485|0', baixaBase]]);
+  const [p] = await credito.aplicarBaixasEmPedidos([pedidoBaixa]);
+  assert.equal(p.saldoRestante, 0);
+  assert.equal(p.baixaCreditoEmRevisao, false);
+  assert.equal(pedidoBaixa.saldoRestante, 33.44);
+});
+test('baixa: divergência de identidade, excesso, pagamento integral e saldo ausente ficam em revisão', async () => {
+  const casos = [
+    [pedidoBaixa, {...baixaBase, favorecido:100004}, 'CLIENTE_DIVERGENTE'],
+    [pedidoBaixa, {...baixaBase, origem_pdv:1}, 'IDENTIDADE_PEDIDO_DIVERGENTE'],
+    [{...pedidoBaixa, empresa:null}, baixaBase, 'IDENTIDADE_PEDIDO_DIVERGENTE'],
+    [{...pedidoBaixa, favorecido:null, cliente:{}}, baixaBase, 'CLIENTE_DIVERGENTE'],
+    [pedidoBaixa, {...baixaBase, valor_debito:334.40}, 'VALOR_BAIXA_DIVERGENTE'],
+    [pedidoBaixa, {...baixaBase, valor_debito:10}, 'VALOR_BAIXA_DIVERGENTE'],
+    [{...pedidoBaixa, saldoRestante:0}, baixaBase, 'VALOR_BAIXA_DIVERGENTE'],
+    [{...pedidoBaixa, saldoRestante:null}, baixaBase, 'SALDO_NAO_CONFIRMADO'],
+    [{...pedidoBaixa, saldoRestante:''}, baixaBase, 'SALDO_NAO_CONFIRMADO'],
+    [{...pedidoBaixa, saldoRestante:false}, baixaBase, 'SALDO_NAO_CONFIRMADO'],
+    [{...pedidoBaixa, saldoRestante:Infinity}, baixaBase, 'SALDO_NAO_CONFIRMADO'],
+    [{...pedidoBaixa, saldoConfirmado:false}, baixaBase, 'SALDO_NAO_CONFIRMADO']
+  ];
+  for (const [pedido, baixa, motivo] of casos) {
+    const d = credito._aplicarBaixaNoResumo({ pedido, resumo: { saldoRestante:pedido.saldoRestante, saldoConfirmado:pedido.saldoConfirmado } }, baixa);
+    assert.equal(d.resumo.saldoRestante,null);
+    assert.equal(d.resumo.saldoConfirmado,false);
+    assert.equal(d.resumo.baixadoParaCredito,false);
+    assert.equal(d.resumo.baixaCreditoId,baixa.id);
+    assert.equal(d.resumo.motivoRevisaoBaixa,motivo);
+    credito.buscarBaixasPedidos = async () => new Map([[credito._chavePedido(pedido), baixa]]);
+    const [p] = await credito.aplicarBaixasEmPedidos([pedido]);
+    assert.equal(p.saldoRestante,null);
+    assert.equal(p.motivoRevisaoBaixa,motivo);
+    assert.equal(p.baixadoParaCredito,false);
+    const fase = progresso.montarFasesDoPedido({ pedido, detalhePagamento:d }).PAGAMENTO_QUITADO;
+    assert.equal(fase.automaticoQuitado,false);
+  }
+});
+test('baixa: preserva chave histórica negativa e valores decimais válidos', () => {
+  const pedido={...pedidoBaixa, saida:-297, saldoRestante:'33.44'};
+  const baixa={...baixaBase, origem_saida:'-297', valor_debito:'33.44', valor_credito:'0.00'};
+  const d=credito._aplicarBaixaNoResumo({pedido,resumo:pedido},baixa);
+  assert.equal(d.resumo.saldoRestante,0);
+  assert.equal(d.resumo.baixadoParaCredito,true);
+});
+
+
+test('resumo de carradas: só saldo financeiro confirmado conclui automaticamente', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/services/legado/carradas-progresso/carradas-status-resumo.service.js'), 'utf8');
+  const mod = { exports: {} };
+  const calcular = new Function('require', 'module', 'exports', source + '\nreturn calcularPagamentoQuitado;')(() => ({}), mod, mod.exports);
+  for (const saldoRestante of [null, undefined, '', ' ', false, true, [], {}, NaN, Infinity, -Infinity, '0']) {
+    assert.equal(calcular({ resumo: { saldoRestante } }), false);
+  }
+  for (const detalhe of [null, {}, { resumo: {} }, { resumo: { saldoRestante: 0, saldoConfirmado: false } },
+    { resumo: { saldoRestante: 0, resumoFinanceiroDisponivel: false } },
+    { resumoFinanceiroDisponivel: false, resumo: { saldoRestante: 0 } },
+    { resumo: { saldoRestante: 0, baixaCreditoEmRevisao: true } }]) {
+    assert.equal(calcular(detalhe), false);
+  }
+  for (const [saldoRestante, esperado] of [[0, true], [-10, true], [33.44, false]]) {
+    assert.equal(calcular({ resumo: { saldoRestante } }), esperado);
+  }
+});

@@ -337,7 +337,7 @@
           const resposta = await api('/api/legado/pedidos-cliente/' + encodeURIComponent(contexto.favorecido) + '/whatsapp/resumo-imagem', {
             method: 'POST',
             body: JSON.stringify({ telefone, clienteNome: historico.cliente?.nome || contexto.nome || 'Cliente',
-              pedidos: pedidos.map(p => ({ numero: String(p.numero ?? '').trim(), data: p.data, total: Number(p.total || 0), totalPago: Number(p.totalPago || 0), saldoRestante: Number(p.saldoRestante || 0) })) })
+              pedidos: pedidos.map(p => ({ empresa:p.empresa,saida:p.saida,pdv:p.pdv,numero:String(p.numero ?? '').trim(),total:p.total,totalPago:p.totalPago,saldoRestante:p.saldoRestante,saldoConfirmado:p.saldoConfirmado,resumoFinanceiroDisponivel:p.resumoFinanceiroDisponivel,baixaCreditoEmRevisao:p.baixaCreditoEmRevisao })) })
           });
           if (!resposta.sucesso) throw new Error(resposta.detalhe || resposta.mensagem || 'Falha ao enviar imagem.');
         }

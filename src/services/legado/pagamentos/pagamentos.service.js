@@ -220,40 +220,19 @@ async function buscarPedidoComPagamentos({ empresa = -1, saida, pdv = 0 }) {
 }
 
 async function baixarPedidoParaCredito(payload = {}) {
-  if(financeiroV2Ativo()){
-    const r=await require('../../pedidos/pagamentos-v2-escrita.service').baixarCredito(payload);
-    // O recibo foi confirmado; eventuais erros de leitura não podem indicar que nada foi gravado.
-    const detalhe=await clientesCreditosService.aplicarBaixaEmDetalhe(r.detalhe);
-    return indicarFinanceiroV2(await enriquecerVinculosPrestacao({...detalhe,reciboOperacao:r.recibo,reutilizada:r.reutilizada}));
+  // Payload antigo também deve respeitar a liberação da escrita. Não existe
+  // caminho alternativo que grave a baixa sem o saldo conferido sob lock.
+  if (!financeiroV2Ativo()) {
+    throw Object.assign(new Error('A baixa financeira nativa está temporariamente desabilitada.'), {
+      status: 409, statusCode: 409, code: 'PAGAMENTOS_V2_DESABILITADO', pagamentoNaoGravado: true
+    });
   }
-  if(payload.requisicaoId!=null||payload.saldoEsperado!=null)throw Object.assign(new Error('A baixa financeira nativa está temporariamente desabilitada.'),{status:409,statusCode:409,code:'PAGAMENTOS_V2_DESABILITADO',pagamentoNaoGravado:true});
-  const empresa = payload.empresa ?? -1;
-  const saida = payload.saida;
-  const pdv = payload.pdv ?? 0;
-
-  const detalhe = await buscarDetalheLegado({ empresa, saida, pdv });
-
-  if (!detalhe?.pedido) {
-    throw new Error('Pedido não encontrado para baixa para crédito.');
-  }
-
-  const baixaExistente = await clientesCreditosService.buscarBaixaPedido({ empresa, saida, pdv });
-  if (baixaExistente) {
-    return enriquecerVinculosPrestacao(await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe));
-  }
-
-  const saldoRestante = Number(detalhe?.resumo?.saldoRestante || 0);
-  if (!Number.isFinite(saldoRestante) || saldoRestante <= 0.009) {
-    throw new Error('Este pedido não possui saldo devedor para baixa para crédito.');
-  }
-
-  await clientesCreditosService.criarBaixaParaCredito({
-    detalhePedido: detalhe,
-    valor: saldoRestante,
-    observacao: payload.observacao || null
-  });
-
-  return enriquecerVinculosPrestacao(await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe));
+  const resultado = await require('../../pedidos/pagamentos-v2-escrita.service').baixarCredito(payload);
+  // O recibo foi confirmado; eventuais erros de leitura não podem indicar que nada foi gravado.
+  const detalhe = await clientesCreditosService.aplicarBaixaEmDetalhe(resultado.detalhe);
+  return indicarFinanceiroV2(await enriquecerVinculosPrestacao({
+    ...detalhe, reciboOperacao: resultado.recibo, reutilizada: resultado.reutilizada
+  }));
 }
 
 function montarObservacaoDistribuicaoPrestacao(data, aplicacoes = []) {

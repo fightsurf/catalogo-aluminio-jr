@@ -8,6 +8,22 @@ function numeroSeguro(valor) {
   return Number.isFinite(numero) ? numero : 0;
 }
 
+// Valores financeiros ausentes nunca equivalem a zero. O contrato mantém
+// a diferença entre saldo conhecido e uma consulta que exige revisão.
+function valorFinanceiro(valor) {
+  if (typeof valor !== 'number' &&
+      (typeof valor !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(valor.trim()))) return null;
+  const numero = Number(valor);
+  const centavos = Math.round(numero * 100);
+  return Number.isFinite(numero) && Number.isSafeInteger(centavos) ? centavos / 100 : null;
+}
+
+function primeiroCampo(item, campos) {
+  const campo = campos.find(nome => Object.prototype.hasOwnProperty.call(item, nome)
+    && item[nome] !== undefined);
+  return campo === undefined ? undefined : item[campo];
+}
+
 function textoSeguro(valor) {
   if (valor === undefined || valor === null) {
     return '';
@@ -23,12 +39,16 @@ function normalizarPedido(item) {
   const situacao = textoSeguro(item.situacao ?? item.SITUACAO ?? item.statusPedido ?? item.STATUS_PEDIDO).toUpperCase();
   const cancelado = ['C', 'CANCELADO', 'CANCELADA'].includes(situacao) ||
     item.cancelado === true || item.CANCELADO === true;
-  const total = numeroSeguro(item.total ?? item.TOTAL);
-  const totalPago = numeroSeguro(item.totalPago ?? item.total_pago ?? item.TOTAL_PAGO);
-  const saldoInformado = item.saldoRestante ?? item.saldo_restante ?? item.SALDO_RESTANTE;
-  const saldoRestante = saldoInformado === undefined || saldoInformado === null
-    ? Number((total - totalPago).toFixed(2))
-    : numeroSeguro(saldoInformado);
+  const total = valorFinanceiro(primeiroCampo(item, ['total', 'TOTAL']));
+  const totalPago = valorFinanceiro(primeiroCampo(item, ['totalPago', 'total_pago', 'TOTAL_PAGO']));
+  const saldoInformado = valorFinanceiro(primeiroCampo(item, ['saldoRestante', 'saldo_restante', 'SALDO_RESTANTE']));
+  const saldoConfirmado = item.saldoConfirmado !== false && item.resumoFinanceiroDisponivel !== false
+    && item.baixaCreditoEmRevisao !== true && total !== null && totalPago !== null && saldoInformado !== null;
+  const saldoRestante = saldoConfirmado ? saldoInformado : null;
+  const metadadosFinanceiros = Object.fromEntries([
+    'baixaCreditoId', 'baixadoParaCredito', 'baixaCreditoEmRevisao', 'motivoRevisaoBaixa',
+    'valorBaixadoParaCredito', 'saldoRestanteReal', 'statusFinanceiro', 'statusFinanceiroLabel', 'motivoRevisaoFinanceiro'
+  ].filter(campo => Object.prototype.hasOwnProperty.call(item, campo)).map(campo => [campo, item[campo]]));
 
   return {
     idMestre: item.idMestre ?? item.IDMESTRE ?? item.idmestre ?? item.saida ?? item.SAIDA ?? null,
@@ -42,8 +62,11 @@ function normalizarPedido(item) {
     dataExpedicao: campoExpedicao === undefined ? null : item[campoExpedicao],
     dataExpedicaoDisponivel: item.dataExpedicaoDisponivel === false ? false : campoExpedicao !== undefined,
     total,
-    totalPago: Number(totalPago.toFixed(2)),
-    saldoRestante: Number(saldoRestante.toFixed(2)),
+    totalPago,
+    saldoRestante,
+    ...metadadosFinanceiros,
+    saldoConfirmado,
+    resumoFinanceiroDisponivel: saldoConfirmado,
     favorecido: item.favorecido ?? item.FAVORECIDO ?? null,
     clienteNome: textoSeguro(item.clienteNome ?? item.cliente_nome ?? item.CLIENTE_NOME),
     clienteTelefone1: textoSeguro(item.clienteTelefone1 ?? item.cliente_telefone1 ?? item.CLIENTE_TELEFONE1),
@@ -135,24 +158,6 @@ function formatarDataImagem(valor) {
   return data.toLocaleDateString('pt-BR');
 }
 
-function validarPedidosResumo(pedidos) {
-  if (!Array.isArray(pedidos) || pedidos.length === 0) {
-    throw new Error('Selecione pelo menos um pedido para enviar o resumo.');
-  }
-
-  if (pedidos.length > 150) {
-    throw new Error('O resumo aceita no máximo 150 pedidos por imagem.');
-  }
-
-  return pedidos.map((pedido) => ({
-    numero: textoSeguro(pedido?.numero) || '-',
-    data: pedido?.data || null,
-    total: numeroSeguro(pedido?.total),
-    totalPago: numeroSeguro(pedido?.totalPago),
-    saldoRestante: numeroSeguro(pedido?.saldoRestante)
-  }));
-}
-
 function montarSvgResumo({ clienteNome, pedidos }) {
   const largura = 1200;
   const margem = 56;
@@ -236,10 +241,10 @@ function montarSvgResumo({ clienteNome, pedidos }) {
   </svg>`;
 }
 
-async function enviarResumoImagemWhatsapp(payload = {}) {
+async function enviarResumoImagemWhatsapp(payload = {}, favorecido) {
   const telefone = zapiService.normalizarTelefone(payload.telefone);
   const clienteNome = textoSeguro(payload.clienteNome) || 'Cliente';
-  const pedidos = validarPedidosResumo(payload.pedidos);
+  const pedidos = await require('./resumo-imagem-financeiro.service').conferir(favorecido, payload.pedidos);
 
   if (!telefone) {
     throw new Error('Telefone do cliente não encontrado.');

@@ -181,20 +181,39 @@ test('falha PostgreSQL vira 503 sanitizado, sem rede ou fallback', async t => {
   assert.equal(rede, 0);
 });
 
-test('as quatro mutações são bloqueadas com 409 antes de qualquer I/O', async t => {
-  let acessos = 0;
-  const pool = Object.defineProperty({}, 'query', { get() { acessos++; throw new Error('Pool não deve ser acessado.'); } });
-  t.mock.method(globalThis, 'fetch', async () => { acessos++; throw new Error('Rede não deve ser acessada.'); });
+test('as quatro mutações sanitizam falha PostgreSQL e não recorrem à ponte ou ao Firebird', async t => {
+  let acessos = 0, rede = 0, fallback = 0;
+  const falhar = async () => { acessos++; throw new Error('SQL e dados de conexão fictícios que não podem sair no retorno.'); };
+  const pool = { query: falhar, connect: falhar };
+  const dbPath = require.resolve('../db/connection');
+  const cacheAnterior = require.cache[dbPath];
+  require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: pool };
+  t.after(() => { if (cacheAnterior) require.cache[dbPath] = cacheAnterior; else delete require.cache[dbPath]; });
+  t.mock.method(globalThis, 'fetch', async () => { rede++; throw new Error('Rede não deve ser acessada.'); });
+  const ponte = require('../src/services/legado/legadoBridge.service');
+  for (const method of Object.keys(ponte)) {
+    t.mock.method(ponte, method, async () => { fallback++; throw new Error('Fallback não deve ser acessado.'); });
+  }
+  const argumentos = {
+    criarCliente: [{ nome: 'Exemplo fictício' }],
+    atualizarCliente: [1, { nome: 'Exemplo alterado' }],
+    desativarCliente: [1],
+    reativarCliente: [1]
+  };
   for (const service of [criarServico({ pool }), clientesModule]) {
     for (const nome of MUTACOES) {
-      await assert.rejects(service[nome](1, { nome: 'Exemplo fictício' }), error => {
+      await assert.rejects(service[nome](...argumentos[nome]), error => {
         assert.ok(error instanceof ClientesError);
-        assert.equal(error.status, 409);
-        assert.equal(error.code, 'CLIENTES_SOMENTE_LEITURA');
-        assert.equal(error.message, 'Alterações de clientes estão temporariamente indisponíveis durante a migração. A consulta continua disponível.');
+        assert.equal(error.status, 503);
+        assert.equal(error.code, 'CLIENTES_INDISPONIVEIS');
+        assert.equal(error.message, 'Não foi possível consultar os clientes. Tente novamente.');
+        assert.equal(error.cause, undefined);
+        assert.ok(!error.stack.includes('dados de conexão fictícios'));
         return true;
       });
     }
   }
-  assert.equal(acessos, 0);
+  assert.equal(acessos, MUTACOES.length * 2);
+  assert.equal(rede, 0);
+  assert.equal(fallback, 0);
 });

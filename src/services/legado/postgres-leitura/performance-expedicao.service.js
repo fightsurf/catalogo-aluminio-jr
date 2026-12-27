@@ -428,22 +428,30 @@ function dividirEmLotes(itens, tamanho = 500) {
   return lotes;
 }
 
+// Não confundir ausência ou dado financeiro inválido com zero confirmado.
+function valorFinanceiro(valor) {
+  if (typeof valor !== 'number' && (typeof valor !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(valor.trim()))) return null;
+  const n = Number(valor);
+  return Number.isFinite(n) && Number.isSafeInteger(Math.round(n * 100)) ? arredondar(n) : null;
+}
+
 function mapPedidoExpedidoCandidato(row) {
   return {
     empresa: Number(row.empresa ?? row.EMPRESA ?? EMPRESA_PADRAO),
     saida: Number(row.saida ?? row.SAIDA ?? 0),
     pdv: Number(row.pdv ?? row.PDV ?? PDV_PADRAO),
     numero: limparTexto(row.numero ?? row.NUMERO),
+    situacao: limparTexto(row.situacao ?? row.SITUACAO),
     data: formatarDataISO(row.data ?? row.DATA),
-    total: arredondar(row.total ?? row.TOTAL),
+    total: valorFinanceiro(row.total ?? row.TOTAL),
     favorecido: Number(row.favorecido ?? row.FAVORECIDO ?? -9),
     vendedor: Number(row.vendedor ?? row.VENDEDOR ?? -9),
     cliente_nome: limparTexto(row.cliente_nome ?? row.CLIENTE_NOME),
     data_expedicao: formatarDataISO(row.data_expedicao ?? row.DATA_EXPEDICAO),
     data_carrada: null,
     codigo_carrada: null,
-    total_pago: 0,
-    valor: 0
+    total_pago: null,
+    valor: null
   };
 }
 
@@ -462,6 +470,7 @@ async function consultarCandidatosExpedidos(tx, periodo) {
       S.NUMERO,
       S.DATA,
       S.TOTAL,
+      S.SITUACAO,
       S.FAVORECIDO,
       S.VENDEDOR,
       S.CAMPO01 AS DATA_EXPEDICAO,
@@ -531,37 +540,6 @@ async function carregarCarradasEmLote(tx, pedidos) {
   }
 }
 
-async function carregarPagamentosDiretosEmLote(tx, pedidos) {
-  const totais = new Map();
-  if (!pedidos.length) return totais;
-
-  const saidas = [...new Set(pedidos.map((pedido) => Number(pedido.saida)).filter(Number.isFinite))];
-
-  for (const lote of dividirEmLotes(saidas)) {
-    const placeholders = lote.map(() => '?').join(', ');
-    const sql = `
-      SELECT
-        GVP.EMPRESA,
-        GVP.SAIDA,
-        GVP.PDV,
-        SUM(COALESCE(GVP.VALOR::text::double precision, 0)) AS TOTAL_PAGO
-      FROM GEORGE_VENDAS_PGTO GVP
-      WHERE GVP.EMPRESA = ?
-        AND GVP.PDV = ?
-        AND GVP.SAIDA IN (${placeholders})
-      GROUP BY GVP.EMPRESA, GVP.SAIDA, GVP.PDV
-    `;
-
-    const rows = await tx.query(sql, [EMPRESA_PADRAO, PDV_PADRAO, ...lote]);
-    rows.forEach((row) => {
-      const chave = `${Number(row.empresa ?? row.EMPRESA ?? EMPRESA_PADRAO)}|${Number(row.saida ?? row.SAIDA ?? 0)}|${Number(row.pdv ?? row.PDV ?? PDV_PADRAO)}`;
-      totais.set(chave, arredondar(row.total_pago ?? row.TOTAL_PAGO));
-    });
-  }
-
-  return totais;
-}
-
 function mesmoPedidoLegado(pedido, pagamentoLegado) {
   if (limparTexto(pagamentoLegado.numero ?? pagamentoLegado.NUMERO) !== pedido.numero) return false;
 
@@ -573,10 +551,14 @@ function mesmoPedidoLegado(pedido, pagamentoLegado) {
   if (favorecido !== Number(pedido.favorecido ?? -9)) return false;
   if (vendedor !== Number(pedido.vendedor ?? -9)) return false;
 
-  const totalLegado = Number(pagamentoLegado.total ?? pagamentoLegado.TOTAL ?? 0);
-  return Math.abs(totalLegado - Number(pedido.total || 0)) < 0.0001;
+  const bruto = pagamentoLegado.total ?? pagamentoLegado.TOTAL;
+  if (valorFinanceiro(bruto) === null || pedido.total === null) return false;
+  // Manter a tolerância original; não ampliar correspondências históricas.
+  return Math.abs(Number(bruto) - pedido.total) < 0.0001;
 }
 
+// A consulta antiga só detecta pendências que ainda não têm vínculo operacional.
+// Seus valores jamais confirmam o saldo: a soma vem da conferência V2 abaixo.
 async function carregarPagamentosLegadosEmLote(tx, pedidos) {
   const totais = new Map();
   if (!pedidos.length) return totais;
@@ -598,7 +580,9 @@ async function carregarPagamentosLegadosEmLote(tx, pedidos) {
         GV.FAVORECIDO,
         GV.VENDEDOR,
         GV.TOTAL,
-        SUM(COALESCE(GVP.VALOR::text::double precision, 0)) AS TOTAL_PAGO
+        SUM(GVP.VALOR::text::double precision) AS TOTAL_PAGO,
+        COUNT(*) FILTER (WHERE GVP.VALOR IS NULL) AS PAGAMENTOS_SEM_VALOR,
+        COUNT(*) FILTER (WHERE GVP.CLASSIFICACAO_V2 IS DISTINCT FROM 'via_venda') AS VINCULOS_EM_REVISAO
       FROM GEORGE_VENDAS GV
       INNER JOIN GEORGE_VENDAS_PGTO GVP ON GVP.COD_VENDA = GV.CODIGO
       WHERE GV.NUMERO IN (${placeholders})
@@ -611,12 +595,16 @@ async function carregarPagamentosLegadosEmLote(tx, pedidos) {
     rows.forEach((row) => {
       const numero = limparTexto(row.numero ?? row.NUMERO);
       const candidatos = pedidosPorNumero.get(numero) || [];
-      const totalPago = arredondar(row.total_pago ?? row.TOTAL_PAGO);
-
-      candidatos.forEach((pedido) => {
-        if (!mesmoPedidoLegado(pedido, row)) return;
+      const totalPago = Number(row.pagamentos_sem_valor ?? row.PAGAMENTOS_SEM_VALOR ?? 0) > 0 ||
+        Number(row.vinculos_em_revisao ?? row.VINCULOS_EM_REVISAO ?? 0) > 0
+        ? null : valorFinanceiro(row.total_pago ?? row.TOTAL_PAGO);
+      const correspondentes = candidatos.filter(pedido => mesmoPedidoLegado(pedido, row));
+      correspondentes.forEach((pedido) => {
         const chave = chavePedidoSaida(pedido);
-        totais.set(chave, arredondar((totais.get(chave) || 0) + totalPago));
+        const anterior = totais.has(chave) ? totais.get(chave) : 0;
+        // Não atribuir um pagamento legado a mais de uma identidade.
+        totais.set(chave, correspondentes.length !== 1 || anterior === null || totalPago === null
+          ? null : valorFinanceiro(anterior + totalPago));
       });
     });
   }
@@ -638,39 +626,39 @@ async function executarConsultaExpedidosPagamentoPendente() {
         meses: 6
       },
       quantidade_pedidos: 0,
+      quantidade_em_revisao: 0,
       total_pendente: 0,
+      total_pendente_confirmado: 0,
       pedidos: []
     };
   }
 
   await carregarCarradasEmLote(tx, pedidos);
-  const pagamentosDiretos = await carregarPagamentosDiretosEmLote(tx, pedidos);
   const pagamentosLegados = await carregarPagamentosLegadosEmLote(tx, pedidos);
-
-  const pendentes = pedidos
-    .map((pedido) => {
-      const chave = chavePedidoSaida(pedido);
-      const totalPago = arredondar(
-        Number(pagamentosDiretos.get(chave) || 0)
-        + Number(pagamentosLegados.get(chave) || 0)
-      );
-      const saldoRestante = arredondar(Number(pedido.total || 0) - totalPago);
-
-      return {
-        empresa: pedido.empresa,
-        saida: pedido.saida,
-        pdv: pedido.pdv,
-        numero: pedido.numero,
-        cliente_nome: pedido.cliente_nome,
-        valor: saldoRestante,
-        total_pedido: pedido.total,
-        total_pago: totalPago,
-        data_expedicao: pedido.data_expedicao,
-        data_carrada: pedido.data_carrada,
-        codigo_carrada: pedido.codigo_carrada
-      };
-    })
-    .filter((pedido) => Number(pedido.valor || 0) > 0.009)
+  const conferidos = await require('./pedidos-cliente-financeiro-v2.service').conferir(pedidos);
+  const candidatos = conferidos.map(pedido => {
+    const pendente = pagamentosLegados.get(chavePedidoSaida(pedido)) === null;
+    return {
+      ...pedido,
+      ...(pendente ? {
+        totalPago: null, saldoRestante: null, saldoConfirmado: false,
+        resumoFinanceiroDisponivel: false,
+        motivoRevisaoFinanceiro: 'VINCULO_LEGADO_EM_REVISAO'
+      } : {}),
+      total_pedido: pedido.total,
+      total_pago: pendente ? null : pedido.totalPago
+    };
+  });
+  // Conferir todas as baixas ANTES de retirar pedidos pagos da lista.
+  // Inclusive saldo anterior zero com baixa conflitante precisa aparecer em revisão.
+  const avaliados = await require('../clientes-creditos/clientes-creditos.service').aplicarBaixasEmPedidos(candidatos);
+  const pendentes = avaliados.map(pedido => ({
+    ...pedido,
+    valor: pedido.saldoConfirmado === false || pedido.baixaCreditoEmRevisao === true
+      ? null : pedido.saldoRestante,
+    em_revisao: pedido.saldoConfirmado === false || pedido.baixaCreditoEmRevisao === true
+      || pedido.saldoRestante === null
+  })).filter(pedido => pedido.em_revisao || pedido.valor > 0.009)
     .sort((a, b) => {
       // Ordem decrescente: expedições mais recentes no topo.
       const porExpedicao = String(b.data_expedicao || '').localeCompare(String(a.data_expedicao || ''));
@@ -687,7 +675,10 @@ async function executarConsultaExpedidosPagamentoPendente() {
       meses: 6
     },
     quantidade_pedidos: pendentes.length,
-    total_pendente: arredondar(pendentes.reduce((acc, pedido) => acc + Number(pedido.valor || 0), 0)),
+    quantidade_em_revisao: pendentes.filter(pedido => pedido.em_revisao).length,
+    total_pendente: pendentes.some(pedido => pedido.em_revisao)
+      ? null : arredondar(pendentes.reduce((acc, pedido) => acc + pedido.valor, 0)),
+    total_pendente_confirmado: arredondar(pendentes.reduce((acc, pedido) => acc + (pedido.em_revisao ? 0 : pedido.valor), 0)),
     pedidos: pendentes
   };
 }

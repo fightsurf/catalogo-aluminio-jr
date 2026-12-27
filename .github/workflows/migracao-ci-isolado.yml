@@ -32,6 +32,7 @@ jobs:
           node --check src/routes/legado/carradas/carradas.routes.js
           node --check src/controllers/legado/carradas/carradas.controller.js
           node --check src/services/legado/pedido/pedidosLegado.service.js
+          node --check src/services/legado/clientes-creditos/clientes-creditos.service.js
           node --check tests/pedidos-resumo-financeiro-identidade.test.js
           node --test tests/pedidos-resumo-financeiro-identidade.test.js
           node --check src/controllers/legado/pedido/pedidosLegado.controller.js
@@ -67,3 +68,64 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
           node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js tests/mcp-output-schemas.test.js
 
+
+      - name: Financeiro WhatsApp sem envio real
+        run: |
+          node --check public/js/pagamentos-whatsapp-mensagem.js
+          node --check tests/mcp-pagamentos-whatsapp.test.js
+          node --check src/services/integracao/mcpPagamentosWhatsapp.service.js
+          node -e 'const fs=require("fs");for(const n of ["pagamentos","pagamentos-mobile"]){const h=fs.readFileSync("views/legado/pagamentos/"+n+".html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/"+n+"-ui.js",s[1])}'
+          node --check "$RUNNER_TEMP/pagamentos-ui.js"
+          node --check "$RUNNER_TEMP/pagamentos-mobile-ui.js"
+          node --test tests/mcp-pagamentos-whatsapp.test.js
+
+      - name: Expedidos pendentes e baixas em revisao
+        run: |
+          node --check src/services/legado/postgres-leitura/performance-expedicao.service.js
+          node --check src/services/vendas/performance-expedicao.service.js
+          node --check tests/expedidos-baixas-revisao.test.js
+          node -e 'const fs=require("fs");const h=fs.readFileSync("views/vendas/expedidos-pendentes.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/expedidos-ui.js",s[1])'
+          node --check "$RUNNER_TEMP/expedidos-ui.js"
+          NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules" node --test tests/expedidos-baixas-revisao.test.js
+
+      - name: Resumo imagem com PostgreSQL isolado e sem envio
+        run: |
+          node --check src/services/legado/pedidos-cliente/resumo-imagem-financeiro.service.js
+          node --check src/services/legado/pedidos-cliente/pedidos-cliente.service.js
+          node --check src/controllers/legado/pedidos-cliente/pedidos-cliente.controller.js
+          node --check tests/resumo-imagem-financeiro.test.js
+          node -e 'const fs=require("fs");for(const p of ["pedidos-cliente/pedidos-cliente","pagamentos/pagamentos-distribuir"]){const h=fs.readFileSync("views/legado/"+p+".html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/"+p.split("/")[1]+"-ui.js",s[1])}'
+          node --check "$RUNNER_TEMP/pedidos-cliente-ui.js"
+          node --check "$RUNNER_TEMP/pagamentos-distribuir-ui.js"
+          NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules" node --test tests/resumo-imagem-financeiro.test.js
+
+      - name: Cadastros com identidade compartilhada e escrita autenticada
+        run: |
+          node --check src/services/legado/favorecidos-identidade.service.js
+          node --check src/services/legado/clientes/clientes.service.js
+          node --check src/services/legado/vendedores/vendedores.service.js
+          node --check src/middlewares/cadastroEscrita.middleware.js
+          node --check src/routes/legado/clientes/clientes.routes.js
+          node --check src/routes/legado/vendedores/vendedores.routes.js
+          node --check src/controllers/legado/vendedores/vendedores.controller.js
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test --test-concurrency=2 tests/cadastros-postgres-identidade.test.js tests/cadastros-postgres-http.test.js tests/legado-clientes-postgres.test.js
+
+      - name: Fluxos financeiros e retomada das telas
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test --test-concurrency=2 tests/pagamentos-v2-direto.test.js tests/prestacao-v2-integracao.test.js tests/assistente-pedidos-confirmacao-postgres.test.js tests/pedido-requisicao-mobile.test.js tests/pagamentos-v2-ui-requisicao.test.js tests/cheques-v2-movimentos-ui.test.js tests/pedidos-insercao-v2-aviso-mcp.test.js
+
+      - name: Rateio em lote com versao e rollback por pedido
+        run: |
+          node --check src/services/legado/pedidos-cliente/embutir-valor-lote.service.js
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test --test-concurrency=2 tests/embutir-valor-lote-postgres.test.js tests/pedido-valor-embutido*.test.js
+
+      - name: Historico com saldo conferido na identidade operacional
+        run: |
+          node --check src/services/legado/postgres-leitura/pedidos-cliente.service.js
+          node --check src/services/legado/postgres-leitura/pedidos-cliente-financeiro-v2.service.js
+          node --check src/services/legado/pagamentos/pagamentos.service.js
+          export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
+          node --test --test-concurrency=2 tests/pedidos-cliente-financeiro-status.test.js tests/pagamentos-baixa-credito-gate.test.js

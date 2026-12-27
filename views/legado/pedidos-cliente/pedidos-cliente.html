@@ -247,6 +247,11 @@
       color: #047857;
     }
 
+    .saldo-revisao {
+      color: #92400e;
+      font-weight: 700;
+    }
+
     .saldo-zerado {
       color: #374151;
     }
@@ -711,8 +716,35 @@
       return data || descricao || 'Não informada';
     }
 
+    function valorFinanceiro(valor) {
+      if (typeof valor !== 'number' &&
+          (typeof valor !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(valor.trim()))) return null;
+      const numero = Number(valor);
+      const centavos = Math.round(numero * 100);
+      return Number.isFinite(numero) && Number.isSafeInteger(centavos) ? centavos / 100 : null;
+    }
+
+    function financeiroEmRevisao(item) {
+      return item?.saldoConfirmado === false || item?.resumoFinanceiroDisponivel === false
+        || item?.baixaCreditoEmRevisao === true;
+    }
+
+    function valorFinanceiroPedido(pedido, campo) {
+      if (campo !== 'total' && financeiroEmRevisao(pedido)) return null;
+      return valorFinanceiro(pedido?.[campo]);
+    }
+
+    function somarValoresFinanceiros(a, b) {
+      const primeiro = valorFinanceiro(a);
+      const segundo = valorFinanceiro(b);
+      if (primeiro === null || segundo === null) return null;
+      const centavos = Math.round(primeiro * 100) + Math.round(segundo * 100);
+      return Number.isSafeInteger(centavos) ? centavos / 100 : null;
+    }
+
     function formatarMoeda(valor) {
-      const numero = Number(valor || 0);
+      const numero = valorFinanceiro(valor);
+      if (numero === null) return 'Em revisão';
       return numero.toLocaleString('pt-BR', {
         style: 'currency',
         currency: 'BRL'
@@ -754,11 +786,11 @@
         case 'carrada':
           return obterTimestampOrdenacao(pedido?.carradaData);
         case 'total':
-          return Number(pedido?.total || 0);
+          return valorFinanceiroPedido(pedido, 'total');
         case 'totalPago':
-          return Number(pedido?.totalPago || 0);
+          return valorFinanceiroPedido(pedido, 'totalPago');
         case 'saldoRestante':
-          return Number(pedido?.saldoRestante || 0);
+          return valorFinanceiroPedido(pedido, 'saldoRestante');
         case 'vendedor':
           return String(pedido?.VendedorNome || '').trim();
         default:
@@ -917,19 +949,20 @@
     }
 
     function obterResumoDetalhe(detalhe, pedido) {
-      const totalVenda = Number(detalhe?.resumo?.totalVenda ?? pedido?.total ?? 0);
-      const totalPago = Number(detalhe?.resumo?.totalPago ?? pedido?.totalPago ?? 0);
-      const saldoRestante = Number(
-        detalhe?.resumo?.saldoRestante ??
-        pedido?.saldoRestante ??
-        (totalVenda - totalPago)
-      );
-
-      return {
-        totalVenda,
-        totalPago,
-        saldoRestante: Number(saldoRestante.toFixed(2))
-      };
+      const resumo = detalhe?.resumo;
+      const totalVenda = valorFinanceiro(resumo?.totalVenda);
+      const totalPago = valorFinanceiro(resumo?.totalPago);
+      const saldoRestante = valorFinanceiro(resumo?.saldoRestante);
+      if (!resumo || financeiroEmRevisao(resumo) || financeiroEmRevisao(detalhe?.pedido)
+          || financeiroEmRevisao(pedido) || [totalVenda, totalPago, saldoRestante].includes(null)
+          || totalVenda < 0 || totalPago < 0 || !Array.isArray(detalhe?.pagamentos)
+          || detalhe.pagamentos.some(p => valorFinanceiro(p?.valor) === null)
+          || (resumo.baixadoParaCredito && (resumo.baixadoParaCredito !== true
+            || saldoRestante !== 0 || valorFinanceiro(resumo.valorBaixadoParaCredito) === null
+            || valorFinanceiro(resumo.valorBaixadoParaCredito) <= 0))) {
+        throw new Error('Resumo financeiro em revisão. Atualize o pedido e confira os valores antes de enviar.');
+      }
+      return { totalVenda, totalPago, saldoRestante };
     }
 
     function obterDataPagamentoMensagem(pagamento) {
@@ -938,7 +971,8 @@
     }
 
     function montarLinhaSaldoMensagem(saldoRestante) {
-      const saldo = Number(saldoRestante || 0);
+      const saldo = valorFinanceiro(saldoRestante);
+      if (saldo === null) throw new Error('Saldo financeiro em revisão.');
 
       if (saldo < 0) {
         return `Crédito do cliente: *${formatarMoeda(Math.abs(saldo))}*`;
@@ -1106,11 +1140,11 @@
               telefone,
               clienteNome: clienteAtual?.nome || nomeClienteFallback || 'Cliente',
               pedidos: selecionados.map((pedido) => ({
+                empresa: pedido.empresa, saida: pedido.saida, pdv: pedido.pdv,
                 numero: obterNumeroPedido(pedido),
-                data: pedido.data,
-                total: Number(pedido.total || 0),
-                totalPago: Number(pedido.totalPago || 0),
-                saldoRestante: Number(pedido.saldoRestante || 0)
+                total: pedido.total, totalPago: pedido.totalPago, saldoRestante: pedido.saldoRestante,
+                saldoConfirmado: pedido.saldoConfirmado, resumoFinanceiroDisponivel: pedido.resumoFinanceiroDisponivel,
+                baixaCreditoEmRevisao: pedido.baixaCreditoEmRevisao
               }))
             })
           }
@@ -1172,15 +1206,15 @@
       resumoTotalPedidos.textContent = formatarMoeda(totais.totalPedidos);
       resumoTotalPago.textContent = formatarMoeda(totais.totalPago);
       resumoTotalRestante.textContent = formatarMoeda(totais.saldoRestante);
-      resumoTotalRestante.className = `resumo-card-valor ${totais.saldoRestante < 0 ? 'saldo-credito' : totais.saldoRestante > 0 ? 'saldo-pendente' : 'saldo-zerado'}`;
+      resumoTotalRestante.className = `resumo-card-valor ${classeSaldo(totais)}`;
 
       tabelaResumoSelecionados.innerHTML = selecionados.map((pedido) => `
         <tr>
           <td><strong>${escapeHtml(obterNumeroPedido(pedido))}</strong></td>
           <td>${escapeHtml(formatarData(pedido.data))}</td>
           <td class="total-cell">${escapeHtml(formatarMoeda(pedido.total))}</td>
-          <td class="total-cell">${escapeHtml(formatarMoeda(pedido.totalPago || 0))}</td>
-          <td class="saldo-cell ${classeSaldo(pedido)}">${escapeHtml(formatarMoeda(pedido.saldoRestante || 0))}</td>
+          <td class="total-cell">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'totalPago')))}</td>
+          <td class="saldo-cell ${classeSaldo(pedido)}">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'saldoRestante')))}</td>
         </tr>
       `).join('');
 
@@ -1204,7 +1238,8 @@
     }
 
     function classeSaldo(pedido) {
-      const saldo = Number(pedido?.saldoRestante || 0);
+      const saldo = valorFinanceiroPedido(pedido, 'saldoRestante');
+      if (saldo === null) return 'saldo-revisao';
       if (saldo < 0) return 'saldo-credito';
       if (saldo > 0) return 'saldo-pendente';
       return 'saldo-zerado';
@@ -1213,9 +1248,9 @@
     function calcularTotaisGerais(pedidos) {
       // A consulta exibe o histórico completo, mas cancelamentos não são vendas válidas.
       return pedidos.filter((pedido) => !pedidoCancelado(pedido)).reduce((totais, pedido) => {
-        totais.totalPedidos += Number(pedido.total || 0);
-        totais.totalPago += Number(pedido.totalPago || 0);
-        totais.saldoRestante += Number(pedido.saldoRestante || 0);
+        totais.totalPedidos = somarValoresFinanceiros(totais.totalPedidos, valorFinanceiroPedido(pedido, 'total'));
+        totais.totalPago = somarValoresFinanceiros(totais.totalPago, valorFinanceiroPedido(pedido, 'totalPago'));
+        totais.saldoRestante = somarValoresFinanceiros(totais.saldoRestante, valorFinanceiroPedido(pedido, 'saldoRestante'));
         return totais;
       }, {
         totalPedidos: 0,
@@ -1284,8 +1319,8 @@
           <td>${escapeHtml(formatarData(pedido.dataExpedicao))}</td>
           <td>${escapeHtml(formatarCarrada(pedido))}</td>
           <td class="total-cell">${escapeHtml(formatarMoeda(pedido.total))}</td>
-          <td class="total-cell">${escapeHtml(formatarMoeda(pedido.totalPago || 0))}</td>
-          <td class="saldo-cell ${classeSaldo(pedido)}">${escapeHtml(formatarMoeda(pedido.saldoRestante || 0))}</td>
+          <td class="total-cell">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'totalPago')))}</td>
+          <td class="saldo-cell ${classeSaldo(pedido)}">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'saldoRestante')))}</td>
           <td>${escapeHtml(pedido.VendedorNome || '')}</td>
           <td>
             <div class="acoes-linha">
@@ -1630,14 +1665,15 @@
           if (!codigo || vistos.has(codigo)) throw new Error('Código de pagamento ausente ou duplicado.');
           vistos.add(codigo);
           const data = dataIsoPagSel(p.dataPgto);
-          const valor = Number(p.valor);
-          if (p.valor == null || !Number.isFinite(valor)) throw new Error('Valor de pagamento inválido.');
+          const valor = valorFinanceiro(p.valor);
+          if (valor === null) throw new Error('Valor de pagamento inválido.');
           const id = p.prestacaoVinculada?.prestacao_pagamento_id;
           if (!id) semVinculo = true;
           // Inconsistências de data não devem ser ocultadas.
           const chave = id ? 'prestacao:' + id + ':' + data : 'pagamento:' + codigo;
           const g = grupos.get(chave) || { data, centavos: 0 };
           g.centavos += Math.round(valor * 100);
+          if (!Number.isSafeInteger(g.centavos)) throw new Error('Total de pagamentos fora do limite de conferência.');
           grupos.set(chave, g);
         }
       }
@@ -1662,7 +1698,11 @@
         }
         const { linhas, semVinculo } = agruparPagSel(detalhes);
         const totais = detalhes.map((d,i) => obterResumoDetalhe(d,selecionados[i]));
-        const soma = chave => totais.reduce((a,t) => a + Math.round(t[chave]*100),0)/100;
+        const soma = chave => {
+          const total = totais.reduce((a,t) => somarValoresFinanceiros(a, t[chave]), 0);
+          if (total === null) throw new Error('Total financeiro em revisão.');
+          return total;
+        };
         const somaLinhas = linhas.reduce((a,g) => a+g.centavos,0)/100;
         const divergencia = Math.abs(somaLinhas-soma('totalPago')) > 0.009;
         const mensagem = [

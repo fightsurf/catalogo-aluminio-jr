@@ -133,7 +133,8 @@
     }
 
     function formatarMoeda(valor) {
-      const numero = Number(valor || 0);
+      if (valor === null || valor === undefined || valor === '' || !Number.isFinite(Number(valor))) return 'Em revisão';
+      const numero = Number(valor);
       return numero.toLocaleString('pt-BR', {
         style: 'currency',
         currency: 'BRL',
@@ -221,7 +222,7 @@
           `Período: ${formatarData(periodo.data_inicial)} até ${formatarData(periodo.data_final)}`;
 
         renderizarTabela(dados.pedidos || []);
-        status.textContent = `${Number(dados.quantidade_pedidos || 0)} pedido(s) · atualização automática a cada 30 s · última atualização ${horaAtualizacao()}`;
+        status.textContent = `${Number(dados.quantidade_pedidos || 0)} pedido(s) · ${Number(dados.quantidade_em_revisao || 0)} em revisão · atualização automática a cada 30 s · última atualização ${horaAtualizacao()}`;
       } catch (error) {
         status.classList.add('erro');
         status.textContent = `Erro: ${error.message}`;
