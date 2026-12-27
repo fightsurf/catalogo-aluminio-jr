@@ -582,8 +582,10 @@ function mesmoPedidoLegado(pedido, pagamentoLegado) {
   if (favorecido !== Number(pedido.favorecido ?? -9)) return false;
   if (vendedor !== Number(pedido.vendedor ?? -9)) return false;
 
-  const totalLegado = valorFinanceiro(pagamentoLegado.total ?? pagamentoLegado.TOTAL);
-  return totalLegado !== null && pedido.total !== null && totalLegado === pedido.total;
+  const bruto = pagamentoLegado.total ?? pagamentoLegado.TOTAL;
+  if (valorFinanceiro(bruto) === null || pedido.total === null) return false;
+  // Manter a tolerância original; não ampliar correspondências históricas.
+  return Math.abs(Number(bruto) - pedido.total) < 0.0001;
 }
 
 async function carregarPagamentosLegadosEmLote(tx, pedidos) {
