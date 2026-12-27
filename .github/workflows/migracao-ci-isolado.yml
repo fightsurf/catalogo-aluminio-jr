@@ -32,6 +32,7 @@ jobs:
           node --check src/routes/legado/carradas/carradas.routes.js
           node --check src/controllers/legado/carradas/carradas.controller.js
           node --check src/services/legado/pedido/pedidosLegado.service.js
+          node --check src/services/legado/clientes-creditos/clientes-creditos.service.js
           node --check tests/pedidos-resumo-financeiro-identidade.test.js
           node --test tests/pedidos-resumo-financeiro-identidade.test.js
           node --check src/controllers/legado/pedido/pedidosLegado.controller.js
