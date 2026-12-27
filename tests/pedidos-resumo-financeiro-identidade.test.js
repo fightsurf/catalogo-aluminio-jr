@@ -165,3 +165,22 @@ test('baixa: preserva chave histórica negativa e valores decimais válidos', ()
   assert.equal(d.resumo.saldoRestante,0);
   assert.equal(d.resumo.baixadoParaCredito,true);
 });
+
+
+test('resumo de carradas: só saldo financeiro confirmado conclui automaticamente', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/services/legado/carradas-progresso/carradas-status-resumo.service.js'), 'utf8');
+  const mod = { exports: {} };
+  const calcular = new Function('require', 'module', 'exports', source + '\nreturn calcularPagamentoQuitado;')(() => ({}), mod, mod.exports);
+  for (const saldoRestante of [null, undefined, '', ' ', false, true, [], {}, NaN, Infinity, -Infinity, '0']) {
+    assert.equal(calcular({ resumo: { saldoRestante } }), false);
+  }
+  for (const detalhe of [null, {}, { resumo: {} }, { resumo: { saldoRestante: 0, saldoConfirmado: false } },
+    { resumo: { saldoRestante: 0, resumoFinanceiroDisponivel: false } },
+    { resumoFinanceiroDisponivel: false, resumo: { saldoRestante: 0 } },
+    { resumo: { saldoRestante: 0, baixaCreditoEmRevisao: true } }]) {
+    assert.equal(calcular(detalhe), false);
+  }
+  for (const [saldoRestante, esperado] of [[0, true], [-10, true], [33.44, false]]) {
+    assert.equal(calcular({ resumo: { saldoRestante } }), esperado);
+  }
+});
