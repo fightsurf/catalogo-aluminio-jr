@@ -1,0 +1,62 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const source = fs.readFileSync(process.argv[2] || path.join(__dirname, '../src/services/legado/pedido/pedidosLegado.service.js'), 'utf8');
+const base = { numero: '0001864', empresa: -1, pdv: 0, situacao: 'N' };
+const a = { ...base, idMestre: -297, saida: -297, cliente: { favorecido: 28705 }, total: 179.88 };
+const b = { ...base, idMestre: 1864, saida: 1864, cliente: { favorecido: 28792 }, total: 25.30 };
+const ra = { ...a, totalPago: 0, saldoRestante: 179.88 };
+const rb = { ...b, totalPago: 25.30, saldoRestante: 0 };
+function montar({ pedidos = [a,b], resumos = [ra,rb], rapido, falhar = false } = {}) {
+  let consultas = 0;
+  const bridge = { get: async (rota) => {
+    if (rota === '/api/legado/pedidos') return { data: pedidos, resumoFinanceiro: rapido };
+    assert.equal(rota, '/api/pagamentos/pedidos/por-numero');
+    consultas++;
+    if (falhar) throw new Error('indisponível');
+    return { dados: resumos };
+  } };
+  const mod = { exports: {} };
+  vm.runInNewContext(source, { module: mod, require: id => id === '../legadoBridge.service' ? bridge : {}, process: { env: {} } });
+  return { consultar: () => mod.exports.pesquisarPedidos({ numero: base.numero }), consultas: () => consultas };
+}
+test('número comercial repetido mantém os dois identificadores e saldos independentes', async () => {
+  for (const resumos of [[ra,rb],[rb,ra]]) {
+    const m = montar({ resumos });
+    const [p,q] = await m.consultar();
+    assert.equal(p.saida,-297); assert.equal(p.totalPago,0); assert.equal(p.saldoRestante,179.88);
+    assert.equal(q.saida,1864); assert.equal(q.totalPago,25.30); assert.equal(q.saldoRestante,0);
+    assert.equal(m.consultas(),1);
+  }
+});
+test('não usa outro pedido com mesmo número ou prefixo quando falta o exato', async () => {
+  for (const resumo of [rb, {...ra, numero:'00018640', totalPago:100}]) {
+    const m = montar({ pedidos:[a], resumos:[resumo] });
+    const [p] = await m.consultar();
+    assert.equal(p.saida,-297); assert.equal(p.totalPago,0); assert.equal(p.resumoFinanceiroDisponivel,false);
+  }
+});
+test('empresa, PDV e cliente divergentes não substituem a identidade', async () => {
+  for (const resumo of [{...ra, empresa:2},{...ra,pdv:8},{...ra,cliente:{favorecido:28792}}]) {
+    const [p] = await montar({ pedidos:[a],resumos:[{...resumo,totalPago:100}] }).consultar();
+    assert.equal(p.saida,-297); assert.equal(p.empresa,-1); assert.equal(p.pdv,0);
+    assert.equal(p.totalPago,0); assert.equal(p.resumoFinanceiroDisponivel,false);
+  }
+});
+test('rejeita múltiplos resumos com a mesma identidade', async () => {
+  const [p] = await montar({ pedidos:[a],resumos:[ra,{...ra,totalPago:100}] }).consultar();
+  assert.equal(p.resumoFinanceiroDisponivel,false);
+});
+test('reutiliza resumo interno exato sem repetir consulta', async () => {
+  const m = montar({ pedidos:[b],rapido:{numero:b.numero,empresa:-1,saida:1864,pdv:0,totalPago:25.30,saldoRestante:0} });
+  const [p] = await m.consultar();
+  assert.equal(p.saldoRestante,0); assert.equal(p.resumoFinanceiroDisponivel,true); assert.equal(m.consultas(),0);
+});
+test('resumo interno divergente exige nova consulta; falha sinaliza ausência', async () => {
+  const m = montar({ pedidos:[b],rapido:ra,falhar:true });
+  const [p] = await m.consultar();
+  assert.equal(p.saida,1864); assert.equal(p.resumoFinanceiroDisponivel,false); assert.equal(m.consultas(),1);
+});
