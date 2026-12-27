@@ -68,3 +68,13 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules"
           node --test tests/progresso-etiqueta-logistica.test.js tests/progresso-local-entrega-sem-disparo.test.js tests/mcp-pedido-gestao.test.js tests/mcp-output-schemas.test.js
 
+
+      - name: Financeiro WhatsApp sem envio real
+        run: |
+          node --check public/js/pagamentos-whatsapp-mensagem.js
+          node --check tests/mcp-pagamentos-whatsapp.test.js
+          node --check src/services/integracao/mcpPagamentosWhatsapp.service.js
+          node -e 'const fs=require("fs");for(const n of ["pagamentos","pagamentos-mobile"]){const h=fs.readFileSync("views/legado/pagamentos/"+n+".html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/"+n+"-ui.js",s[1])}'
+          node --check "$RUNNER_TEMP/pagamentos-ui.js"
+          node --check "$RUNNER_TEMP/pagamentos-mobile-ui.js"
+          node --test tests/mcp-pagamentos-whatsapp.test.js
