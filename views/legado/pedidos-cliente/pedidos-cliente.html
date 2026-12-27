@@ -1106,11 +1106,11 @@
               telefone,
               clienteNome: clienteAtual?.nome || nomeClienteFallback || 'Cliente',
               pedidos: selecionados.map((pedido) => ({
+                empresa: pedido.empresa, saida: pedido.saida, pdv: pedido.pdv,
                 numero: obterNumeroPedido(pedido),
-                data: pedido.data,
-                total: Number(pedido.total || 0),
-                totalPago: Number(pedido.totalPago || 0),
-                saldoRestante: Number(pedido.saldoRestante || 0)
+                total: pedido.total, totalPago: pedido.totalPago, saldoRestante: pedido.saldoRestante,
+                saldoConfirmado: pedido.saldoConfirmado, resumoFinanceiroDisponivel: pedido.resumoFinanceiroDisponivel,
+                baixaCreditoEmRevisao: pedido.baixaCreditoEmRevisao
               }))
             })
           }
