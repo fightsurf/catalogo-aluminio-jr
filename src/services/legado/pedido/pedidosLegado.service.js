@@ -565,8 +565,7 @@ async function alterarClientePedido(idMestre, payload = {}) {
   return normalizarPedido(response?.data || {});
 }
 
-// Conferência adicional usada pelo rateio em lote. O bridge continua sendo a
-// única rotina de atualização de pedidos.
+// Conferência adicional para os consumidores antigos de valor embutido.
 function itensIguaisParaRateio(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
   const chaves = itens => itens.map(i => JSON.stringify([
@@ -589,10 +588,45 @@ function edicaoNativaHabilitada(){
   return mutacoesNativasHabilitadas() ||
     (process.env.PEDIDOS_V2_EDICAO_POSTGRES==='1' && process.env.PEDIDOS_V2_PROJECAO==='1');
 }
+function recusarRateioNativo(mensagem) {
+  throw Object.assign(new Error(mensagem), { pedidoNaoGravado:true, status:409 });
+}
+async function conferirRateioNativo(idMestre, payload, esperados) {
+  if (!payload.valorEmbutido || !Array.isArray(esperados) || !esperados.length ||
+      typeof payload.versao !== 'string' || !payload.versao) {
+    recusarRateioNativo('Gere uma nova prévia do valor embutido antes de confirmar.');
+  }
+  const atual = await buscarDetalhePedido(idMestre);
+  if (!atual || atual.origemPostgresV2 !== true || atual.versao !== payload.versao ||
+      atual.valorEmbutido || atual.avisoValorEmbutido) {
+    recusarRateioNativo('O pedido ou o valor embutido mudou. Gere uma nova prévia.');
+  }
+  const identidade = itens => Array.isArray(itens) && itens.length === esperados.length &&
+    itens.every(i => i && typeof i === 'object' && Number.isSafeInteger(Number(i.saidaItem)) && Number(i.saidaItem) > 0) &&
+    new Set(itens.map(i => Number(i.saidaItem))).size === itens.length;
+  const chave = itens => itens.map(i => JSON.stringify([
+    Number(i.saidaItem), Number(i.item), String(i.descricao || '').trim(),
+    Number(i.quantidade), Number(i.preco)
+  ])).join('|');
+  if (!identidade(esperados) || !identidade(atual.itens) || !identidade(payload.itens) ||
+      chave(esperados) !== chave(atual.itens) ||
+      payload.itens.some((i,k) => Number(i.saidaItem) !== Number(esperados[k].saidaItem) ||
+        Number(i.item) !== Number(esperados[k].item) || Number(i.quantidade) !== Number(esperados[k].quantidade))) {
+    recusarRateioNativo('Os itens do pedido mudaram. Gere uma nova prévia.');
+  }
+  // O escritor confere novamente a mesma versão e as dependências sob lock,
+  // e grava itens, cabeçalho e valor embutido numa única transação PostgreSQL.
+}
 async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
+  const rateioEmLote = Object.hasOwn(opcoes, 'itensEsperados');
+  // O lote aguarda a liberação global; a edição individual já liberada
+  // continua independente pela flag PEDIDOS_V2_EDICAO_POSTGRES.
+  if (rateioEmLote && !mutacoesNativasHabilitadas()) {
+    recusarRateioNativo('Rateio em lote no PostgreSQL ainda não habilitado. Nenhum pedido gravado.');
+  }
   if (edicaoNativaHabilitada()) {
     exigirCamposNativos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo','valorEmbutido']);
-    if (opcoes.itensEsperados) throw new Error('Rateio em lote ainda não integrado à edição nativa.');
+    if (rateioEmLote) await conferirRateioNativo(idMestre, payload, opcoes.itensEsperados);
     return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'editar',payload)).detalhe;
   }
   if (payload.versao !== undefined) throw new Error('Edição nativa ainda não habilitada. Nenhum dado gravado.');

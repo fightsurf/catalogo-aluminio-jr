@@ -703,11 +703,16 @@
         return;
       }
       try {
+        const mensagem = montarMensagemWhatsappPagamento();
+        if (!mensagem) {
+          setMensagem('Resumo financeiro não confirmado. Confira os pagamentos antes de enviar.', 'erro');
+          return;
+        }
         setMensagem('Enviando WhatsApp...');
         await request('/api/whatsapp/enviar-pagamento', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ telefone, mensagem: montarMensagemWhatsappPagamento() })
+          body: JSON.stringify({ telefone, mensagem })
         });
         setMensagem('WhatsApp enviado.', 'sucesso');
       } catch (error) {

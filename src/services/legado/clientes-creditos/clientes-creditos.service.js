@@ -226,34 +226,71 @@ class ClientesCreditosService {
     };
   }
 
-  _aplicarBaixaNoResumo(detalhe, baixa) {
-    if (!detalhe || !baixa) {
-      return detalhe;
+  // A baixa é uma transferência do saldo integral para o extrato do mesmo
+  // cliente. A presença de um lançamento, por si só, não confirma quitação.
+  _avaliarBaixaPedido(pedido, resumo, baixa) {
+    const inteiro = valor => {
+      if (typeof valor !== 'number' && (typeof valor !== 'string' || !/^-?\d+$/.test(valor.trim()))) return null;
+      const n = Number(valor);
+      return Number.isSafeInteger(n) ? n : null;
+    };
+    const centavos = valor => {
+      if (typeof valor !== 'number' && (typeof valor !== 'string' || !/^-?\d+(?:\.\d{1,2})?$/.test(valor.trim()))) return null;
+      const n = Number(valor);
+      const c = Math.round(n * 100);
+      return Number.isFinite(n) && Number.isSafeInteger(c) ? c : null;
+    };
+    const chave = [pedido.empresa, pedido.saida, pedido.pdv].map(inteiro);
+    const origem = [baixa.origem_empresa, baixa.origem_saida, baixa.origem_pdv].map(inteiro);
+    const cliente = inteiro(pedido.favorecido ?? pedido.cliente?.favorecido);
+    const clienteSecundario = pedido.cliente?.favorecido;
+    const saldo = centavos(resumo.saldoRestante);
+    const valor = centavos(baixa.valor_debito);
+    const credito = centavos(baixa.valor_credito);
+    let motivo = null;
+    if (chave.some(v => v === null) || origem.some(v => v === null) ||
+        chave[1] === 0 || chave.some((v, i) => v !== origem[i])) {
+      motivo = 'IDENTIDADE_PEDIDO_DIVERGENTE';
+    } else if (cliente === null || cliente <= 0 || cliente !== inteiro(baixa.favorecido) ||
+        (clienteSecundario != null && cliente !== inteiro(clienteSecundario))) {
+      motivo = 'CLIENTE_DIVERGENTE';
+    } else if (resumo.saldoConfirmado === false || resumo.resumoFinanceiroDisponivel === false ||
+        pedido.saldoConfirmado === false || pedido.resumoFinanceiroDisponivel === false ||
+        saldo === null) {
+      motivo = 'SALDO_NAO_CONFIRMADO';
+    } else if (valor === null || valor <= 0 || credito !== 0 || saldo <= 0 || valor !== saldo) {
+      motivo = 'VALOR_BAIXA_DIVERGENTE';
     }
+    const comum = {
+      baixaCreditoId: baixa.id,
+      baixadoParaCredito: !motivo,
+      baixaCreditoEmRevisao: Boolean(motivo),
+      motivoRevisaoBaixa: motivo,
+      valorBaixadoParaCredito: motivo ? null : valor / 100,
+      statusFinanceiro: motivo ? 'REVISAO_PENDENTE' : 'BAIXA_PARA_CREDITO',
+      statusFinanceiroLabel: motivo ? 'Baixa para crédito em revisão' : 'Baixa para crédito'
+    };
+    return {
+      comum,
+      financeiro: {
+        ...comum,
+        saldoRestanteReal: saldo === null ? null : saldo / 100,
+        saldoRestante: motivo ? null : 0,
+        saldoConfirmado: !motivo,
+        resumoFinanceiroDisponivel: !motivo
+      }
+    };
+  }
 
+  _aplicarBaixaNoResumo(detalhe, baixa) {
+    if (!detalhe || !baixa) return detalhe;
+    const pedido = detalhe.pedido || {};
     const resumo = detalhe.resumo || {};
-    const saldoReal = Number(resumo.saldoRestante || 0);
-    const valorBaixado = Number(baixa.valor_debito || 0);
-
+    const avaliacao = this._avaliarBaixaPedido(pedido, resumo, baixa);
     return {
       ...detalhe,
-      pedido: {
-        ...(detalhe.pedido || {}),
-        baixadoParaCredito: true,
-        valorBaixadoParaCredito: valorBaixado,
-        statusFinanceiro: 'BAIXA_PARA_CREDITO',
-        statusFinanceiroLabel: 'Baixa para crédito'
-      },
-      resumo: {
-        ...resumo,
-        saldoRestanteReal: saldoReal,
-        saldoRestante: 0,
-        baixadoParaCredito: true,
-        baixaCreditoId: baixa.id,
-        valorBaixadoParaCredito: valorBaixado,
-        statusFinanceiro: 'BAIXA_PARA_CREDITO',
-        statusFinanceiroLabel: 'Baixa para crédito'
-      }
+      pedido: { ...pedido, ...avaliacao.comum },
+      resumo: { ...resumo, ...avaliacao.financeiro }
     };
   }
 
@@ -417,18 +454,8 @@ class ClientesCreditosService {
       if (!baixa) {
         return pedido;
       }
-      const saldoReal = Number(pedido.saldoRestante || 0);
-      const valorBaixado = Number(baixa.valor_debito || 0);
-      return {
-        ...pedido,
-        saldoRestanteReal: saldoReal,
-        saldoRestante: 0,
-        baixadoParaCredito: true,
-        baixaCreditoId: baixa.id,
-        valorBaixadoParaCredito: valorBaixado,
-        statusFinanceiro: 'BAIXA_PARA_CREDITO',
-        statusFinanceiroLabel: 'Baixa para crédito'
-      };
+      const avaliacao = this._avaliarBaixaPedido(pedido, pedido, baixa);
+      return { ...pedido, ...avaliacao.financeiro };
     });
   }
 

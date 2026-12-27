@@ -1,5 +1,15 @@
 const vendedoresService = require('../../../services/legado/vendedores/vendedores.service');
 
+const VALIDACOES_PUBLICAS = new Set(['Vendedor inválido.', 'Nome obrigatório.', 'Comissão inválida.']);
+function responderErro(res, error, operacao) {
+  if (error?.code === 'VENDEDOR_DADOS_INVALIDOS' && VALIDACOES_PUBLICAS.has(error.message)) {
+    return res.status(400).json({ sucesso: false, erro: error.message });
+  }
+  // O erro do driver pode conter SQL, dados do cadastro e detalhes da conexão.
+  console.error('Falha no serviço de vendedores:', { operacao, codigo: 'VENDEDORES_INDISPONIVEIS' });
+  return res.status(503).json({ sucesso: false, erro: 'Não foi possível acessar os vendedores. Tente novamente.' });
+}
+
 async function listarVendedores(req, res) {
   try {
     const dados = await vendedoresService.listarVendedores(req.query || {});
@@ -10,13 +20,7 @@ async function listarVendedores(req, res) {
       dados
     });
   } catch (error) {
-    console.error('Erro ao consultar vendedores do legado:', error);
-
-    return res.status(error.status || 500).json({
-      sucesso: false,
-      erro: 'Erro ao consultar vendedores do sistema legado.',
-      detalhe: error.message
-    });
+    return responderErro(res, error, 'listar');
   }
 }
 
@@ -36,12 +40,7 @@ async function buscarVendedor(req, res) {
       dado
     });
   } catch (error) {
-    console.error('Erro ao buscar vendedor do legado:', error);
-
-    return res.status(error.status || 400).json({
-      sucesso: false,
-      erro: error.message
-    });
+    return responderErro(res, error, 'buscar');
   }
 }
 
@@ -54,12 +53,7 @@ async function criarVendedor(req, res) {
       dado
     });
   } catch (error) {
-    console.error('Erro ao criar vendedor do legado:', error);
-
-    return res.status(error.status || 400).json({
-      sucesso: false,
-      erro: error.message
-    });
+    return responderErro(res, error, 'criar');
   }
 }
 
@@ -79,12 +73,7 @@ async function atualizarVendedor(req, res) {
       dado
     });
   } catch (error) {
-    console.error('Erro ao atualizar vendedor do legado:', error);
-
-    return res.status(error.status || 400).json({
-      sucesso: false,
-      erro: error.message
-    });
+    return responderErro(res, error, 'atualizar');
   }
 }
 
@@ -105,12 +94,7 @@ async function desativarVendedor(req, res) {
       dado
     });
   } catch (error) {
-    console.error('Erro ao desativar vendedor do legado:', error);
-
-    return res.status(error.status || 400).json({
-      sucesso: false,
-      erro: error.message
-    });
+    return responderErro(res, error, 'desativar');
   }
 }
 

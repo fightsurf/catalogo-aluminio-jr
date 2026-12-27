@@ -1,5 +1,6 @@
 'use strict';
 const pool = require('../../../../db/connection');
+const identidadeFavorecido = require('../favorecidos-identidade.service');
 let ready;
 function preparar() {
   if (!ready) ready = (async () => {
@@ -25,7 +26,8 @@ function preparar() {
 }
 const marker = String.fromCharCode(36);
 const dto = r => r ? {favorecido:r.id,nome:r.nome.trim(),codigo:(r.codigo||'').trim(),comissao:Number(r.comissao),ativo:r.ativo,desativado:r.ativo?'N':'S'} : null;
-function erro(message) { return Object.assign(new Error(message),{status:400}); }
+function erro(message) { return Object.assign(new Error(message),{status:400,code:'VENDEDOR_DADOS_INVALIDOS'}); }
+function indisponivel() { return Object.assign(new Error('Não foi possível acessar os vendedores. Tente novamente.'),{status:503,code:'VENDEDORES_INDISPONIVEIS'}); }
 function id(v) { const n=Number(v); if(!Number.isSafeInteger(n)||n<=0||n>2147483647) throw erro('Vendedor inválido.'); return n; }
 function dados(p) {
   const d={};
@@ -48,14 +50,17 @@ async function listarVendedores(f={}) {
 async function buscarVendedor(v){await preparar();return dto((await pool.query('SELECT * FROM public.vendedores WHERE id = '+marker+'1',[id(v)])).rows[0]);}
 async function criarVendedor(p={}){
   const d=dados(p);if(!d.nome)throw erro('Nome obrigatório.');
-  await preparar();const client=await pool.connect();
+  let client;
   try{
+    await preparar();client=await pool.connect();
     await client.query('BEGIN');
-    await client.query('LOCK TABLE public.clientes, public.vendedores IN SHARE ROW EXCLUSIVE MODE');
-    const n=id((await client.query('SELECT GREATEST(COALESCE((SELECT max(id) FROM public.clientes),0),COALESCE((SELECT max(id) FROM public.vendedores),0),COALESCE((SELECT max(favorecido) FROM erp_legado.favorecidos_origem),0))+1 AS id')).rows[0].id);
+    const n=id(await identidadeFavorecido.reservarId(client));
     const result=await client.query('INSERT INTO public.vendedores(id,nome,codigo,comissao,ativo) VALUES ('+[1,2,3,4,5].map(i=>marker+i).join(',')+') RETURNING *',[n,d.nome,d.codigo??null,d.comissao??0,d.ativo??true]);
     await client.query('COMMIT');return dto(result.rows[0]);
-  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  }catch(e){
+    if(client)await client.query('ROLLBACK').catch(()=>{});
+    throw e?.code==='VENDEDOR_DADOS_INVALIDOS'?e:indisponivel();
+  }finally{if(client)client.release();}
 }
 async function atualizarVendedor(v,p={}){
   const n=id(v),d=dados(p);await preparar();const keys=Object.keys(d);

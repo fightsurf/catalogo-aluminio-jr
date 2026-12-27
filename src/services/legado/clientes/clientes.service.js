@@ -1,5 +1,7 @@
 'use strict';
 
+const identidadeFavorecido = require('../favorecidos-identidade.service');
+
 // A rota e o DTO permanecem compatíveis com os consumidores do cadastro.
 // A única fonte de leitura deste serviço é public.clientes, no PostgreSQL.
 const ERROS = Object.freeze({
@@ -193,22 +195,21 @@ function criarServico({ pool } = {}) {
   async function criarCliente(payload = {}) {
     const d = dados(payload);
     if (!d.nome) throw new ClientesError('CLIENTE_DADOS_INVALIDOS');
-    const executor = pool || require('../../../../db/connection');
-    const client = await executor.connect();
+    let client;
     try {
+      const executor = pool || require('../../../../db/connection');
+      client = await executor.connect();
       await client.query('BEGIN');
-      await client.query('LOCK TABLE public.clientes IN SHARE ROW EXCLUSIVE MODE');
-      const result = await client.query(`SELECT GREATEST(COALESCE((SELECT max(id) FROM public.clientes),0), COALESCE((SELECT max(favorecido) FROM erp_legado.favorecidos_origem),0)) + 1 AS id`);
-      const id = validarId(result.rows[0].id);
+      const id = validarId(await identidadeFavorecido.reservarId(client));
       const row = { id, ...d, ativo: d.ativo ?? true, desativado: d.desativado ?? 'N', tipofavorecido: 1, geografia_status: 'pendente', geografia_motivo: 'cadastro_nativo' };
       const cols = Object.keys(row);
       const saved = await client.query(`INSERT INTO public.clientes AS c (${cols.join(', ')}, datacadastro) VALUES (${cols.map((_,i)=>String.fromCharCode(36)+(i+1)).join(', ')}, CURRENT_DATE) RETURNING ${COLUNAS}`, Object.values(row));
       await client.query('COMMIT');
       return mapearCliente(saved.rows[0]);
     } catch (err) {
-      await client.query('ROLLBACK').catch(()=>{});
+      if (client) await client.query('ROLLBACK').catch(()=>{});
       throw err instanceof ClientesError ? err : new ClientesError('CLIENTES_INDISPONIVEIS');
-    } finally { client.release(); }
+    } finally { if (client) client.release(); }
   }
   async function atualizarCliente(value, payload = {}) {
     const id = validarId(value);

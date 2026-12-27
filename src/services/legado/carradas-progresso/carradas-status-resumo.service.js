@@ -157,8 +157,11 @@ async function buscarCarradaDoLegado(codigoCarrada) {
 }
 
 function calcularPagamentoQuitado(detalhePagamento) {
-  const saldo = Number(detalhePagamento?.resumo?.saldoRestante ?? 0);
-  return saldo <= 0.009;
+  const resumo = detalhePagamento?.resumo;
+  if (resumo?.resumoFinanceiroDisponivel === false || resumo?.saldoConfirmado === false ||
+      detalhePagamento?.resumoFinanceiroDisponivel === false || resumo?.baixaCreditoEmRevisao === true) return false;
+  const saldo = resumo?.saldoRestante;
+  return typeof saldo === 'number' && Number.isFinite(saldo) && saldo <= 0.009;
 }
 
 async function buscarResumoBooleanosConcluidosDosPedidos(pedidos = []) {

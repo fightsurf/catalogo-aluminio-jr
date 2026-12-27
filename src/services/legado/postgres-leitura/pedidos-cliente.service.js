@@ -20,6 +20,16 @@ function numeroSeguro(valor) {
   return Number.isFinite(numero) ? numero : 0;
 }
 
+// Valores financeiros ausentes nunca equivalem a zero. O contrato mantém
+// a diferença entre saldo conhecido e uma consulta que exige revisão.
+function valorFinanceiro(valor) {
+  if (typeof valor !== 'number' &&
+      (typeof valor !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(valor.trim()))) return null;
+  const numero = Number(valor);
+  const centavos = Math.round(numero * 100);
+  return Number.isFinite(numero) && Number.isSafeInteger(centavos) ? centavos / 100 : null;
+}
+
 function textoSeguro(valor) {
   if (valor === undefined || valor === null) {
     return '';
@@ -31,8 +41,10 @@ function textoSeguro(valor) {
 function normalizarPedido(row) {
   const situacao = textoSeguro(row.situacao ?? row.SITUACAO).toUpperCase();
   const cancelado = situacao === 'C' || situacao === 'CANCELADO' || situacao === 'CANCELADA';
-  const total = numeroSeguro(row.total ?? row.TOTAL);
-  const totalPago = numeroSeguro(row.total_pago ?? row.TOTAL_PAGO);
+  const total = valorFinanceiro(row.total === undefined ? row.TOTAL : row.total);
+  const totalPago = valorFinanceiro(row.total_pago === undefined ? row.TOTAL_PAGO : row.total_pago);
+  const saldoRestante = total === null || totalPago === null ? null : valorFinanceiro(total - totalPago);
+  const saldoConfirmado = saldoRestante !== null;
 
   return {
     empresa: row.empresa ?? row.EMPRESA ?? -1,
@@ -43,8 +55,10 @@ function normalizarPedido(row) {
     cancelado,
     data: row.data ?? row.DATA ?? null,
     total,
-    totalPago: Number(totalPago.toFixed(2)),
-    saldoRestante: Number((total - totalPago).toFixed(2)),
+    totalPago,
+    saldoRestante,
+    saldoConfirmado,
+    resumoFinanceiroDisponivel: saldoConfirmado,
     favorecido: row.favorecido ?? row.FAVORECIDO ?? null,
     clienteNome: textoSeguro(row.cliente_nome ?? row.CLIENTE_NOME),
     clienteTelefone1: textoSeguro(row.cliente_telefone1 ?? row.CLIENTE_TELEFONE1),
@@ -57,35 +71,51 @@ function normalizarPedido(row) {
 }
 
 async function listarPedidosPorCliente(favorecido, { incluirCancelados = false } = {}) {
+  const v2 = database.projecaoV2Ativa?.() === true;
   // Mantém o filtro de situação previsto pelo contrato anterior.
   // Somente a tela que informa incluirCancelados=1 recebe pedidos cancelados.
   const filtroSituacao = incluirCancelados
     ? "And s.situacao In ('N', 'C')"
     : "And s.situacao = 'N'";
   const sql = `
-    WITH pedidos_consulta AS MATERIALIZED (
+    WITH pedidos_cliente AS MATERIALIZED (
       SELECT s.EMPRESA, s.SAIDA, s.PDV, s.NUMERO, s.SITUACAO,
-        s.DATA, s.TOTAL, s.FAVORECIDO, s.VENDEDOR
+        s.DATA, s.TOTAL, s.FAVORECIDO, s.VENDEDOR, s.TIPOPADRAO
       FROM SAIDAS s
-      WHERE s.FAVORECIDO = ? AND s.TIPOPADRAO = 1 ${filtroSituacao}
+      WHERE s.FAVORECIDO = ?
+    ), pedidos_consulta AS MATERIALIZED (
+      SELECT s.* FROM pedidos_cliente s
+      WHERE s.TIPOPADRAO = 1 ${filtroSituacao}
     ), pagamentos_diretos AS (
-      SELECT s.EMPRESA, s.SAIDA, s.PDV, gvp.VALOR
+      SELECT s.EMPRESA, s.SAIDA, s.PDV,
+        ${v2 ? "CASE WHEN COALESCE(to_jsonb(gvp)->>'classificacao_v2', '') NOT IN ('direto','via_venda') THEN NULL ELSE gvp.VALOR END" : 'gvp.VALOR'} AS VALOR
       FROM pedidos_consulta s
       JOIN GEORGE_VENDAS_PGTO gvp
         ON gvp.EMPRESA = s.EMPRESA AND gvp.SAIDA = s.SAIDA AND gvp.PDV = s.PDV
-    ), pagamentos_historicos AS (
-      SELECT s.EMPRESA, s.SAIDA, s.PDV, gvp.VALOR
-      FROM pedidos_consulta s
+    ), candidatos_historicos AS (
+      SELECT s.EMPRESA, s.SAIDA, s.PDV, gv.CODIGO,
+        COUNT(*) OVER (PARTITION BY gv.CODIGO) AS QUANTIDADE_CANDIDATOS
+      FROM pedidos_cliente s
       JOIN GEORGE_VENDAS gv
         ON gv.NUMERO = s.NUMERO AND gv.DATA = s.DATA
        AND COALESCE(gv.FAVORECIDO, -9) = COALESCE(s.FAVORECIDO, -9)
        AND COALESCE(gv.VENDEDOR, -9) = COALESCE(s.VENDEDOR, -9)
        AND ABS(COALESCE(gv.TOTAL, 0) - COALESCE(s.TOTAL, 0)) < 0.0001
-      JOIN GEORGE_VENDAS_PGTO gvp ON gvp.COD_VENDA = gv.CODIGO
+    ), pagamentos_historicos AS (
+      SELECT s.EMPRESA, s.SAIDA, s.PDV,
+        CASE WHEN c.QUANTIDADE_CANDIDATOS = 1
+          ${v2 ? "AND COALESCE(to_jsonb(gvp)->>'classificacao_v2', '') IN ('direto','via_venda')" : ''}
+          THEN gvp.VALOR ELSE NULL END AS VALOR
+      FROM pedidos_consulta s
+      JOIN candidatos_historicos c
+        ON c.EMPRESA = s.EMPRESA AND c.SAIDA = s.SAIDA AND c.PDV = s.PDV
+      JOIN GEORGE_VENDAS_PGTO gvp ON gvp.COD_VENDA = c.CODIGO
       WHERE gvp.EMPRESA IS NULL OR gvp.SAIDA IS NULL OR gvp.PDV IS NULL
     ), pagamentos_somados AS (
       SELECT EMPRESA, SAIDA, PDV,
-        SUM(COALESCE(VALOR::text::double precision, 0)) AS TOTAL_PAGO
+        COUNT(*) AS QUANTIDADE_PAGAMENTOS,
+        CASE WHEN COUNT(*) FILTER (WHERE VALOR IS NULL OR VALOR::text IN ('NaN','Infinity','-Infinity')) > 0 THEN NULL
+          ELSE SUM(VALOR::text::double precision) END AS TOTAL_PAGO
       FROM (
         SELECT * FROM pagamentos_diretos
         UNION ALL
@@ -113,7 +143,8 @@ async function listarPedidosPorCliente(favorecido, { incluirCancelados = false }
       gc.data As Carrada_Data,
       Trim(Coalesce(gc.motorista, '')) As Carrada_Descricao,
       f.nome As VendedorNome,
-      Coalesce(pg.TOTAL_PAGO, 0) As Total_Pago
+      ${v2 ? 'NULL::numeric' : 'CASE WHEN pg.QUANTIDADE_PAGAMENTOS IS NULL THEN 0 ELSE pg.TOTAL_PAGO END'} As Total_Pago,
+      (pg.QUANTIDADE_PAGAMENTOS IS NOT NULL AND pg.TOTAL_PAGO IS NULL) AS PAGAMENTO_HISTORICO_EM_REVISAO
     From pedidos_consulta s
     Left Join Favorecidos fc On s.Favorecido = fc.Favorecido
     Left Join Favorecidos f On s.Vendedor = f.Favorecido
@@ -125,7 +156,15 @@ async function listarPedidosPorCliente(favorecido, { incluirCancelados = false }
   `;
 
   const rows = await database.query(sql, [favorecido]);
-  return Array.isArray(rows) ? rows.map(normalizarPedido) : [];
+  const pedidos = Array.isArray(rows) ? rows.map(normalizarPedido) : [];
+  if (!v2) return pedidos;
+  const conferidos = await require('./pedidos-cliente-financeiro-v2.service').conferir(pedidos);
+  // O vínculo antigo serve somente para sinalizar pendência, inclusive quando
+  // um pagamento em revisão ainda não recebeu numero_pedido operacional.
+  return conferidos.map((pedido, indice) => rows[indice].pagamento_historico_em_revisao === true
+    ? { ...pedido, totalPago: null, saldoRestante: null, saldoConfirmado: false,
+      resumoFinanceiroDisponivel: false, motivoRevisaoFinanceiro: 'VINCULO_HISTORICO_EM_REVISAO' }
+    : pedido);
 }
 
 function arredondarQuantidade(valor) {

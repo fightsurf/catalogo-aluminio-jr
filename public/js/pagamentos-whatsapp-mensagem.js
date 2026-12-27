@@ -20,8 +20,23 @@
     return Number.isNaN(data.getTime()) ? bruto : data.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   }
 
+  function valorConfirmado(valor) {
+    return (typeof valor === 'number' || (typeof valor === 'string' && /^-?\d+(?:\.\d+)?$/.test(valor.trim()))) &&
+      Number.isFinite(Number(valor));
+  }
+
   function montarMensagem({ pedido, resumo, pagamentos } = {}) {
-    if (!pedido || !resumo) return '';
+    // Não transformar ausência de informação, divergência ou erro de consulta em quitação.
+    if (!pedido || !resumo || !Array.isArray(pagamentos) ||
+        resumo.saldoConfirmado === false || resumo.resumoFinanceiroDisponivel === false ||
+        resumo.baixaCreditoEmRevisao === true || pedido.saldoConfirmado === false ||
+        pedido.resumoFinanceiroDisponivel === false || pedido.baixaCreditoEmRevisao === true ||
+        ![resumo.totalVenda, resumo.totalPago, resumo.saldoRestante].every(valorConfirmado) ||
+        Number(resumo.totalVenda) < 0 || Number(resumo.totalPago) < 0 ||
+        pagamentos.some(pagamento => !valorConfirmado(pagamento?.valor))) return '';
+    if (resumo.baixadoParaCredito &&
+        (resumo.baixadoParaCredito !== true || Number(resumo.saldoRestante) !== 0 ||
+        !valorConfirmado(resumo.valorBaixadoParaCredito) || Number(resumo.valorBaixadoParaCredito) <= 0)) return '';
     const linhas = [
       '💰 *Relatório de pagamentos*',
       'Cliente: *' + (pedido.cliente?.nome || '-') + '*',

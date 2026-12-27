@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Instalar dependência de teste isolada
+        run: npm install --prefix "$RUNNER_TEMP/clientes-creditos-runtime" --ignore-scripts --no-audit --no-fund jsdom@26.1.0
       - name: Conferir sintaxe do backend
         run: |
           node --check src/services/legado/clientes-creditos/clientes-creditos.service.js
@@ -36,4 +38,4 @@ jobs:
           node --check src/controllers/legado/clientes-creditos/clientes-creditos.controller.js
           node --check src/routes/legado/clientes-creditos/clientes-creditos.routes.js
       - name: Testar extrato, dívida avulsa e WhatsApp
-        run: node --test tests/clientes-creditos-divida-avulsa.test.js tests/clientes-creditos-whatsapp.test.js
+        run: NODE_PATH="$RUNNER_TEMP/clientes-creditos-runtime/node_modules" node --test tests/clientes-creditos-divida-avulsa.test.js tests/clientes-creditos-whatsapp.test.js

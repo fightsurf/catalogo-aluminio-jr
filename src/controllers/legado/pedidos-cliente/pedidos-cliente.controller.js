@@ -88,7 +88,7 @@ async function enviarResumoImagemWhatsapp(req, res) {
       });
     }
 
-    const resultado = await pedidosClienteService.enviarResumoImagemWhatsapp(req.body || {});
+    const resultado = await pedidosClienteService.enviarResumoImagemWhatsapp(req.body || {}, Number(favorecido));
 
     return res.json({
       sucesso: true,
@@ -96,7 +96,7 @@ async function enviarResumoImagemWhatsapp(req, res) {
       dados: resultado
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       sucesso: false,
       mensagem: 'Erro ao enviar imagem do resumo pelo WhatsApp.',
       detalhe: error.message
