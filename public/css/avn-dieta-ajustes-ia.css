@@ -1,15 +1,43 @@
 /* Dieta programada: assistente de ajustes nutricionais por IA. */
-.avn-ajustes-dialog{width:min(1020px,calc(100vw - 24px));max-height:92vh}
+.avn-ajustes-dialog{width:min(940px,calc(100vw - 24px));max-height:92dvh;background:var(--card);overscroll-behavior:contain}
 .avn-ajustes-dialog .modal-head{position:sticky;top:-22px;z-index:2;background:var(--card);padding:10px 0 14px;border-bottom:1px solid var(--line)}
-.avn-ajustes-status{margin:12px 0;padding:10px 12px;border-radius:9px;background:var(--light);color:var(--ink);font-size:13px}
+.avn-ajustes-dialog .modal-head h3{margin:0}
+.avn-ajustes-modos{display:flex;gap:5px;border-radius:11px;padding:4px;background:var(--bg);margin:16px 0}
+.avn-ajustes-modos button{flex:1;padding:10px 5px;border:0;border-radius:8px;color:var(--muted);font-weight:650;font-size:14px;background:transparent}
+.avn-ajustes-modos button[aria-pressed=true]{background:var(--light);color:var(--ink);box-shadow:inset 0 -2px var(--accent)}
+.avn-ajustes-dialog textarea{width:100%;min-width:0;resize:vertical;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:400 16px/1.4 system-ui,sans-serif}
+.avn-ajustes-gerar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:10px 0}
+.avn-ajustes-gerar small{font-size:12px}
+.avn-ajustes-status{margin:12px 0;padding:10px 12px;border-radius:9px;background:var(--light);color:var(--ink);font-size:13px;overflow-wrap:anywhere}
 .avn-ajustes-status:empty{display:none}
-.avn-ajustes-status.erro{background:#fff0ef;color:var(--red)}
-.avn-ajustes-tabela{display:grid;gap:0;border:1px solid var(--line);border-radius:11px;overflow:hidden;margin:12px 0 16px}
-.avn-ajustes-linha{display:grid;grid-template-columns:minmax(115px,1.25fr) repeat(3,minmax(85px,1fr));gap:12px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
-.avn-ajustes-linha:first-child{border-top:0}
-.avn-ajustes-linha>span:not(:first-child){text-align:right}
-.avn-ajustes-cabecalho{background:var(--light);font-weight:750}
-.avn-ajustes-linha.ideal{background:transparent;color:inherit}
+.avn-ajustes-status.erro{background:#462533;color:#ffccca}
+.avn-ajustes-tabela{width:100%;border-spacing:0;table-layout:fixed;border:1px solid var(--line);border-radius:11px;overflow:hidden;margin:12px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.avn-ajustes-tabela :is(th,td){padding:8px 12px;text-align:right;overflow-wrap:anywhere}
+.avn-ajustes-tabela th:first-child{width:34%;text-align:left}
+.avn-ajustes-tabela thead{background:var(--light)}
+.avn-ajustes-tabela tbody :is(th,td){border-top:1px solid var(--line)}
+.avn-ajustes-tabela small{font-weight:400}
+.avn-ajustes-dialog summary{cursor:pointer;font-size:14px;color:var(--accent)}
+.avn-ajustes-micros{margin:16px 0}
+.avn-ajustes-micros h4{margin:0}
+.avn-ajustes-micros dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0;background:var(--light);border-radius:10px;padding:10px 12px}
+.avn-ajustes-micros dt{font-size:12px;color:var(--muted)}
+.avn-ajustes-micros dd{font-size:16px;font-weight:700;margin:0;font-variant-numeric:tabular-nums}
+.avn-ajustes-micros summary{padding:6px 0}
+.avn-ajustes-micros caption{text-align:left;font-size:14px;font-weight:650;padding:6px 0}
+.avn-ajustes-micros .avn-ajustes-tabela small{display:block;font-size:inherit}
+.avn-ajustes-micros .excedido{color:#ffada9;font-weight:700}
+.avn-ajustes-micros .incompleto{color:var(--muted)}
+.avn-ajustes-refeicoes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.avn-ajustes-refeicao{border:1px solid var(--line);border-radius:11px;font-size:14px;overflow:hidden}
+.avn-ajustes-refeicao :is(h4,li){display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:9px 13px}
+.avn-ajustes-refeicao h4{margin:0;background:var(--light)}
+.avn-ajustes-refeicao h4 span{font-size:13px;font-weight:500;color:var(--muted)}
+.avn-ajustes-refeicao ul{list-style:none;margin:0;padding:0}
+.avn-ajustes-refeicao li+li{border-top:1px solid var(--line)}
+.avn-ajustes-refeicao li span{overflow-wrap:anywhere}
+.avn-ajustes-refeicao small{display:block}
+.avn-ajustes-refeicao strong,.avn-ajustes-refeicao h4 span{white-space:nowrap;font-variant-numeric:tabular-nums}
 .avn-ajustes-sugestoes{display:grid;gap:10px;margin:14px 0}
 .avn-ajustes-sugestao{border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;gap:16px;justify-content:space-between;align-items:center;background:var(--card)}
 .avn-ajustes-sugestao>div{min-width:0;flex:1}
@@ -19,18 +47,25 @@
 .avn-ajustes-sugestao button{flex:none}
 .avn-ajustes-sugestao details{margin-top:9px}
 .avn-ajustes-sugestao details summary{font-size:12px}
-.avn-ajustes-sugestao .avn-ajustes-linha{font-size:12px;gap:5px}
+.avn-ajustes-sugestao .avn-ajustes-tabela{font-size:12px}
 .avn-ajustes-aplicadas{display:grid;gap:7px;margin:10px 0}
 .avn-ajustes-aplicadas h4{margin:10px 0 3px}
 .avn-ajustes-aplicada{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 12px;background:var(--light);border-radius:9px;font-size:13px}
 .avn-ajustes-aplicada span{overflow-wrap:anywhere}
-.avn-ajustes-dialog button:disabled{opacity:.5;cursor:wait}
+.avn-ajustes-dialog button:disabled{opacity:.5;cursor:not-allowed}
 .avn-ajustes-dialog .modal-actions{flex-wrap:wrap}
+@media(max-width:850px){
+ .avn-ajustes-dialog .modal-head{top:-14px}
+}
 @media(max-width:650px){
- .avn-ajustes-dialog{padding:13px}
- .avn-ajustes-sugestao{display:grid}
+ .avn-ajustes-modos button{font-size:13px}
+ .avn-ajustes-micros dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .avn-ajustes-refeicoes{grid-template-columns:minmax(0,1fr)}
+ .avn-ajustes-sugestao{display:grid;grid-template-columns:minmax(0,1fr);padding:10px}
  .avn-ajustes-sugestao button{justify-self:start}
- .avn-ajustes-linha{grid-template-columns:minmax(78px,1.05fr) repeat(3,minmax(60px,.8fr));gap:4px;padding:9px 5px;font-size:11px}
- .avn-ajustes-sugestao .avn-ajustes-linha{font-size:10px}
+ .avn-ajustes-dialog .avn-ajustes-tabela{font-size:clamp(10px,3vw,12px)}
+ .avn-ajustes-tabela :is(th,td){padding:8px 3px}
+ .avn-ajustes-tabela th:first-child{width:32%}
  .avn-ajustes-aplicada{flex-wrap:wrap}
+ .avn-ajustes-dialog .modal-actions button{flex:auto}
 }

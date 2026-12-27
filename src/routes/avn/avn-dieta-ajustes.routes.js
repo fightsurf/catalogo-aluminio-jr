@@ -3,6 +3,7 @@
 const express=require('express');
 const crypto=require('crypto');
 const pool=require('../../../db/connection');
+const dietaGerada=require('../../services/avn/avn-dieta-gerada.service');
 const router=express.Router({mergeParams:true});
 const CHAVES=['kcal','proteinas_g','carboidratos_g','gorduras_g','fibras_g'];
 const PESOS={kcal:1.1,proteinas_g:1.5,carboidratos_g:1.2,gorduras_g:1.2,fibras_g:0.8};
@@ -199,6 +200,14 @@ const route=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){
  console.error('[AVN ajustes dieta]',e);
  res.status(e.status||500).json({erro:e.status?e.message:'Falha ao otimizar a dieta. Consulte os logs.'});
 }};
+router.post('/gerar',route(async(req,res)=>{
+ const previa=await dietaGerada.gerar(pool,req.params.usuarioId,req.body?.instrucoes);
+ res.set('Cache-Control','no-store').json(previa);
+}));
+router.post('/salvar-gerada',route(async(req,res)=>{
+ const resultado=await dietaGerada.salvar(pool,req.params.usuarioId,req.body);
+ res.set('Cache-Control','no-store').json(resultado);
+}));
 router.post('/analisar',route(async(req,res)=>{
  const uid=req.params.usuarioId;
  if(!inteiro(uid))throw bad('Usuário inválido.');

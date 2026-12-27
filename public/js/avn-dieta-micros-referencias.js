@@ -121,22 +121,25 @@
   const calc=compute(item,key,diagnostico),ref=p&&DRI[key]?DRI[key](p):null;
   const valid=ref&&Number.isFinite(ref.valor)&&ref.valor>0;
   const ratio=valid&&calc.found?100*calc.amount/ref.valor:null;
-  const width=ratio===null?0:Math.min(100,Math.max(0,ratio));
+  // Evite mostrar 100% por arredondamento quando ainda falta uma fração da meta.
+  const abaixo=ratio!==null&&calc.amount<ref.valor;
+  const width=ratio===null?0:abaixo?Math.min(99.99,ratio):100;
   const estimated=calc.found?fmt(calc.amount,calc.amount<1?3:1)+' '+unit:'Sem dado';
   const incomplete=calc.found>0&&calc.miss>0;
   const note=calc.total===0?'Sem alimentos na dieta':
       !calc.found?'Composição não informada nos alimentos':
       incomplete?'Parcial: '+calc.miss+(calc.miss===1?' item com informação incompleta':' itens com informações incompletas'):'';
-  const exceeds=ratio!==null&&ratio>100;
+  const exceeds=ratio!==null&&calc.amount>ref.valor;
   const caption=valid?(ref.tipo==='limite'?'Limite de referência: ':'Referência '+ref.tipo+': ')+fmt(ref.valor,ref.valor<1?3:1)+' '+unit:
      'Sem referência diária comparável';
-  const stateText=ratio===null?'':fmt(ratio,0)+'% da referência';
+  const percentual=ratio===null?'':abaixo&&ratio>=99.95?'<100':exceeds&&ratio<100.05?'>100':fmt(ratio,1);
+  const stateText=ratio===null?'':percentual+(ref.tipo==='limite'?'% do limite':'% da referência')+(incomplete?' (parcial)':'');
   const style=valid?'style="--micro-progress:'+width.toFixed(2)+'%;"':'';
   const classes='avn-micro-bar'+(!valid?' no-reference':'')+(ref?.tipo==='limite'?' is-limit':'')+(ref?.tipo==='limite'&&exceeds?' over-limit':'')+(calc.miss?' has-missing':'');
   return '<article class="avn-micro-ref-row" data-nutriente="'+clean(key)+'">'+
     '<div class="avn-micro-ref-header"><button type="button" class="avn-micro-ref-name" data-micro-fontes="'+clean(key)+'" title="Ver alimentos que contêm '+clean(name)+'">'+clean(name)+'</button><span>'+clean(estimated)+'</span></div>'+
     '<div class="'+classes+'" '+style+' role="progressbar" aria-label="'+clean(name)+' — '+clean(caption)+'" '+
-    (valid&&calc.found?'aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.min(100,Math.round(ratio))+'"':'aria-valuetext="'+clean(calc.found?'Sem referência':'Sem dados')+'"')+'><span class="avn-micro-ref-fill"></span></div>'+
+    (valid&&calc.found?'aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+width.toFixed(2)+'" aria-valuetext="'+clean(stateText)+'"':'aria-valuetext="'+clean(calc.found?'Sem referência':'Sem dados')+'"')+'><span class="avn-micro-ref-fill"></span></div>'+
     '<div class="avn-micro-ref-foot"><small>'+clean(caption)+'</small><small>'+clean(stateText)+'</small></div>'+
     (note?(calc.miss?'<button type="button" class="avn-micro-ref-note avn-micro-ref-note-link" data-micro-faltantes="'+clean(key)+'" title="Listar alimentos da dieta sem '+clean(name)+'">'+clean(note)+' · ver alimentos</button>':'<small class="avn-micro-ref-note">'+clean(note)+'</small>'):'')+
     '</article>';
@@ -187,6 +190,11 @@
   // Substituir somente o painel de micronutrientes após o evento principal.
   btn.addEventListener('click',()=>requestAnimationFrame(refresh));
   modal.addEventListener('close',()=>{token++;});
+ }
+ // A geração da dieta no servidor usa as mesmas referências e o mesmo cálculo das barras.
+ if(typeof module==='object'&&module.exports){
+  module.exports={DRI,referenceProfile,compute};
+  return;
  }
  window.AVNDietaMicros={refresh};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});
