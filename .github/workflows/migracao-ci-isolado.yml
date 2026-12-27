@@ -87,3 +87,14 @@ jobs:
           node -e 'const fs=require("fs");const h=fs.readFileSync("views/vendas/expedidos-pendentes.html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/expedidos-ui.js",s[1])'
           node --check "$RUNNER_TEMP/expedidos-ui.js"
           node --test tests/expedidos-baixas-revisao.test.js
+
+      - name: Resumo imagem com PostgreSQL isolado e sem envio
+        run: |
+          node --check src/services/legado/pedidos-cliente/resumo-imagem-financeiro.service.js
+          node --check src/services/legado/pedidos-cliente/pedidos-cliente.service.js
+          node --check src/controllers/legado/pedidos-cliente/pedidos-cliente.controller.js
+          node --check tests/resumo-imagem-financeiro.test.js
+          node -e 'const fs=require("fs");for(const p of ["pedidos-cliente/pedidos-cliente","pagamentos/pagamentos-distribuir"]){const h=fs.readFileSync("views/legado/"+p+".html","utf8");const s=h.match(/<script>([\s\S]*?)<\/script>/);if(!s)throw Error("script ausente");fs.writeFileSync(process.env.RUNNER_TEMP+"/"+p.split("/")[1]+"-ui.js",s[1])}'
+          node --check "$RUNNER_TEMP/pedidos-cliente-ui.js"
+          node --check "$RUNNER_TEMP/pagamentos-distribuir-ui.js"
+          NODE_PATH="$RUNNER_TEMP/migracao-runtime/node_modules" node --test tests/resumo-imagem-financeiro.test.js
