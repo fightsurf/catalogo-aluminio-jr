@@ -737,7 +737,10 @@ async function testarCicloOperacional(payload){
   assert.equal(exp.alterado,true);assert.equal(exp.dataExpedicao,'26/12/2026');
   const expReplay=await expedicao.salvarNaTransacao(c,{...identidade,versao:exp.versao,dataAnterior:exp.dataExpedicao,dataExpedicao:exp.dataExpedicao});
   assert.equal(expReplay.alterado,false);
-  await assert.rejects(()=>volumes.salvarNaTransacao(c,{...identidade,versao:exp.versao,quantidade:2,concluido:false}),/expedido/);
+  const volExpedido=await volumes.salvarNaTransacao(c,{...identidade,versao:exp.versao,quantidade:2,concluido:false});
+  assert.equal(volExpedido.alterado,true);assert.equal(volExpedido.quantidade,2);
+  const aposVolumes=await c.query('SELECT campo01 FROM '+H+' WHERE saida_compat=$1',[d.idMestre]);
+  assert.equal(aposVolumes.rows[0].campo01,exp.dataExpedicao);
   const leitor=require('./pedidos-v2-leitura.service');
   const origem=await leitor.consultarOrigemCopiaNaTransacao(c,d.idMestre);
   assert.ok(origem?.versaoCopia);
