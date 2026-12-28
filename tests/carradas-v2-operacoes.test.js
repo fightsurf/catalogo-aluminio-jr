@@ -30,10 +30,10 @@ test('carradas V2: identidade exata, vínculo estável, bloqueios e edição at�
  INSERT INTO public.carradas_status_resumo VALUES(12,true);
  CREATE TABLE public.semana_carradas(codigo_carrada int);
  INSERT INTO public.semana_carradas VALUES(10);
- CREATE TABLE public.carradas_pedidos_etiquetas_volumes(codigo_carrada int,numero_pedido text,saida int);
- CREATE TABLE public.carradas_pedidos_fases(codigo_carrada int,numero_pedido text,saida int);
+ CREATE TABLE public.carradas_pedidos_etiquetas_volumes(codigo_carrada int,numero_pedido text,saida int,confirmado_boolean boolean,enviado_em timestamp,UNIQUE(codigo_carrada,numero_pedido));
+ CREATE TABLE public.carradas_pedidos_fases(codigo_carrada int,numero_pedido text,saida int,fase_codigo text,valor_boolean boolean,updated_at timestamp DEFAULT now(),UNIQUE(codigo_carrada,numero_pedido,fase_codigo));
  CREATE TABLE public.carradas_pedidos_fases_notificacoes(codigo_carrada int,numero_pedido text);
- CREATE TABLE public.carradas_pedidos_local_entrega(codigo_carrada int,numero_pedido text,saida int);
+ CREATE TABLE public.carradas_pedidos_local_entrega(codigo_carrada int,numero_pedido text,saida int,UNIQUE(codigo_carrada,numero_pedido));
  `);
  const query=async(sql,params)=>{const r=await db.query(sql,params??[]);return {...r,rowCount:r.rows.length};};
  require.cache[dbPath]={id:dbPath,filename:dbPath,loaded:true,exports:{query,connect:async()=>({query,release(){}})}};
@@ -69,10 +69,30 @@ test('carradas V2: identidade exata, vínculo estável, bloqueios e edição at�
  assert.deepEqual(await snapshots(),before);
  await assert.rejects(()=>s.mover(10,11,'02'),/identidade original/i);
  await assert.rejects(()=>s.mover(10,12,'01'),/bloqueada/);
- await db.exec("INSERT INTO public.carradas_pedidos_fases VALUES(10,'01',500)");
- await assert.rejects(()=>s.mover(10,11,'01'),/registros de produção/);
- await db.exec('DELETE FROM public.carradas_pedidos_fases');
+ const deps=['carradas_pedidos_etiquetas_volumes','carradas_pedidos_fases','carradas_pedidos_local_entrega','carradas_pedidos_fases_notificacoes'];
+ await db.exec(`INSERT INTO public.carradas_pedidos_etiquetas_volumes VALUES(10,'01',500,true,'2026-12-26');
+ INSERT INTO public.carradas_pedidos_fases(codigo_carrada,numero_pedido,saida,fase_codigo,valor_boolean) VALUES(10,'01',500,'QTDE_VOLUMES',true),(10,'01',500,'PEDIDO_PRONTO',true),(10,'02',501,'PEDIDO_PRONTO',true);
+ INSERT INTO public.carradas_pedidos_local_entrega VALUES(10,'01',500);
+ INSERT INTO public.carradas_pedidos_fases_notificacoes VALUES(10,'01');`);
+ const depSnapshot=async()=>Promise.all(deps.map(async tabela=>(await query('SELECT * FROM public.'+tabela+' ORDER BY numero_pedido,codigo_carrada'+(tabela===deps[1]?',fase_codigo':''))).rows));
+ const depsAntes=await depSnapshot();
+ await s.mover(10,11,'01',{testeReversao:true});
+ assert.deepEqual(await depSnapshot(),depsAntes);
+ assert.deepEqual(await snapshots(),before);
+ // Registros conflitantes de destino nunca são sobrescritos.
+ await db.exec("INSERT INTO public.carradas_pedidos_local_entrega VALUES(11,'01',500)");
+ const conflitoAntes=await depSnapshot();
+ await assert.rejects(()=>s.mover(10,11,'01'),/conflitantes/);
+ assert.deepEqual(await depSnapshot(),conflitoAntes);
+ assert.deepEqual(await snapshots(),before);
+ await db.exec("DELETE FROM public.carradas_pedidos_local_entrega WHERE codigo_carrada=11");
  assert.deepEqual(await s.mover(10,11,'01'),{origem:10,destino:11,numero:'01'});
+ assert.deepEqual(await depSnapshot(),depsAntes.map((rows,i)=>rows.map(row=>i<3&&row.numero_pedido==='01'?{...row,codigo_carrada:11}:row)));
+ const volta=await s.alterarPorSaida(500,10);
+ assert.equal(volta.carradaAtual.codigo,10);
+ assert.deepEqual(await depSnapshot(),depsAntes);
+ assert.deepEqual(await s.mover(10,11,'01'),{origem:10,destino:11,numero:'01'});
+ for(const tabela of deps)await db.exec('DELETE FROM public.'+tabela);
  const after=await snapshots();
  assert.deepEqual(after.origens,before.origens);
  assert.deepEqual(after.vinculos[0],{...before.vinculos[0],codigo_carrada:11});
@@ -108,8 +128,6 @@ test('carradas V2: identidade exata, vínculo estável, bloqueios e edição at�
  assert.equal(attach.carradaAtual.codigo,11);
  await assert.rejects(()=>s.alterarPorSaida(99999,11),/inexistente/);
  // Exercita o executor real compartilhado, sem rota publica nem notificacao.
- await db.exec(`ALTER TABLE public.carradas_pedidos_fases ADD COLUMN fase_codigo text, ADD COLUMN valor_boolean boolean, ADD COLUMN updated_at timestamp DEFAULT now(), ADD UNIQUE(codigo_carrada,numero_pedido,fase_codigo);
- ALTER TABLE public.carradas_pedidos_etiquetas_volumes ADD COLUMN confirmado_boolean boolean, ADD COLUMN enviado_em timestamp;`);
  const versao=(await query("SELECT dtmodificacao::text AS versao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=3")).rows[0].versao;
  const pv={codigoCarrada:11,numeroPedido:'03',saida:600,empresa:-1,pdv:0,quantidade:7,concluido:true,versao};
  const antesVol=await snapshots();
