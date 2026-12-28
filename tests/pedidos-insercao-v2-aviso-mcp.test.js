@@ -77,7 +77,7 @@ test('entrada em carrada envia o mesmo aviso automático da Inserção V2', asyn
   assert.equal(t.mensagens.length, 1);
   assert.equal(t.chamadasBridge.length, 1);
   assert.equal(t.mensagens[0].mensagem,
-    '📦 Pedido: 000123\nCliente: Cliente de Teste\nSeu pedido entrou na produção da carrada do dia 02/12/2026\nDescrição da carrada: Entrega de quarta');
+    '📦 Pedido: 000123\nCliente: Cliente de Teste\n02/12/2026 – Entrega de quarta');
   assert.equal(t.mensagens[0].telefone, '84999999999');
   assert.equal(t.chamadasBridge[0].payload.aviso_whatsapp_carrada, undefined);
 });

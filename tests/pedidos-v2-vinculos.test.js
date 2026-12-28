@@ -108,8 +108,9 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.ok(testResult.sequenciaSemReuso && testResult.numeroComercial && testResult.historicoProtegido);
  const idempotencia=await service.testarCicloInsercaoIdempotente(payload);
  assert.ok(idempotencia.reenvioMesmaChave && idempotencia.conflitoBloqueado && idempotencia.comprovanteImutavel && idempotencia.semPersistencia);
- const impreciso=await service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:1,preco:1.005}]},{testeReversao:true});
+ const impreciso=await service.inserir({...payload,carrada_codigo:1717,itens:[{item:104635,descricao:'TESTE',quantidade:1,preco:1.005}]},{testeReversao:true});
  assert.equal(impreciso.pedido.total,1.01);
+  assert.equal(impreciso.carradaVinculada.data,'2026-12-26');
  await assert.rejects(()=>service.inserir({...payload,itens:[{item:104635,descricao:'TESTE',quantidade:0.0000001,preco:35}]},{testeReversao:true}),/Precisão/);
  const mutacoes=await service.testarCicloMutacoes(payload,20216);
  const oper=await service.testarCicloOperacional(payload);assert.ok(oper.particao && oper.particaoIdempotente && oper.automatico && oper.confirmacaoVolumes && oper.expedicao && oper.copia && oper.copiaIdempotente && oper.semPersistencia);

@@ -87,7 +87,7 @@ test('aviso da carrada mostra o texto exato, cliente, destinatário e carrada se
   assert.equal(r.resumo.destinatario.telefone, '5584999999999');
   assert.deepEqual(r.resumo.carrada, { codigo: 1697, data: '2026-12-02', descricao: 'Quarta-feira' });
   assert.equal(r.resumo.mensagem,
-    '📦 Pedido: 0020021\nCliente: Cliente de Teste\nSeu pedido entrou na produção da carrada do dia 02/12/2026\nDescrição da carrada: Quarta-feira');
+    '📦 Pedido: 0020021\nCliente: Cliente de Teste\n02/12/2026 – Quarta-feira');
   assert.equal(r.payload.mensagem, r.resumo.mensagem);
   assert.deepEqual(a.estado.controles, ['pedidos_texto']);
   assert.equal(a.estado.chamadas.length, 0);
@@ -132,7 +132,7 @@ test('aviso da carrada aceita data ISO do legado preservando a data civil', asyn
   const a = ambiente(); a.estado.pedido.carradaAtual.data = '2026-12-02T00:00:00.000Z';
   const r = await a.prepararEnvio({ id_mestre: 123, tipo: 'aviso_carrada' });
   assert.equal(r.resumo.carrada.data, '2026-12-02');
-  assert.match(r.resumo.mensagem, /dia 02\/12\/2026/);
+  assert.match(r.resumo.mensagem, /02\/12\/2026/);
   await a.executarEnvio(r.payload, a.contexto);
   assert.equal(a.estado.chamadas.length, 1);
 });

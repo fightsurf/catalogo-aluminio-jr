@@ -115,14 +115,60 @@ async function prepararPayloadLegado(payload = {}, buscarProduto=produtoService.
 }
 
 
+const ATRASO_PEDIDO_DETALHADO_MS = 10_000;
+
+function telefoneDoCliente(cliente) {
+  return limparTexto(cliente?.telefonePrincipal || cliente?.telefone1 || cliente?.telefone)
+    .replace(/\D+/g, '');
+}
+
+// O segundo aviso é independente da requisição de salvamento. A leitura é
+// exclusivamente nativa do PostgreSQL e o destinatário é reconfirmado antes
+// do envio, para não revelar itens e preços após cancelamento/troca de cliente.
+function agendarPedidoDetalhado({ favorecido, numeroPedido, idMestre, telefone }) {
+  const id = Number(idMestre);
+  if (!Number.isSafeInteger(id) || id <= 0) return false;
+  setTimeout(async () => {
+    try {
+      const detalhe = await require('../../pedidos/pedidos-v2-leitura.service').consultarDetalheNativo(id);
+      if (!detalhe || detalhe.origemPostgresV2 !== true ||
+          Number(detalhe.idMestre) !== id ||
+          Number(detalhe.numero) !== Number(numeroPedido) ||
+          Number(detalhe.cliente?.favorecido) !== Number(favorecido) ||
+          limparTexto(detalhe.situacao).toUpperCase() !== 'N' ||
+          detalhe.dataCancelamento || !detalhe.itens?.length) {
+        console.warn('[pedidos-v2] Pedido detalhado não enviado: identidade ou situação inválida.');
+        return;
+      }
+
+      const clienteAtual = await clientesService.buscarCliente(favorecido);
+      if (telefoneDoCliente(clienteAtual) !== telefone) {
+        console.warn('[pedidos-v2] Pedido detalhado não enviado: telefone alterado.');
+        return;
+      }
+
+      const { montarMensagem } = require('../../../../public/js/pedido-mensagem-whatsapp');
+      const mensagem = montarMensagem(detalhe);
+      if (!mensagem) return;
+      await controleWhatsapp.comFuncionalidade('pedidos_texto', () =>
+        whatsapp.enviarMensagem({ telefone, mensagem })
+      );
+    } catch {
+      // Nunca regravar o pedido, reenviar automaticamente após resultado
+      // incerto ou registrar detalhes/credenciais do transporte.
+      console.warn('[pedidos-v2] Pedido detalhado não enviado ou resultado incerto.');
+    }
+  }, ATRASO_PEDIDO_DETALHADO_MS);
+  return true;
+}
+
 // Reutilizada pela tela e pelas integrações que autorizam o aviso automático.
-// O envio ocorre somente se a vinculação à carrada foi confirmada pelo bridge.
-async function notificarEntradaCarrada({ favorecido, numeroPedido, carrada }) {
+// O envio ocorre somente após a confirmação do vínculo e da gravação.
+async function notificarEntradaCarrada({ favorecido, numeroPedido, carrada, idMestrePostgres }) {
   try {
     const cliente = await clientesService.buscarCliente(favorecido);
     if (!cliente) return { status: 'nao_enviado', motivo: 'cliente_nao_encontrado' };
-    const telefone = limparTexto(cliente.telefonePrincipal || cliente.telefone1 || cliente.telefone)
-      .replace(/\D+/g, '');
+    const telefone = telefoneDoCliente(cliente);
     if (!telefone) return { status: 'nao_enviado', motivo: 'sem_telefone' };
     const { montarMensagemEntradaCarrada } = require('./mensagem-entrada-carrada');
     const mensagem = montarMensagemEntradaCarrada({ cliente, numeroPedido, carrada });
@@ -132,7 +178,13 @@ async function notificarEntradaCarrada({ favorecido, numeroPedido, carrada }) {
     await controleWhatsapp.comFuncionalidade('pedidos_texto', () =>
       whatsapp.enviarMensagem({ telefone, mensagem })
     );
-    return { status: 'aceito_pelo_provedor' };
+    const agendado = idMestrePostgres != null && agendarPedidoDetalhado({
+      favorecido, numeroPedido, idMestre: idMestrePostgres, telefone
+    });
+    return {
+      status: 'aceito_pelo_provedor',
+      ...(agendado ? { pedidoDetalhado: { status: 'agendado', atrasoSegundos: 10 } } : {})
+    };
   } catch (error) {
     if (error?.codigo === 'WHATSAPP_ENVIO_DESATIVADO') {
       return { status: 'nao_enviado', motivo: 'envio_bloqueado_central' };
@@ -242,7 +294,7 @@ async function inserirPedidoPostgres(payload) {
     resposta.avisoWhatsappCarrada=resultado.reutilizada
       ? {status:'nao_enviado',motivo:'pedido_ja_gravado_aviso_nao_reenviado'}
       : carradaVinculada?.sucesso===true
-      ? await notificarEntradaCarrada({favorecido:pedido.favorecido,numeroPedido:pedido.numero,carrada:carradaVinculada})
+      ? await notificarEntradaCarrada({favorecido:pedido.favorecido,numeroPedido:pedido.numero,carrada:carradaVinculada,idMestrePostgres:pedido.idMestre})
       : {status:'nao_enviado',motivo:'carrada_nao_vinculada'};
   }
   return resposta;

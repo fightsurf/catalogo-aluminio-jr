@@ -28,7 +28,7 @@ async function prepararSequenciaVinculos(){
 }
 async function buscarCarrada(c,codigo,{exigirDisponivel=false}={}){
  if(!Number.isSafeInteger(codigo)||codigo<=0||codigo>2147483647)throw new Error('Carrada inválida.');
- const r=await c.query("SELECT codigo,data,motorista FROM erp_operacional.carradas_v2 WHERE codigo="+p+"1 FOR KEY SHARE",[codigo]);
+ const r=await c.query("SELECT codigo,data::date::text AS data,motorista FROM erp_operacional.carradas_v2 WHERE codigo="+p+"1 FOR KEY SHARE",[codigo]);
  if(r.rowCount!==1)throw new Error('Carrada inexistente.');
  if(exigirDisponivel){
   await c.query('LOCK TABLE public.carradas_status_resumo IN SHARE MODE');
