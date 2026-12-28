@@ -143,6 +143,29 @@ function anexarArrayFotos(produto) {
   };
 }
 
+// Projeção específica da inserção de pedidos: não precisa de categorias,
+// vídeos, dados fiscais ou das outras cinco fotos. A conferência de preços
+// ainda lê diretamente do PostgreSQL, sem reaproveitar valores antigos.
+async function listarParaPedido({ ids, busca } = {}) {
+  const values = [];
+  let sql = 'SELECT id, nome, preco, item_legado, foto FROM produtos WHERE ativo = true AND item_legado > 0';
+  if (ids !== undefined) {
+    const partes = String(ids).split(',');
+    if (!partes.length || partes.some(id => !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0)) {
+      throw Object.assign(new Error('IDs de produtos inválidos.'), { status: 400 });
+    }
+    values.push([...new Set(partes.map(Number))]);
+    sql += ` AND id = ANY($${values.length}::bigint[])`;
+  }
+  if (busca) {
+    values.push(`%${busca}%`);
+    sql += ` AND nome ILIKE $${values.length}`;
+  }
+  sql += ' ORDER BY nome ASC';
+  const result = await pool.query(sql, values);
+  return result.rows;
+}
+
 async function listar(filtros = {}) {
   await produtoFotosSchemaService.criarEstrutura();
   await produtoNcm.criarEstrutura(pool);
@@ -593,6 +616,7 @@ async function excluir(id) {
 
 module.exports = {
   listar,
+  listarParaPedido,
   buscar,
   criar,
   atualizar,

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Inserção de pedido no legado V2</title>
+  <title>Inserção de pedido V2</title>
   <link rel="stylesheet" href="/css/perfil-compras.css" />
   <style>
     * { box-sizing: border-box; }
@@ -89,10 +89,9 @@
     .oculto { display: none !important; }
     .resultado-sucesso { margin-top: 16px; padding: 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46; display: none; }
     .rotulo-pequeno { font-size: 12px; color: #6b7280; margin-bottom: 6px; display: block; }
-    .linha-importacao { display: grid; grid-template-columns: 1fr 140px auto; gap: 10px; align-items: end; margin-top: 12px; }
+    .linha-importacao { display: grid; grid-template-columns: 140px auto; gap: 10px; align-items: end; margin-top: 12px; }
     .caixa-alerta { margin-top: 14px; padding: 14px; border-radius: 10px; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; display: none; }
     .caixa-alerta ul { margin: 8px 0 0 18px; padding: 0; }
-    .caixa-explicativa { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #f9fafb; border: 1px solid #e5e7eb; color: #374151; font-size: 13px; }
     @media (max-width: 980px) {
       .grid { grid-template-columns: 1fr; }
       .footer-pedido-top, .footer-pedido-bottom { grid-template-columns: 1fr; }
@@ -105,8 +104,6 @@
 </head>
 <body>
   <div class="container">
-    <h1>Inserção de pedido no legado V2</h1>
-    <p class="subtitulo">Módulo paralelo da V1. Aqui você pode colar o relatório do orçamento ou kit feirinha, aplicar multiplicador e transformar tudo em itens do pedido.</p>
 
     <div id="mensagem" class="mensagem"></div>
 
@@ -131,23 +128,12 @@
 
         <div class="linha-importacao">
           <div>
-            <label class="rotulo-pequeno" for="tipoRelatorio">Tipo de relatório</label>
-            <select id="tipoRelatorio" class="campo">
-              <option value="automatico">Detectar automaticamente</option>
-              <option value="orcamento">Orçamento (mínimo: preço do cadastro)</option>
-              <option value="kit-feirinha">Kit Feirinha (mínimo: média do cadastro)</option>
-            </select>
-          </div>
-          <div>
             <label class="rotulo-pequeno" for="multiplicadorKit">Multiplicador do kit</label>
             <input id="multiplicadorKit" class="campo" type="number" min="1" step="1" value="1" />
           </div>
           <button id="btnImportarRelatorio" type="button">Importar itens</button>
         </div>
 
-        <div class="caixa-explicativa">
-          Na <strong>importação do WhatsApp</strong>, o preço do cadastro (Orçamento) ou a média ponderada (Kit Feirinha) é o mínimo: valores menores são corrigidos com aviso e valores maiores são preservados para vendas com comissão. <strong>Edições manuais na tabela</strong> podem ficar abaixo desse mínimo, mas exigem confirmação antes de salvar. A detecção do tipo é automática por padrão. Se um orçamento tiver preços iguais, selecione <strong>Orçamento</strong>. Para vários kits, informe o multiplicador.
-        </div>
 
         <div id="caixaNaoReconhecidos" class="caixa-alerta"></div>
 
@@ -264,7 +250,6 @@
     const perfilComprasConteudo = document.getElementById('perfilComprasConteudo');
 
     const textoRelatorio = document.getElementById('textoRelatorio');
-    const tipoRelatorio = document.getElementById('tipoRelatorio');
     const multiplicadorKit = document.getElementById('multiplicadorKit');
     const btnImportarRelatorio = document.getElementById('btnImportarRelatorio');
     const caixaNaoReconhecidos = document.getElementById('caixaNaoReconhecidos');
@@ -366,16 +351,10 @@
 
     function formatarData(valor) {
       if (!valor) return '-';
-      const data = new Date(valor);
-      if (Number.isNaN(data.getTime())) {
-        const texto = String(valor).trim();
-        if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
-          const [ano, mes, dia] = texto.split('-');
-          return `${dia}/${mes}/${ano}`;
-        }
-        return texto;
-      }
-      return data.toLocaleDateString('pt-BR');
+      const iso = obterDataIsoCarrada(valor);
+      if (!iso) return String(valor).trim();
+      const [ano, mes, dia] = iso.split('-');
+      return `${dia}/${mes}/${ano}`;
     }
 
 
@@ -832,54 +811,24 @@
       }
     }
 
-    async function buscarCarradaPorCodigo(codigo) {
-      const codigoNormalizado = normalizarCodigoCarrada(codigo);
-      if (!codigoNormalizado) return null;
-
-      const response = await fetch(`/api/legado/carradas/${encodeURIComponent(codigoNormalizado)}`);
-      const json = await lerJson(response);
-      return json?.data || json?.dado || null;
-    }
-
     async function carregarCarradasParaPedido() {
       try {
         carradaPedido.innerHTML = '<option value="">Carregando carradas...</option>';
-        const response = await fetch('/api/legado/carradas');
+        const codigoPreSelecionado = normalizarCodigoCarrada(carradaCodigoPreSelecionada);
+        const filtros = new URLSearchParams({ selecaoPedido: '1' });
+        if (/^\d+$/.test(codigoPreSelecionado) && Number(codigoPreSelecionado) > 0) {
+          filtros.set('codigo', codigoPreSelecionado);
+        }
+
+        const response = await fetch(`/api/legado/carradas?${filtros}`);
         const json = await lerJson(response);
         const dados = Array.isArray(json?.data) ? json.data : [];
 
-        const hojeIso = obterHojeIsoFortaleza();
-        const ordenadas = dados
-          .filter((carrada) => {
-            const dataCarradaIso = obterDataIsoCarrada(carrada?.data);
-            return dataCarradaIso && dataCarradaIso >= hojeIso;
-          })
-          .sort((a, b) => {
-            const dataA = obterDataIsoCarrada(a?.data);
-            const dataB = obterDataIsoCarrada(b?.data);
-
-            if (dataA !== dataB) return dataB.localeCompare(dataA);
-            return Number(b?.codigo || 0) - Number(a?.codigo || 0);
-          });
-
-        const codigoPreSelecionado = normalizarCodigoCarrada(carradaCodigoPreSelecionada);
-        let listaFinal = ordenadas;
-
-        if (codigoPreSelecionado && !listaFinal.some((carrada) => normalizarCodigoCarrada(carrada?.codigo) === codigoPreSelecionado)) {
-          try {
-            const carradaPreSelecionada = await buscarCarradaPorCodigo(codigoPreSelecionado);
-
-            if (carradaPreSelecionada) {
-              listaFinal = [carradaPreSelecionada, ...listaFinal];
-            } else {
-              setMensagem(`Carrada ${codigoPreSelecionado} não encontrada para pré-seleção.`, true);
-            }
-          } catch (error) {
-            setMensagem(`Não foi possível pré-selecionar a carrada ${codigoPreSelecionado}: ${error.message}`, true);
-          }
+        if (codigoPreSelecionado && !dados.some((carrada) => normalizarCodigoCarrada(carrada?.codigo) === codigoPreSelecionado)) {
+          setMensagem(`Carrada ${codigoPreSelecionado} não encontrada para pré-seleção.`, true);
         }
 
-        preencherSelectCarradas(listaFinal, codigoPreSelecionado);
+        preencherSelectCarradas(dados, codigoPreSelecionado);
       } catch (error) {
         carradasDisponiveis = [];
         carradaPedido.innerHTML = '<option value="">Erro ao carregar carradas</option>';
@@ -1423,9 +1372,14 @@
       return semelhantes.length === 1 ? semelhantes[0] : null;
     }
 
-    async function carregarProdutosParaImportacao() {
+    async function carregarProdutosParaImportacao(ids = null) {
       // Não reusar os preços de uma importação anterior: podem ter sido alterados no cadastro.
-      const response = await fetch('/api/produtos?ativos=true', { cache: 'no-store' });
+      const filtros = new URLSearchParams({ ativos: 'true', campos: 'pedido' });
+      if (ids) {
+        if (!ids.length) return [];
+        filtros.set('ids', [...new Set(ids)].join(','));
+      }
+      const response = await fetch(`/api/produtos?${filtros}`, { cache: 'no-store' });
       const json = await lerJson(response);
       const lista = Array.isArray(json?.data) ? json.data : [];
       if (!lista.length) {
@@ -1480,7 +1434,6 @@
       if (salvando || salvamentoIncerto) return;
       const texto = textoRelatorio.value.trim();
       const multiplicador = Number(multiplicadorKit.value || 1);
-      const modo = tipoRelatorio.value;
 
       if (!texto) {
         setMensagem('Cole o relatório antes de importar.', true);
@@ -1521,11 +1474,11 @@
         });
 
         const precosUniformes = precosImportadosIguais(itensExtraidos);
-        const kitFeirinhaDetectado = modo === 'kit-feirinha' || (modo === 'automatico' && precosUniformes);
+        const kitFeirinhaDetectado = precosUniformes;
         // Sem todos os itens, a média do kit estaria incorreta. Não gerar pedido parcial.
         if (kitFeirinhaDetectado && naoReconhecidos.length) {
           setNaoReconhecidos(naoReconhecidos);
-          throw new Error('Não foi possível conferir o preço médio do Kit Feirinha: há itens sem identificação única no cadastro. Corrija os nomes ou escolha Orçamento se não for um kit.');
+          throw new Error('Não foi possível conferir o preço médio do Kit Feirinha: há itens sem identificação única no cadastro. Corrija os nomes dos produtos no relatório e importe novamente.');
         }
         if (!itensReconhecidos.length) {
           setNaoReconhecidos(naoReconhecidos);
@@ -1626,7 +1579,7 @@
 
 
     async function conferirPrecosMinimosAntesDeSalvar() {
-      const produtosAtuais = await carregarProdutosParaImportacao();
+      const produtosAtuais = await carregarProdutosParaImportacao(itensPedido.map((item) => Number(item.produto_id)));
       const porId = new Map(produtosAtuais.map((produto) => [Number(produto.id), produto]));
       const precosPorItem = new Map();
       for (const item of itensPedido) {
@@ -1869,7 +1822,6 @@ atualizarBotoesAcao();
 itensPedido = [];
 limparValorEmbutido();
 textoRelatorio.value = '';
-tipoRelatorio.value = 'automatico';
 multiplicadorKit.value = '1';
 obsPedido.value = '';
 volumesPedido.value = '0';
@@ -1911,7 +1863,6 @@ setMensagem([
       listaClientes.innerHTML = '';
       renderClienteSelecionado();
       textoRelatorio.value = '';
-      tipoRelatorio.value = 'automatico';
       multiplicadorKit.value = '1';
       obsPedido.value = '';
       volumesPedido.value = '0';

@@ -1024,7 +1024,7 @@
     btnInserirPedidoAposSalvar.addEventListener('click', () => {
       const favorecido = btnInserirPedidoAposSalvar.dataset.favorecido || '';
       if (!/^\d+$/.test(favorecido) || Number(favorecido) <= 0) return;
-      window.location.href = `/legado/pedidos-insercao-v2?favorecido=${encodeURIComponent(favorecido)}`;
+      window.location.href = `/pedidos-insercao-v2?favorecido=${encodeURIComponent(favorecido)}`;
     });
     btnNovoClienteTopo.addEventListener('click', limparFormulario);
     btnCancelarEdicao.addEventListener('click', limparFormulario);

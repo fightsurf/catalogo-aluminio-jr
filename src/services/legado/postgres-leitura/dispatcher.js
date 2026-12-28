@@ -150,6 +150,7 @@ function createDispatcher({ services = {} } = {}) {
     }
     if (path === '/api/carradas/detalhes-producao-lista') return list(await service('carradas').listarCarradasDetalhesProducao(filters));
     if (path === '/api/carradas/resumo-producao-lista') return list(await service('carradas').listarCarradasComResumoProducao(filters));
+    if (path === '/api/carradas/selecao-pedido') return list(await service('carradas').listarSelecaoPedido(filters.codigo));
     if (path === '/api/carradas') return list(await service('carradas').listarCarradas());
     if ((match = path.match(/^\/api\/carradas\/([0-9]+)\/carradas-disponiveis$/))) return list(await service('carradas').listarCarradasDisponiveis(match[1], filters.dias));
     if ((match = path.match(/^\/api\/carradas\/([0-9]+)$/))) return { dado: missing(await service('carradas').buscarDetalheCarrada(match[1]), 'Carrada não encontrada.') };

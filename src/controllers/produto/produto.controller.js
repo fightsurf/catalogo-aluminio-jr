@@ -3,7 +3,13 @@ const cloudflareR2Service = require('../../services/cloudflare/cloudflareR2.serv
 
 async function listar(req, res) {
     try {
-        const { busca, ativos, perfil } = req.query;
+        const { busca, ativos, perfil, campos, ids } = req.query;
+
+        if (campos === 'pedido') {
+            const data = await produtoService.listarParaPedido({ busca, ids });
+            res.set('Cache-Control', 'no-store');
+            return res.json({ success: true, data });
+        }
 
         const dados = await produtoService.listar({
             busca,
@@ -13,7 +19,7 @@ async function listar(req, res) {
 
         res.json({ success: true, data: dados });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        res.status(error.status === 400 ? 400 : 500).json({ success: false, message: error.message });
     }
 }
 

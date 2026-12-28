@@ -266,7 +266,8 @@ app.use('/api/saidas', saidaRoutes);
 app.use('/api/fechamento-mensal', fechamentoMensalRoutes);
 app.use('/api/legado/pedidos-insercao-v2', pedidosInsercaoLegadoV2Routes);
 app.use('/api/legado/pedidos-insercao-v2/promocao-posvenda', promocaoPosVendaRoutes);
-app.use('/legado/pedidos-insercao-v2', pedidosInsercaoLegadoV2ViewRoutes);
+app.use('/pedidos-insercao-v2', pedidosInsercaoLegadoV2ViewRoutes);
+app.use('/legado/pedidos-insercao-v2', (req, res) => res.redirect(308, req.originalUrl.replace(/^\/legado\/pedidos-insercao-v2(?=\/|\?|$)/, '/pedidos-insercao-v2')));
 app.use('/legado/pedidos-insercao-mobile', pedidosInsercaoMobileViewRoutes);
 app.use('/api/whatsapp', envioWhatsappRoutes);
 // Central administrativa de configuração de envios e monitoramento.
