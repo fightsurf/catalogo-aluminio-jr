@@ -522,47 +522,17 @@ async function calcularESalvarVolumesPedido(idMestre, payload={}) {
 }
 
 
-// O PostgreSQL possui lançamentos de crédito vinculados ao pedido. É obrigatório
-// bloqueá-los antes de tentar qualquer gravação no Firebird; falha na consulta
-// também impede a alteração (fail closed).
-async function verificarLancamentosCreditoPedido(pedido) {
-  const pool = require('../../../../db/connection');
-  const existe = await pool.query("SELECT to_regclass('cliente_credito_lancamentos') AS tabela");
-  if (!existe.rows[0]?.tabela) return;
-  const resposta = await pool.query(`
-    SELECT id FROM cliente_credito_lancamentos
-    WHERE (origem_empresa = $1 AND origem_saida = $2 AND origem_pdv = $3)
-       OR (origem_saida IS NULL AND favorecido = $4 AND numero_pedido = $5)
-    LIMIT 1
-  `, [pedido.empresa, pedido.saida ?? pedido.idMestre, pedido.pdv,
-      pedido.cliente?.favorecido, String(pedido.numero || '')]);
-  if (resposta.rows.length) {
-    throw new Error('Troca bloqueada: há lançamentos de crédito do cliente vinculados a este pedido.');
-  }
-}
-
 async function alterarClientePedido(idMestre, payload = {}) {
-  if (mutacoesNativasHabilitadas()) {
-    exigirCamposNativos(payload,['versao','novoFavorecido','favorecidoAtual']);
-    return (await require('../../pedidos/pedidos-escrita.service').mutarComDetalhe(idMestre,'trocar_cliente',payload)).detalhe;
+  if (!edicaoNativaHabilitada()) {
+    throw new Error('Edição de pedidos não habilitada no PostgreSQL. Nenhum dado gravado.');
   }
-  if (payload.versao !== undefined) throw new Error('Troca de cliente nativa ainda não habilitada. Nenhum dado gravado.');
-  const pedido = await buscarDetalhePedido(idMestre);
-  if (!pedido) throw new Error('Pedido não encontrado.');
-  const favorecidoAtual = Number(pedido.cliente?.favorecido);
-  if (!Number.isInteger(favorecidoAtual) || favorecidoAtual <= 0) {
-    throw new Error('Não foi possível identificar o cliente atual do pedido.');
+  exigirCamposNativos(payload, ['versao', 'novoFavorecido', 'favorecidoAtual']);
+  if (typeof payload.versao !== 'string' || !payload.versao.trim()) {
+    throw new Error('Pedido sem versão de edição. Reabra o pedido antes de trocar o cliente.');
   }
-  if (Number(payload.favorecidoAtual) !== favorecidoAtual) {
-    throw new Error('O pedido foi atualizado. Recarregue-o antes de trocar o cliente.');
-  }
-  await verificarLancamentosCreditoPedido(pedido);
-
-  const response = await legadoBridgeService.put(
-    `/api/legado/pedidos/${idMestre}/cliente`,
-    { novoFavorecido: payload?.novoFavorecido, favorecidoAtual }
-  );
-  return normalizarPedido(response?.data || {});
+  // O escritor verifica o cliente atual e os vínculos de crédito e pagamento na mesma transação.
+  const escritor = require('../../pedidos/pedidos-escrita.service');
+  return (await escritor.mutarComDetalhe(idMestre, 'trocar_cliente', payload)).detalhe;
 }
 
 // Conferência adicional para os consumidores antigos de valor embutido.
@@ -583,7 +553,7 @@ function exigirCamposNativos(payload,campos){
     throw Object.assign(new Error('Campos não suportados nesta etapa.'),{pedidoNaoGravado:true,status:400});
   }
 }
-// Liberação da edição e do cálculo de volumes independente das demais operações.
+// A edição individual inclui a troca de cliente e o cálculo de volumes.
 function edicaoNativaHabilitada(){
   return mutacoesNativasHabilitadas() ||
     (process.env.PEDIDOS_V2_EDICAO_POSTGRES==='1' && process.env.PEDIDOS_V2_PROJECAO==='1');
@@ -696,7 +666,7 @@ async function atualizarPedido(idMestre, payload = {}, opcoes = {}) {
 
 
 // Liberação isolada do cancelamento e da cópia, mantendo os demais
-// escritores (inserção geral, troca de cliente, partição etc.) sob suas flags.
+// escritores (inserção geral, edição, partição etc.) sob suas flags.
 function operacoesPedidoHabilitadas(){
   return mutacoesNativasHabilitadas() ||
     (process.env.PEDIDOS_V2_OPERACOES_POSTGRES==='1' && process.env.PEDIDOS_V2_PROJECAO==='1');

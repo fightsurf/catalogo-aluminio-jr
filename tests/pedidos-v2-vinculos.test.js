@@ -183,6 +183,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  for(const [inserir,limpar,ref] of casos){
   await query(inserir,[ref]);
   await assert.rejects(()=>service.editar(alvo.saidaCompat,{versao:alvo.versao,volumes:4}),/dependências/);
+  await assert.rejects(()=>service.mutarComDetalhe(alvo.saidaCompat,'trocar_cliente',{versao:alvo.versao,favorecidoAtual:257436,novoFavorecido:257437}),/dependências/);
   await assert.rejects(()=>service.copiar(alvo.saidaCompat,{versao:alvo.versao,carrada_codigo:1718}),/dependências/);
   const cancelamento=await service.mutarComDetalhe(alvo.saidaCompat,'cancelar',{versao:alvo.versao,motivo:'TESTE'},{testeReversao:true});
   assert.equal(cancelamento.detalhe.situacao,'C');
@@ -252,6 +253,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  t.after(()=>{for(const [k,v] of Object.entries(ambiente)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
  const apiPedido=(await service.inserir(payload)).pedido,id=apiPedido.saidaCompat;
  await assert.rejects(()=>legado.atualizarPedido(id,{versao:apiPedido.versao,obs:'NÃO GRAVAR'}),/ainda não habilitada/);
+ await assert.rejects(()=>legado.alterarClientePedido(id,{versao:apiPedido.versao,favorecidoAtual:257436,novoFavorecido:257437}),/não habilitada/);
  process.env.PEDIDOS_V2_MUTACOES='1';
  const app=express();app.use(express.json());app.use(require('../src/middlewares/adminAuth.middleware').authRoutes);app.use('/api/legado',router);app.use('/api/legado/pedidos-insercao-v2',routerInsercao);
  const servidor=app.listen(0,'127.0.0.1');await once(servidor,'listening');
@@ -385,8 +387,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   process.env.PEDIDOS_V2_HISTORICO_EDICAO='1';
   const h=await leitor.consultarDetalheEditavel(10001);
   assert.equal(h.historicoPostgresV2,true);assert.equal(h.empresa,5);assert.equal(h.pdv,3);assert.equal(h.numero,'0030000');
-  // Produção pode liberar somente a edição: sem habilitar inserção,
-  // cancelamento, cópia ou outras mutações.
+  // A edição individual inclui a troca de cliente, sem liberar inserção, cancelamento ou cópia.
   Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'0',PEDIDOS_V2_MUTACOES:'0',PEDIDOS_V2_EDICAO_POSTGRES:'1'});
   try{
    const histPath='/api/legado/pedidos/10001';
@@ -409,7 +410,33 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
    assert.equal((await leitor.consultarDetalheEditavel(10001)).obs,'EDIÇÃO POSTGRES');
    res=await req(histPath+'/calcular-volumes','POST',{versao:salvo.versao},auth);
    assert.equal(res.status,200);
-   assert.equal((await res.json()).data.volumes,5);
+   const volumes=(await res.json()).data;
+   assert.equal(volumes.volumes,5);
+   const troca={versao:volumes.versao,favorecidoAtual:257436,novoFavorecido:257437};
+   res=await req(histPath+'/cliente','PUT',{...troca,versao:undefined},auth);
+   assert.equal(res.status,400);
+   assert.match((await res.json()).message,/sem versão de edição/);
+   res=await req(histPath+'/cliente','PUT',{...troca,favorecidoAtual:257438},auth);
+   assert.equal(res.status,400);
+   assert.match((await res.json()).message,/Cliente atual divergente/);
+   res=await req(histPath+'/cliente','PUT',troca,auth);
+   const resposta=await res.json();
+   assert.equal(res.status,200,resposta.message);
+   const novo=resposta.data;
+   assert.equal(novo.cliente.favorecido,257437);
+   assert.notEqual(novo.versao,volumes.versao);
+   assert.equal(novo.numero,salvo.numero);
+   assert.equal(novo.total,salvo.total);
+   assert.equal(novo.volumes,5);
+   assert.deepEqual(novo.itens,salvo.itens);
+   assert.deepEqual(novo.carradaAtual,salvo.carradaAtual);
+   assert.equal((await leitor.consultarDetalheEditavel(10001)).cliente.favorecido,257437);
+   const voltar={versao:novo.versao,favorecidoAtual:257437,novoFavorecido:257436};
+   res=await req(histPath+'/cliente','PUT',{...voltar,versao:troca.versao},auth);
+   assert.equal(res.status,400);
+   assert.match((await res.json()).message,/Versão desatualizada/);
+   res=await req(histPath+'/cliente','PUT',voltar,auth);
+   assert.equal(res.status,200);
   }finally{Object.assign(process.env,{PEDIDOS_V2_ESCRITA:'1',PEDIDOS_V2_MUTACOES:'1',PEDIDOS_V2_EDICAO_POSTGRES:'0'});}
   const atualHist=await leitor.consultarDetalheEditavel(10001);
   const alterar={versao:atualHist.versao,itens:[{saidaItem:15001,item:104635,descricao:'HIST 1',quantidade:2,preco:35},{item:104635,descricao:'NOVO',quantidade:1,preco:2}]};
