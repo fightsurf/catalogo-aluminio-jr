@@ -269,7 +269,7 @@ async function testarCicloCarradas(payload,destino,numeroHistorico){
 
 // Mutações nativas, deliberadamente restritas a pedidos novos, sem efeitos externos.
 // A versão exata do banco impede gravar por cima de uma edição ou movimentação concorrente.
-// O bloqueio de dependências preserva créditos, pagamentos, expedição e auditoria.
+// O bloqueio de dependências protege edições e cópias; cancelamento preserva os vínculos existentes.
 const DEPENDENCIAS=[
  ['erp_operacional.pagamentos_v2','numero_pedido=$1'],
  ['erp_operacional.pedido_valor_embutido_v2','numero_pedido=$1'],
@@ -286,7 +286,7 @@ const DEPENDENCIAS=[
 function validarCampos(obj,campos){
  if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!campos.includes(k)))throw new Error('Campos não suportados nesta etapa.');
 }
-async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false}={}){
+async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false,permitirDependencias=false}={}){
  if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new Error('Identificador técnico inválido.');
  await c.query('SELECT pg_advisory_xact_lock(78219406)');
  let r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE saida_compat=$1 FOR UPDATE',[id]);
@@ -330,7 +330,7 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHi
   }
  }
  const dependencias=await c.query('SELECT EXISTS('+DEPENDENCIAS.filter(([t])=>!editarValorEmbutido||t!=='erp_operacional.pedido_valor_embutido_v2').map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
- if(dependencias.rows[0].bloqueado)throw new Error('Pedido com dependências financeiras, fiscais, comerciais ou de expedição.');
+ if(dependencias.rows[0].bloqueado&&!permitirDependencias)throw new Error('Pedido com dependências financeiras, fiscais, comerciais ou de expedição.');
  return {h,itens,link:links[0]??null,mapa};
 }
 function totalValido(centavos){
@@ -538,7 +538,8 @@ async function cancelarNaTransacao(c,id,payload,{testeHistorico=false}={}){
  validarCampos(payload,['versao','motivo']);
  const motivo=String(payload.motivo??'').trim();
  if(!motivo||motivo.length>500)throw new Error('Informe o motivo do cancelamento (até 500 caracteres).');
- const {h,link,mapa}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true,testeHistorico});
+ // Cancelamento altera somente a situação e os dados de cancelamento; não apaga dependências.
+ const {h,link,mapa}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true,testeHistorico,permitirDependencias:true});
  const r=await c.query("UPDATE "+H+" SET situacao='C',datacancelamento=(now() AT TIME ZONE 'America/Sao_Paulo')::date,motivocancelamento=$2,dtmodificacao="+VERSAO_NOVA+" WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[h.numero_pedido,motivo]);
  await c.query("UPDATE "+I+" SET situacao='C' WHERE numero_pedido=$1",[h.numero_pedido]);
  return {sucesso:true,numero:h.numero_pedido,saidaCompat:id,versao:r.rows[0].versao,codigoVinculo:link?.codigo??null,situacao:'C',historico:!!mapa};
