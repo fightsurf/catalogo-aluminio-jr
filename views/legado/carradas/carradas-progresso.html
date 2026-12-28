@@ -3009,7 +3009,7 @@
 
           const favorecidoCliente = pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido || '';
           const extratoCreditoLink = fase.codigo === 'PAGAMENTO_QUITADO' && faseData.baixadoParaCredito && favorecidoCliente
-            ? `<a href="/legado/clientes-creditos/extrato?favorecido=${encodeURIComponent(favorecidoCliente)}" class="manual-link done" target="_blank" rel="noopener noreferrer" title="Abrir extrato de crédito deste cliente em uma nova aba">ver extrato</a>`
+            ? `<a href="/clientes-creditos/extrato?favorecido=${encodeURIComponent(favorecidoCliente)}" class="manual-link done" target="_blank" rel="noopener noreferrer" title="Abrir extrato de crédito deste cliente em uma nova aba">ver extrato</a>`
             : '';
 
           const exibirSilentLink = (

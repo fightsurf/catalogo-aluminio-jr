@@ -199,6 +199,11 @@ app.use('/legado/pagamentos', pagamentosLegadoViewRoutes);
 app.use('/api/legado/cheques', chequesLegadoRoutes);
 app.use('/legado/cheques', chequesLegadoViewRoutes);
 app.use('/api/legado/clientes-creditos', clientesCreditosLegadoRoutes);
+app.get('/clientes-creditos/extrato', require('./src/controllers/legado/clientes-creditos/clientes-creditos.view.controller').abrirExtrato);
+app.get('/legado/clientes-creditos/extrato', (req, res) => {
+  const inicio = req.originalUrl.indexOf('?');
+  return res.redirect(308, '/clientes-creditos/extrato' + (inicio < 0 ? '' : req.originalUrl.slice(inicio)));
+});
 app.use('/legado/clientes-creditos', clientesCreditosLegadoViewRoutes);
 app.use('/api/legado/vendedores', vendedoresLegadoRoutes);
 app.use('/legado/vendedores', vendedoresLegadoViewRoutes);

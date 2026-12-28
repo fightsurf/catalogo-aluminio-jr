@@ -10,6 +10,19 @@
     .btn-whatsapp{background:#128c4c;color:#fff;gap:7px}
     .btn-whatsapp:disabled{opacity:.55;cursor:wait}
     .btn-whatsapp svg{width:19px;height:19px;fill:currentColor;flex:none}
+    .pagamento-cabecalho{margin-bottom:12px}
+    .pagamento-cabecalho .tabs{margin-top:10px}
+    .observacao-atalhos{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+    .observacao-atalhos button{width:36px;height:32px;min-height:32px;padding:4px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#111827}
+    .observacao-atalhos button:hover{background:#f3f4f6}
+    .observacao-atalhos .santander-icone{display:block;width:23px;height:23px;overflow:hidden}
+    .observacao-atalhos .santander-icone img{display:block;width:auto;height:23px;max-width:none}
+    .observacao-atalhos .bb-icone{display:block;width:23px;height:23px;object-fit:contain}
+    .observacao-atalhos svg{width:22px;height:22px;color:#047857}
+    .movimentacoes-cabecalho{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+    .movimentacoes-cabecalho .btn-whatsapp{width:34px;height:34px;min-height:34px;padding:7px;border-radius:9px}
+    .credito-pendente{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px;margin-bottom:12px}
+    .credito-pendente[hidden],#btnConferirCredito[hidden]{display:none!important}
     .whatsapp-previa{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow-y:auto;background:#f9fafb;border:1px solid var(--line);border-radius:12px;padding:12px;font:14px/1.55 Arial,Helvetica,sans-serif;margin:12px 0 0}
   </style>
 </head>
@@ -20,13 +33,13 @@
         <h1 id="titulo">Extrato do Cliente</h1>
         <p class="muted">Extrato permanente: débitos aumentam a dívida; pagamentos reduzem.</p>
       </div>
-      <div class="actions">
-        <button id="btnAjusteDebito" class="btn-secondary" type="button">Ajuste débito</button>
-        <button id="btnAjusteCredito" class="btn-secondary" type="button">Ajuste crédito</button>
-        <a class="btn btn-secondary" href="/legado/clientes-creditos">Voltar</a>
-      </div>
+
     </div>
     <div id="status" class="status"></div>
+    <div id="creditoPendente" class="credito-pendente" hidden>
+      <span>Há um lançamento de pagamento aguardando confirmação.</span>
+      <button id="btnConferirCredito" class="btn-secondary btn-small" type="button" hidden>Conferir lançamento pendente</button>
+    </div>
     <section class="panel">
       <div class="grid">
         <div class="box"><strong>Total de débitos</strong><div id="totalDebito" class="valor">R$ 0,00</div></div>
@@ -35,7 +48,13 @@
       </div>
     </section>
     <section class="panel">
-      <div class="topbar" style="margin-bottom:12px;"><div><h2>Registrar pagamento</h2><p class="muted">PIX/à vista ou cheque. O pagamento entra na tabela atual do sistema e no extrato.</p></div><div class="tabs"><button id="btnVista" class="btn-secondary active" type="button">À vista</button><button id="btnCheque" class="btn-secondary" type="button">Cheque</button></div></div>
+      <div class="pagamento-cabecalho">
+        <h2>Registrar pagamento</h2>
+        <div class="tabs">
+          <button id="btnVista" class="btn-secondary active" type="button">À vista</button>
+          <button id="btnCheque" class="btn-secondary" type="button">Cheque</button>
+        </div>
+      </div>
       <form id="formPagamento">
         <div class="form-grid">
           <div class="field"><label for="valor">Valor</label><input id="valor" type="text" inputmode="decimal" placeholder="0,00" required /></div>
@@ -43,15 +62,26 @@
           <div id="campoDataVencimento" class="field" style="display:none"><label for="dataVencimento">Vencimento do cheque</label><input id="dataVencimento" type="date" /></div>
           <div id="campoNumeroCheque" class="field" style="display:none"><label for="numeroCheque">Número do cheque</label><input id="numeroCheque" type="text" maxlength="10" /></div>
           <div id="campoTitularCheque" class="field" style="display:none"><label for="titularCheque">Titular</label><input id="titularCheque" type="text" maxlength="100" /></div>
-          <div class="field"><label for="observacao">Observação</label><input id="observacao" type="text" maxlength="300" /></div>
+          <div class="field">
+            <label for="observacao">Observação</label>
+            <input id="observacao" type="text" maxlength="300" />
+            <div class="observacao-atalhos" aria-label="Atalhos de observação">
+              <button type="button" data-atalho-observacao="santander" title="Pix Santander" aria-label="Pix Santander">
+                <span class="santander-icone" aria-hidden="true"><img src="https://upload.wikimedia.org/wikipedia/commons/b/b8/Banco_Santander_Logotipo.svg" alt="" /></span>
+              </button>
+              <button type="button" data-atalho-observacao="bb" title="Pix Banco do Brasil" aria-label="Pix Banco do Brasil">
+                <img class="bb-icone" src="https://upload.wikimedia.org/wikipedia/commons/4/42/Logotipo_do_Banco_do_Brasil_%28s%C3%ADmbolo%29.svg" alt="" aria-hidden="true" />
+              </button>
+              <button type="button" data-atalho-observacao="dinheiro" title="Dinheiro em espécie" aria-label="Dinheiro em espécie">
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M5 9h1m12 6h1"/>
+                </svg>
+              </button>
+            </div>
+          </div>
           <div class="actions">
             <button class="btn-primary" type="submit">Registrar pagamento</button>
             <button id="btnRegistrarDivida" class="btn-secondary" type="button">Registrar dívida</button>
-            <button id="btnConferirCredito" class="btn-secondary" type="button" hidden>Conferir lançamento pendente</button>
-            <button id="btnWhatsappExtrato" class="btn-whatsapp" type="button" title="Enviar saldo atualizado do extrato por WhatsApp">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.966-.273-.099-.472-.149-.67.149-.198.297-.767.966-.94 1.164-.173.198-.347.223-.644.075-.297-.149-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.058-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.52.149-.173.198-.297.297-.495.099-.198.05-.372-.025-.52-.074-.149-.669-1.612-.916-2.206-.242-.579-.487-.5-.669-.51-.173-.008-.372-.01-.57-.01s-.52.074-.792.372c-.272.297-1.04 1.016-1.04 2.479s1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.077 4.487.709.306 1.263.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.4 7.617h-.004a9.9 9.9 0 0 1-5.031-1.378l-.361-.214-3.74.981.998-3.647-.235-.374a9.9 9.9 0 0 1-1.516-5.274c.002-5.469 4.451-9.918 9.922-9.918a9.85 9.85 0 0 1 7.017 2.909 9.85 9.85 0 0 1 2.907 7.017c-.002 5.47-4.451 9.92-9.912 9.92m8.437-18.337A11.86 11.86 0 0 0 12.008 0C5.388 0 .002 5.385 0 12.008c-.001 2.117.552 4.184 1.605 6.006L0 24l6.125-1.606a11.97 11.97 0 0 0 5.877 1.498h.005c6.623 0 12.01-5.386 12.013-12.008a11.87 11.87 0 0 0-3.493-8.442Z"/></svg>
-              WhatsApp
-            </button>
           </div>
         </div>
       </form>
@@ -139,7 +169,15 @@
         </form>
       </div>
     </div>
-    <section class="panel"><h2 style="margin-bottom:12px;">Movimentações</h2><div id="extrato"></div></section>
+    <section class="panel">
+      <div class="movimentacoes-cabecalho">
+        <h2>Movimentações</h2>
+            <button id="btnWhatsappExtrato" class="btn-whatsapp" type="button" title="Enviar saldo atualizado do extrato por WhatsApp" aria-label="Enviar saldo atualizado do extrato por WhatsApp">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.966-.273-.099-.472-.149-.67.149-.198.297-.767.966-.94 1.164-.173.198-.347.223-.644.075-.297-.149-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.058-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.52.149-.173.198-.297.297-.495.099-.198.05-.372-.025-.52-.074-.149-.669-1.612-.916-2.206-.242-.579-.487-.5-.669-.51-.173-.008-.372-.01-.57-.01s-.52.074-.792.372c-.272.297-1.04 1.016-1.04 2.479s1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.077 4.487.709.306 1.263.489 1.694.625.712.227 1.36.195 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.4 7.617h-.004a9.9 9.9 0 0 1-5.031-1.378l-.361-.214-3.74.981.998-3.647-.235-.374a9.9 9.9 0 0 1-1.516-5.274c.002-5.469 4.451-9.918 9.922-9.918a9.85 9.85 0 0 1 7.017 2.909 9.85 9.85 0 0 1 2.907 7.017c-.002 5.47-4.451 9.92-9.912 9.92m8.437-18.337A11.86 11.86 0 0 0 12.008 0C5.388 0 .002 5.385 0 12.008c-.001 2.117.552 4.184 1.605 6.006L0 24l6.125-1.606a11.97 11.97 0 0 0 5.877 1.498h.005c6.623 0 12.01-5.386 12.013-12.008a11.87 11.87 0 0 0-3.493-8.442Z"/></svg>
+            </button>
+      </div>
+      <div id="extrato"></div>
+    </section>
   </main>
   <script src="/js/pedido-requisicao.js"></script>
   <script>
@@ -282,11 +320,12 @@
       try{pendente=requisicoes.obter();}catch(e){erro=true;msg(e.message,'error');}
       const travado=gravandoCredito||Boolean(pendente)||erro;
       el.form.querySelector('button[type=submit]').disabled=travado||dados?.escritaHabilitada!==true;
+      document.getElementById('creditoPendente').hidden=!pendente;
       document.getElementById('btnConferirCredito').hidden=!pendente;
       document.getElementById('btnConferirCredito').disabled=gravandoCredito;
       el.formEdicao.querySelector('button[type=submit]').disabled=travado;
       // Uma resposta incerta não autoriza criar outra operação financeira.
-      [el.btnRegistrarDivida,el.btnAjusteDebito,el.btnAjusteCredito].forEach(b=>b.disabled=travado);
+      [el.btnRegistrarDivida,el.btnAjusteDebito,el.btnAjusteCredito].filter(Boolean).forEach(b=>b.disabled=travado);
     }
     async function enviarCredito(registro){
       if(gravandoCredito)return;
@@ -621,6 +660,20 @@
       }
     }
 
+    const textosAtalhoObservacao = {
+      santander: 'Pix realizado na conta PJ Santander Alumínio JR.',
+      bb: 'Pix realizado na conta pessoa física George Fernandes Maia.',
+      dinheiro: 'Pagamento realizado em dinheiro em espécie.'
+    };
+    document.querySelectorAll('[data-atalho-observacao]').forEach(botao => {
+      botao.addEventListener('click', () => {
+        const texto = textosAtalhoObservacao[botao.dataset.atalhoObservacao];
+        if (!texto) return;
+        el.observacao.value = texto;
+        el.observacao.dispatchEvent(new Event('input', { bubbles: true }));
+        el.observacao.focus();
+      });
+    });
     el.btnVista.addEventListener('click', () => setTipo('V'));
     el.btnCheque.addEventListener('click', () => setTipo('C'));
     el.form.addEventListener('submit', salvar);
@@ -640,8 +693,8 @@
       if (evento.target === el.modalDivida) fecharDivida();
     });
     el.formDivida.addEventListener('submit', salvarDivida);
-    el.btnAjusteDebito.addEventListener('click', () => abrirAjuste('DEBITO'));
-    el.btnAjusteCredito.addEventListener('click', () => abrirAjuste('CREDITO'));
+    el.btnAjusteDebito?.addEventListener('click', () => abrirAjuste('DEBITO'));
+    el.btnAjusteCredito?.addEventListener('click', () => abrirAjuste('CREDITO'));
     el.btnFecharAjuste.addEventListener('click', fecharAjuste);
     el.btnCancelarAjuste.addEventListener('click', fecharAjuste);
     el.modalAjuste.addEventListener('click', (evento) => {

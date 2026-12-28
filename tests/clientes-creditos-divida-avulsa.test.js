@@ -136,7 +136,7 @@ test('extrato exibe movimentações recentes primeiro sem alterar o saldo histó
 test('pagamento no extrato confirma excedente e reenvia exatamente a requisição pendente',async t=>{
   const {JSDOM}=require('jsdom'),crypto=require('node:crypto');
   const html=fs.readFileSync(path.resolve(__dirname,'../views/legado/clientes-creditos/clientes-creditos-extrato.html'),'utf8');
-  const dom=new JSDOM(html,{url:'https://teste.local/legado/clientes-creditos/extrato?favorecido=123',runScripts:'outside-only'}),w=dom.window,d=w.document;
+  const dom=new JSDOM(html,{url:'https://teste.local/clientes-creditos/extrato?favorecido=123',runScripts:'outside-only'}),w=dom.window,d=w.document;
   t.after(()=>w.close());Object.defineProperty(w.crypto,'randomUUID',{value:crypto.randomUUID});
   const version=crypto.randomUUID(),writes=[];let confirms=0,saldo=5,failed=false;
   w.confirm=()=>{confirms++;return true;};

@@ -1023,7 +1023,7 @@
                 <button type="button" id="btnBaixaCredito" class="btn-secondary" ${podeBaixarCredito ? '' : 'disabled'}>
                   Baixa para crédito
                 </button>
-                ${estado.resumo.baixadoParaCredito ? `<a class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center;" href="/legado/clientes-creditos/extrato?favorecido=${encodeURIComponent(estado.pedidoSelecionado.favorecido || estado.pedidoSelecionado.cliente?.favorecido || '')}" target="_blank" rel="noopener noreferrer">Extrato do cliente</a>` : ''}
+                ${estado.resumo.baixadoParaCredito ? `<a class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center;" href="/clientes-creditos/extrato?favorecido=${encodeURIComponent(estado.pedidoSelecionado.favorecido || estado.pedidoSelecionado.cliente?.favorecido || '')}" target="_blank" rel="noopener noreferrer">Extrato do cliente</a>` : ''}
               </div>
               ${excedenteAviso}
               ${baixaCreditoAviso}
