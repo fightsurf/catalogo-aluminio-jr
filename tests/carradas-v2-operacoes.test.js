@@ -99,7 +99,16 @@ test('carradas V2: identidade exata, vínculo estável, bloqueios e edição at�
  assert.deepEqual(after.vinculos[1],before.vinculos[1]);
  await assert.rejects(()=>s.mover(10,11,'01'),/não pertence/);
  await assert.rejects(()=>s.adicionar(11,{numero:'04'}),/histórico ausente/);
- await assert.rejects(()=>s.adicionar(11,{numero:'05'}),/expedido/);
+ // Expedidos podem ter a carrada preenchida e corrigida, sem perder a data.
+ await s.adicionar(11,{numero:'05'});
+ await db.exec("UPDATE erp_operacional.carradas_pedidos_v2 SET entrega=decode('4e','hex'),obs_entrega='Observação logística' WHERE numero_pedido=5");
+ assert.deepEqual(await s.mover(11,10,'05'),{origem:11,destino:10,numero:'05'});
+ assert.equal((await s.alterarPorSaida(601,11)).carradaAtual.codigo,11);
+ assert.deepEqual((await query("SELECT h.campo01,convert_from(v.entrega,'UTF8') AS entrega,v.obs_entrega FROM erp_operacional.pedidos_v2 h JOIN erp_operacional.carradas_pedidos_v2 v USING(numero_pedido) WHERE h.numero_pedido=5")).rows[0],{campo01:'26/12/2026',entrega:'N',obs_entrega:'Observação logística'});
+ await assert.rejects(()=>s.alterarPorSaida(601,null),/Pedido expedido/);
+ await db.exec("UPDATE erp_operacional.carradas_pedidos_v2 SET entrega=decode('53','hex') WHERE numero_pedido=5");
+ await assert.rejects(()=>s.mover(11,10,'05'),/entregue/);
+ await db.exec('DELETE FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=5');
  await s.adicionar(11,{numero:'03'});
  await s.adicionar(11,{numero:'03'});
  const nova=(await query('SELECT * FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=3')).rows;
