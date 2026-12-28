@@ -31,7 +31,7 @@
 <main class="page">
   <header class="header">
     <div><div class="eyebrow">Financeiro / Cheques</div><h1 id="page-title">Controle de cheques</h1><p id="page-subtitle" class="muted">Consulta e encaminhamentos de cheques.</p></div>
-    <div class="header-actions"><button id="movimento-pendente" class="btn" type="button" hidden>Conferir operação pendente</button><button id="open-available" class="btn" type="button">Cheques disponíveis</button><a id="open-draft" class="btn primary" href="/cheques/controle/preparar">+ Preparar encaminhamento</a><a id="back-to-control" class="btn" href="/cheques/controle" hidden>Voltar ao controle de cheques</a></div>
+    <div class="header-actions"><button id="movimento-pendente" class="btn" type="button" hidden>Conferir operação pendente</button><button id="open-available" class="btn" type="button">Cheques disponíveis</button><a id="open-search" class="btn" href="/cheques/controle/localizar">Localizar cheques</a><a id="open-draft" class="btn primary" href="/cheques/controle/preparar">+ Preparar encaminhamento</a><a id="back-to-control" class="btn" href="/cheques/controle" hidden>Voltar ao controle de cheques</a></div>
   </header>
   <div id="alert" class="notice hide" role="alert"></div>
     <article id="forward-main" class="panel forward-list"><div class="panelhead"><div><h2>Últimos encaminhamentos</h2><p class="muted">Até 30 encaminhamentos, do mais recente para o mais antigo.</p></div></div>
@@ -397,7 +397,7 @@
     document.title='Preparar encaminhamento · Alumínio JR';
     $('page-title').textContent='Preparar encaminhamento';$('page-subtitle').hidden=true;
     $('forward-main').hidden=true;$('draft-page').hidden=false;
-    $('open-draft').hidden=true;$('open-available').hidden=true;$('back-to-control').hidden=false;
+    $('open-draft').hidden=true;$('open-available').hidden=true;$('open-search').hidden=true;$('back-to-control').hidden=false;
     $('draft-date').value=today();state.saveUncertain=false;draftNotice('draft-save-status','');
     try{const p=requisicoes.obter();if(p)draftNotice('draft-save-status','Encaminhamento pendente: '+p.payload.cheques.length+' cheque(s), '+money(p.payload.cheques.reduce((n,x)=>n+Number(x.valorEsperado),0))+'. Reenvie a mesma requisição para conferir.','warn');}catch(e){state.saveUncertain=true;draftNotice('draft-save-status',e.message,'error');}
     loadAvailable();loadSuppliers();
@@ -408,3 +408,4 @@
 </script>
 </body>
 </html>
+

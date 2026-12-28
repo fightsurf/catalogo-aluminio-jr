@@ -39,6 +39,18 @@ function failure(res, error) {
 
 router.get('/', controller.listarCheques);
 
+// Localização individual: consulta autenticada, paginada e somente leitura.
+router.get('/localizar', requireAuth, async (req, res) => {
+  try {
+    const cheques = require('../../../services/legado/postgres-leitura/cheques.service');
+    return res.json({ success: true, ...await cheques.localizarCheques(req.query || {}) });
+  } catch (error) {
+    if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
+    console.error('[cheques] Localização indisponível:', error.code || 'CONSULTA_FALHOU');
+    return res.status(502).json({ success: false, message: 'Não foi possível localizar os cheques no PostgreSQL.' });
+  }
+});
+
 // Estoque de cheques: leitura PostgreSQL, sem recorrer ao Firebird ou à ponte.
 router.get('/disponiveis', requireAuth, async (req, res) => {
   try {

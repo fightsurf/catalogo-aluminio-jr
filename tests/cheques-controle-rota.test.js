@@ -10,16 +10,16 @@ const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 test('controle de cheques tem rota própria, redireciona links antigos e preserva a consulta e a API', () => {
   const registers = [];
   const app = {
-    get(route, handler) { registers.push({ method: 'get', route, handler }); },
+    get(route, ...handlers) { registers.push({ method: 'get', route, handler: handlers.at(-1), handlers }); },
     use(route, handler) { registers.push({ method: 'use', route, handler }); }
   };
-  const api = {}, view = {};
+  const api = {}, view = {}, requireAuth = () => {};
   const controller = require('../src/controllers/legado/cheques/cheques.view.controller');
   const start = server.indexOf("app.use('/api/legado/cheques',");
   const end = server.indexOf("app.use('/api/legado/clientes-creditos',", start);
   assert.ok(start >= 0 && end > start);
   vm.runInNewContext(server.slice(start, end), {
-    app, chequesLegadoRoutes: api, chequesLegadoViewRoutes: view,
+    app, requireAuth, chequesLegadoRoutes: api, chequesLegadoViewRoutes: view,
     require(modulePath) {
       assert.equal(modulePath, './src/controllers/legado/cheques/cheques.view.controller');
       return controller;
@@ -27,13 +27,19 @@ test('controle de cheques tem rota própria, redireciona links antigos e preserv
   });
   assert.deepEqual(registers.map(r => `${r.method} ${r.route}`), [
     'use /api/legado/cheques', 'get /cheques/controle',
-    'get /cheques/controle/preparar', 'get /legado/cheques/controle',
+    'get /cheques/controle/preparar', 'get /cheques/controle/localizar', 'get /legado/cheques/controle',
     'get /legado/cheques/controle/preparar', 'use /legado/cheques'
   ]);
   assert.equal(registers[0].handler, api);
   assert.equal(registers[1].handler, controller.abrirControleCheques);
   assert.equal(registers[2].handler, controller.abrirControleCheques);
-  assert.equal(registers[5].handler, view);
+  assert.deepEqual(registers[3].handlers, [requireAuth, controller.abrirLocalizarCheques]);
+  assert.equal(registers[6].handler, view);
+  assert.equal(registers[3].handler({}, { sendFile(file) {
+    assert.equal(file, path.join(root, 'views/legado/cheques/localizar-cheques.html'));
+    assert.ok(fs.existsSync(file));
+    return 'ok';
+  } }), 'ok');
   const arquivoControle = path.join(root, 'views/legado/cheques/controle-cheques.html');
   for (const suffix of ['', '/preparar']) {
     const canonical = registers.find(r => r.route === '/cheques/controle' + suffix).handler;
@@ -60,6 +66,7 @@ test('controle de cheques tem rota própria, redireciona links antigos e preserv
   const controle = fs.readFileSync(arquivoControle, 'utf8');
   assert.match(controle, /<a\b(?=[^>]*id="open-draft")(?=[^>]*href="\/cheques\/controle\/preparar")[^>]*>/);
   assert.match(controle, /<a\b(?=[^>]*id="back-to-control")(?=[^>]*href="\/cheques\/controle")[^>]*>/);
+  assert.match(controle, /href="\/cheques\/controle\/localizar"/);
 });
 
 test('catálogo só exibe endereço canônico e preserva a personalização anterior', async () => {
@@ -80,6 +87,7 @@ test('catálogo só exibe endereço canônico e preserva a personalização ante
   assert.ok(catalog.find(app => app.rota === '/legado/cheques'));
   assert.ok(!catalog.find(app => app.rota === '/legado/cheques/controle'));
   assert.ok(!catalog.find(app => app.rota === '/cheques/controle/preparar'));
+  assert.ok(!catalog.find(app => app.rota === '/cheques/controle/localizar'));
   assert.ok(!catalog.find(app => app.rota === '/legado/cheques/controle/preparar'));
   let entry = catalog.find(app => app.rota === '/cheques/controle');
   assert.ok(entry);

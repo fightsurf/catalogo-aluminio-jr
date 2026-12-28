@@ -6,7 +6,7 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SERVER_FILE = path.join(ROOT, 'server.js');
 
 const EXCLUDED_PREFIXES = ['/api', '/auth', '/login', '/ws', '/mirian', '/ofertas/', '/pedido/'];
-const EXCLUDED_EXACT = new Set(['/bot/admin', '/hub/config', '/legado/pedidos', '/legado/pedidos-insercao-v2', '/legado/cheques/controle', '/cheques/controle/preparar', '/legado/cheques/controle/preparar']);
+const EXCLUDED_EXACT = new Set(['/bot/admin', '/hub/config', '/legado/pedidos', '/legado/pedidos-insercao-v2', '/legado/cheques/controle', '/cheques/controle/preparar', '/cheques/controle/localizar', '/legado/cheques/controle/preparar']);
 
 const OVERRIDES = {
   '/': { nome: 'Catálogo', categoria: 'Vendas', icone: 'store', descricao: 'Catálogo principal de produtos.' },

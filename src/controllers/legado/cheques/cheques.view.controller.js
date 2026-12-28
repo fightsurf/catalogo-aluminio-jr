@@ -12,7 +12,14 @@ function abrirControleCheques(req, res) {
   );
 }
 
+function abrirLocalizarCheques(req, res) {
+  return res.sendFile(
+    path.resolve(__dirname, '../../../../views/legado/cheques/localizar-cheques.html')
+  );
+}
+
 module.exports = {
   abrirPaginaCheques,
-  abrirControleCheques
+  abrirControleCheques,
+  abrirLocalizarCheques
 };

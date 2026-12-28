@@ -226,6 +226,12 @@ async function listarCheques(filtros = {},tx=db) {
     condicoes.push('GVP.VALOR <= ?');
     parametros.push(valorMax);
   }
+  if (filtros.localizacao === true && filtros.valorExato != null) {
+    // As importações históricas podem conter ponto flutuante. Compare o
+    // valor monetário em centavos, não a representação binária original.
+    condicoes.push('ROUND(GVP.VALOR::numeric, 2) = CAST(? AS NUMERIC)');
+    parametros.push(filtros.valorExato);
+  }
 
   const fornecedor = limparTexto(
     filtros.fornecedorEncaminhamento || filtros.fornecedor_encaminhamento
@@ -258,7 +264,8 @@ async function listarCheques(filtros = {},tx=db) {
   }
 
   const sql = `
-    SELECT
+    ${filtros.localizacao === true ? 'SELECT * FROM (' : ''}
+    SELECT ${filtros.localizacao === true ? 'DISTINCT ON (GVP.CODIGO)' : ''}
       GVP.CODIGO,
       ${filtros.disponiveis === true ? 'GVP.HISTORICO_ENCAMINHAVEL,' : 'false AS HISTORICO_ENCAMINHAVEL,'}
       GVP.VERSAO_OPERACAO,
@@ -295,11 +302,78 @@ async function listarCheques(filtros = {},tx=db) {
     LEFT JOIN FAVORECIDOS F3
       ON GCEN.FAVORECIDO = F3.FAVORECIDO
     WHERE ${condicoes.join('\n      AND ')}
-    ORDER BY GVP.DATA_VENCIMENTO ${filtros.disponiveis === true ? 'ASC' : 'DESC'} NULLS LAST, GVP.CODIGO DESC NULLS LAST
+    ${filtros.localizacao === true ? `
+    ORDER BY GVP.CODIGO, GCEN.DATA DESC NULLS LAST, GCES.CHEQUE_ENCAMINHA_COD DESC NULLS LAST
+    ) AS resultados
+    ORDER BY DATA_VENCIMENTO DESC NULLS LAST, CODIGO DESC NULLS LAST
+    LIMIT ? OFFSET ?` : `ORDER BY GVP.DATA_VENCIMENTO ${filtros.disponiveis === true ? 'ASC' : 'DESC'} NULLS LAST, GVP.CODIGO DESC NULLS LAST`}
   `;
 
+  if (filtros.localizacao === true) parametros.push(filtros.limite + 1, filtros.offset);
   const rows = await tx.query(sql, parametros, {estoqueCheques:filtros.disponiveis === true});
   return rows.map(mapCheque);
+}
+
+function filtroInvalido(message) {
+  return Object.assign(new Error(message), { status: 400, code: 'FILTRO_CHEQUE_INVALIDO' });
+}
+
+function filtrosLocalizacao(filtros) {
+  const campos = ['numeroCheque', 'valor', 'cliente', 'titularCheque', 'encaminhamentoInicial', 'encaminhamentoFinal', 'limite', 'offset'];
+  for (const campo of Object.keys(filtros)) {
+    if (!campos.includes(campo) || typeof filtros[campo] !== 'string') {
+      throw filtroInvalido('Filtro de localização inválido.');
+    }
+  }
+  const valores = Object.fromEntries(campos.map(campo => [campo, limparTexto(filtros[campo])]));
+  const { numeroCheque, valor, cliente, titularCheque, encaminhamentoInicial, encaminhamentoFinal } = valores;
+  if ([numeroCheque, valor, cliente, titularCheque, encaminhamentoInicial || encaminhamentoFinal].filter(Boolean).length !== 1) {
+    throw filtroInvalido('Informe apenas um critério de busca.');
+  }
+  const texto = { numeroCheque, cliente, titularCheque };
+  if (Object.values(texto).some(v => v.length > 200 || v.includes('\x00'))) throw filtroInvalido('Texto de busca inválido.');
+  let valorExato = null;
+  if (valor) {
+    // Aceita 1234.56, 1234,56 e 1.234,56, sem interpretação ambígua.
+    valorExato = /^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(valor) ? valor.replace(/\./g, '').replace(',', '.') : valor.replace(',', '.');
+    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(valorExato)) throw filtroInvalido('Informe um valor monetário válido (até duas casas decimais).');
+  }
+  let inicial = null, final = null;
+  try {
+    inicial = dataOpcional(encaminhamentoInicial || encaminhamentoFinal, 'encaminhamentoInicial');
+    final = dataOpcional(encaminhamentoFinal || encaminhamentoInicial, 'encaminhamentoFinal');
+  } catch (_) {
+    throw filtroInvalido('Informe uma data de encaminhamento válida.');
+  }
+  if (inicial && final && inicial > final) throw filtroInvalido('A data inicial não pode ser maior que a final.');
+  function pagina(campo, padrao, min, max) {
+    if (!valores[campo]) return padrao;
+    const n = Number(valores[campo]);
+    if (!/^\d{1,10}$/.test(valores[campo]) || !Number.isSafeInteger(n) || n < min || n > max) {
+      throw filtroInvalido('Página de resultados inválida.');
+    }
+    return n;
+  }
+  return { ...texto, valorExato, encaminhamentoInicial: inicial, encaminhamentoFinal: final,
+    localizacao: true, limite: pagina('limite', 50, 1, 100), offset: pagina('offset', 0, 0, 2147483647) };
+}
+
+async function localizarCheques(filtros = {}, tx = db) {
+  const consulta = filtrosLocalizacao(filtros);
+  const rows = await listarCheques(consulta, tx);
+  const dados = rows.slice(0, consulta.limite).map(row => ({
+    codigo: row.codigo,
+    numeroCheque: row.numeroCheque,
+    valor: row.valor,
+    dataVencimento: row.dataVencimento,
+    cliente: row.cliente,
+    titularCheque: row.titularCheque,
+    pago: row.pago,
+    fornecedorEncaminhamento: row.fornecedorEncaminhamento,
+    chequeEncaminhadoData: row.chequeEncaminhadoData,
+    situacao: ({ N: 'Disponível', C: 'Encaminhado', D: 'Devolvido', S: 'Pago' })[row.pago.toUpperCase()] || row.pago || 'Não informado'
+  }));
+  return { dados, nextOffset: rows.length > consulta.limite ? consulta.offset + consulta.limite : null };
 }
 
 async function listarChequesDisponiveis(tx=db) {
@@ -318,6 +392,7 @@ async function listarChequesDisponiveis(tx=db) {
 
 module.exports = {
   listarCheques,
+  localizarCheques,
   listarChequesDisponiveis
 };
 
