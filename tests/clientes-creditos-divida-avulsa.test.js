@@ -187,7 +187,7 @@ test('pagamento no extrato confirma excedente e reenvia exatamente a requisiçã
 });
 
 
-test('troca entre as três abas preserva rascunhos e grava dívida inline sem gerar pagamento', async t => {
+test('troca entre as três abas limpa observações, preserva valores e datas e grava dívida inline sem gerar pagamento', async t => {
   const { JSDOM } = require('jsdom');
   const crypto = require('node:crypto');
   const html = fs.readFileSync(path.resolve(__dirname, '../views/legado/clientes-creditos/clientes-creditos-extrato.html'), 'utf8');
@@ -221,8 +221,15 @@ test('troca entre as três abas preserva rascunhos e grava dívida inline sem ge
   assert.ok(campo('btnVista').classList.contains('active'));
   assert.equal(campo('tituloRegistro').textContent.trim(), 'Registrar pagamento');
   campo('valor').value = '20,00';
+  campo('dataPgto').value = '2026-12-24';
+  campo('dataVencimento').value = '2027-01-04';
   campo('observacao').value = 'rascunho do pagamento';
+  campo('observacaoDivida').value = 'observação oculta';
+  campo('btnVista').click();
+  assert.equal(campo('observacao').value, 'rascunho do pagamento', 'clicar na aba ativa não apaga o texto');
   campo('btnRegistrarDivida').click();
+  assert.equal(campo('observacao').value, '');
+  assert.equal(campo('observacaoDivida').value, '');
   assert.ok(!mostra(pagamento));
   assert.ok(mostra(divida));
   assert.ok(campo('btnRegistrarDivida').classList.contains('active'));
@@ -238,14 +245,30 @@ test('troca entre as três abas preserva rascunhos e grava dívida inline sem ge
   assert.ok(mostra(campo('campoDataVencimento')));
   assert.equal(campo('tituloRegistro').textContent.trim(), 'Registrar pagamento');
   assert.equal(campo('valor').value, '20,00');
-  assert.equal(campo('observacao').value, 'rascunho do pagamento');
+  assert.equal(campo('dataPgto').value, '2026-12-24');
+  assert.equal(campo('dataVencimento').value, '2027-01-04');
+  assert.equal(campo('observacao').value, '');
+  assert.equal(campo('observacaoDivida').value, '');
+  campo('observacao').value = 'observação do cheque';
+  campo('observacaoDivida').value = 'observação oculta novamente';
+  campo('btnCheque').click();
+  assert.equal(campo('observacao').value, 'observação do cheque');
   campo('btnVista').click();
+  assert.equal(campo('observacao').value, '');
+  assert.equal(campo('observacaoDivida').value, '');
+  assert.equal(campo('valor').value, '20,00');
+  assert.equal(campo('dataPgto').value, '2026-12-24');
+  assert.equal(campo('dataVencimento').value, '2027-01-04');
   assert.ok(mostra(pagamento));
   assert.ok(mostra(campo('campoDataPgto')));
   assert.ok(!mostra(campo('campoDataVencimento')));
   campo('btnRegistrarDivida').click();
   assert.equal(campo('valorDivida').value, '25,50');
   assert.equal(campo('dataDivida').value, '2026-12-26');
+  assert.equal(campo('observacao').value, '');
+  assert.equal(campo('observacaoDivida').value, '');
+  campo('observacaoDivida').value = 'Mercadoria extra';
+  campo('btnRegistrarDivida').click();
   assert.equal(campo('observacaoDivida').value, 'Mercadoria extra');
   // Mesmo que um submit do formulário oculto seja disparado, não grava pagamento no modo dívida.
   pagamento.dispatchEvent(new w.Event('submit', {cancelable: true, bubbles: true}));
@@ -265,5 +288,7 @@ test('troca entre as três abas preserva rascunhos e grava dívida inline sem ge
   assert.equal(campo('dataDivida').value, hoje());
   campo('btnVista').click();
   assert.equal(campo('valor').value, '20,00');
-  assert.equal(campo('observacao').value, 'rascunho do pagamento');
+  assert.equal(campo('dataPgto').value, '2026-12-24');
+  assert.equal(campo('dataVencimento').value, '2027-01-04');
+  assert.equal(campo('observacao').value, '');
 });

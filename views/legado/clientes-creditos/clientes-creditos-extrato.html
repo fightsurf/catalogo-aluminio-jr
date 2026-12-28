@@ -29,7 +29,6 @@
     .movimentacoes-cabecalho .btn-whatsapp{width:34px;height:34px;min-height:34px;padding:7px;border-radius:9px}
     .credito-pendente{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px;margin-bottom:12px}
     .credito-pendente[hidden],#btnConferirCredito[hidden]{display:none!important}
-    .whatsapp-previa{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow-y:auto;background:#f9fafb;border:1px solid var(--line);border-radius:12px;padding:12px;font:14px/1.55 Arial,Helvetica,sans-serif;margin:12px 0 0}
   </style>
 </head>
 <body>
@@ -103,20 +102,6 @@
         </div>
       </form>
     </section>
-    <div id="modalWhatsappExtrato" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloWhatsappExtrato">
-      <div class="modal-card">
-        <div class="modal-head">
-          <div><h2 id="tituloWhatsappExtrato">Enviar extrato pelo WhatsApp</h2><p class="muted">Confira o cliente, telefone e saldo antes de enviar.</p></div>
-          <button id="btnFecharWhatsappExtrato" class="btn-secondary" type="button">Fechar</button>
-        </div>
-        <p id="whatsappDestino" class="muted"></p>
-        <pre id="whatsappMensagem" class="whatsapp-previa"></pre>
-        <div class="modal-actions">
-          <button id="btnCancelarWhatsappExtrato" class="btn-secondary" type="button">Cancelar</button>
-          <button id="btnConfirmarWhatsappExtrato" class="btn-whatsapp" type="button">Confirmar e enviar</button>
-        </div>
-      </div>
-    </div>
     <div id="modalAjuste" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloAjuste">
       <div class="modal-card">
         <div class="modal-head">
@@ -184,7 +169,6 @@
     const requisicoes=PedidoRequisicao.criar(window,'ajr.credito.cliente.pendente');
     let gravandoCredito=false;
     let lancamentoEmEdicao = null;
-    let previaWhatsapp = null;
     let enviandoWhatsapp = false;
 
     const el = {
@@ -208,12 +192,6 @@
       observacao: document.getElementById('observacao'),
       btnRegistrarDivida: document.getElementById('btnRegistrarDivida'),
       btnWhatsappExtrato: document.getElementById('btnWhatsappExtrato'),
-      modalWhatsappExtrato: document.getElementById('modalWhatsappExtrato'),
-      btnFecharWhatsappExtrato: document.getElementById('btnFecharWhatsappExtrato'),
-      btnCancelarWhatsappExtrato: document.getElementById('btnCancelarWhatsappExtrato'),
-      btnConfirmarWhatsappExtrato: document.getElementById('btnConfirmarWhatsappExtrato'),
-      whatsappDestino: document.getElementById('whatsappDestino'),
-      whatsappMensagem: document.getElementById('whatsappMensagem'),
       formDivida: document.getElementById('formDivida'),
       btnSalvarDivida: document.getElementById('btnSalvarDivida'),
       dataDivida: document.getElementById('dataDivida'),
@@ -337,6 +315,10 @@
       }finally{gravandoCredito=false;atualizarTravasCredito();}
     }
     function setTipo(novoTipo) {
+      if (tipo !== novoTipo) {
+        el.observacao.value = '';
+        el.observacaoDivida.value = '';
+      }
       tipo = novoTipo;
       el.btnVista.classList.toggle('active', tipo === 'V');
       el.btnCheque.classList.toggle('active', tipo === 'C');
@@ -356,21 +338,38 @@
       el.titularCheque.required=tipo==='C';
     }
 
-    async function abrirWhatsappExtrato() {
-      if (!favorecido || !dados || enviandoWhatsapp) {
+    async function enviarWhatsappExtrato() {
+      if (enviandoWhatsapp) return;
+      if (!favorecido || !dados) {
         msg('Selecione um cliente antes de enviar o extrato.', 'error');
         return;
       }
+      enviandoWhatsapp = true;
       el.btnWhatsappExtrato.disabled = true;
-      previaWhatsapp = null;
+      el.btnWhatsappExtrato.setAttribute('aria-busy', 'true');
+      let envioSolicitado = false;
       try {
-        msg('Preparando prévia do WhatsApp...');
-        const previa = await request(`/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/extrato/whatsapp/previa`);
-        previaWhatsapp = previa;
-        el.whatsappDestino.textContent = `Destinatário: ${previa.clienteNome} · +${previa.telefone}`;
-        el.whatsappMensagem.textContent = previa.mensagem;
-        el.modalWhatsappExtrato.classList.add('show');
-        msg('');
+        msg('Preparando envio do extrato...');
+        const url = `/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/extrato/whatsapp`;
+        const previa = await request(url + '/previa');
+        if (Number(previa?.favorecido) !== Number(favorecido) ||
+            !/^[a-f0-9]{64}$/.test(previa?.confirmacao || '') ||
+            !/^55[1-9]\d{9,10}$/.test(String(previa?.telefone || ''))) {
+          throw new Error('Não foi possível confirmar os dados do cliente. Nenhuma mensagem foi enviada.');
+        }
+        msg('Solicitando envio do extrato...');
+        envioSolicitado = true;
+        const resposta = await request(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirmacao: previa.confirmacao })
+        });
+        if (resposta?.solicitado !== true ||
+            Number(resposta.favorecido) !== Number(favorecido) ||
+            String(resposta.telefone) !== String(previa.telefone)) {
+          throw new Error('O recibo de envio do WhatsApp não conferiu.');
+        }
+        msg(`WhatsApp aceito para envio ao telefone +${resposta.telefone}. Confirme a entrega no aplicativo.`, 'success');
       } catch (error) {
         if (error.status === 401) {
           // O extrato público não exige login, mas disparos financeiros precisam
@@ -380,39 +379,12 @@
           window.location.assign(`/login?next=${encodeURIComponent(retorno)}`);
           return;
         }
-        msg(error.message || 'Falha ao preparar WhatsApp do extrato.', 'error');
-      } finally {
-        el.btnWhatsappExtrato.disabled = false;
-      }
-    }
-
-    function fecharWhatsappExtrato() {
-      if (enviandoWhatsapp) return;
-      el.modalWhatsappExtrato.classList.remove('show');
-      previaWhatsapp = null;
-    }
-
-    async function confirmarWhatsappExtrato() {
-      if (enviandoWhatsapp || !previaWhatsapp?.confirmacao) return;
-      enviandoWhatsapp = true;
-      el.btnConfirmarWhatsappExtrato.disabled = true;
-      el.btnConfirmarWhatsappExtrato.textContent = 'Enviando...';
-      try {
-        msg('Solicitando envio do extrato...');
-        const resposta = await request(`/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/extrato/whatsapp`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ confirmacao: previaWhatsapp.confirmacao })
-        });
-        el.modalWhatsappExtrato.classList.remove('show');
-        previaWhatsapp = null;
-        msg(`WhatsApp aceito para envio ao telefone +${resposta.telefone}. Confirme a entrega no aplicativo.`, 'success');
-      } catch (error) {
-        msg((error.message || 'Falha ao enviar extrato.') + ' Verifique a situação antes de reenviar.', 'error');
+        msg((error.message || 'Falha ao enviar extrato.') +
+          (envioSolicitado ? ' Verifique a situação antes de reenviar.' : ''), 'error');
       } finally {
         enviandoWhatsapp = false;
-        el.btnConfirmarWhatsappExtrato.disabled = false;
-        el.btnConfirmarWhatsappExtrato.textContent = 'Confirmar e enviar';
+        el.btnWhatsappExtrato.disabled = false;
+        el.btnWhatsappExtrato.removeAttribute('aria-busy');
       }
     }
 
@@ -668,13 +640,7 @@
     document.getElementById('btnConferirCredito').addEventListener('click',async()=>{try{const r=requisicoes.obter();if(r)await enviarCredito(r);}catch(e){msg(e.message,'error');}});
     atualizarTravasCredito();
     el.btnRegistrarDivida.addEventListener('click', () => setTipo('D'));
-    el.btnWhatsappExtrato.addEventListener('click', abrirWhatsappExtrato);
-    el.btnFecharWhatsappExtrato.addEventListener('click', fecharWhatsappExtrato);
-    el.btnCancelarWhatsappExtrato.addEventListener('click', fecharWhatsappExtrato);
-    el.btnConfirmarWhatsappExtrato.addEventListener('click', confirmarWhatsappExtrato);
-    el.modalWhatsappExtrato.addEventListener('click', (evento) => {
-      if (evento.target === el.modalWhatsappExtrato) fecharWhatsappExtrato();
-    });
+    el.btnWhatsappExtrato.addEventListener('click', enviarWhatsappExtrato);
     el.formDivida.addEventListener('submit', salvarDivida);
     el.btnAjusteDebito?.addEventListener('click', () => abrirAjuste('DEBITO'));
     el.btnAjusteCredito?.addEventListener('click', () => abrirAjuste('CREDITO'));
