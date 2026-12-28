@@ -5217,6 +5217,7 @@
       if (pedido.volumesIdentidade && data?.versao) pedido.volumesIdentidade.versao=data.versao;
       if (pedido.expedicaoIdentidade && data?.versao) pedido.expedicaoIdentidade.versao=data.versao;
       if(data?.notificacao?.success===false) window.alert(data.notificacao.error || 'Volumes gravados; aviso não confirmado.');
+      if(data?.etiquetaPrecisaReimpressao) window.alert('Volumes gravados. Confira a etiqueta anterior e reimprima ou reenvie se necessário.');
       pedido.fases = pedido.fases || {};
       const faseAtual = pedido.fases.QTDE_VOLUMES || {};
       pedido.fases.QTDE_VOLUMES = {
