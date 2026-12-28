@@ -46,13 +46,27 @@ test('volumes, vinculo e fase sao atomicos com identidade historica exata', asyn
   await assert.rejects(()=>expedicao.salvarNaTransacao(db,e),/desatualizada/);
   const novamente=await expedicao.salvarNaTransacao(db,{...e,versao:primeira.versao,dataAnterior:e.dataExpedicao});
   assert.equal(novamente.alterado,false);
-  await assert.rejects(()=>salvarNaTransacao(db,{...p,versao:primeira.versao}),/expedido/);
-  const limpar=await expedicao.salvarNaTransacao(db,{...e,versao:primeira.versao,dataAnterior:e.dataExpedicao,dataExpedicao:''});
+  await db.exec("UPDATE erp_operacional.carradas_pedidos_v2 SET entrega=decode('4e','hex'),obs_entrega='Observação logística' WHERE codigo=10");
+  const volExpedido=await salvarNaTransacao(db,{...p,versao:primeira.versao});
+  assert.equal(volExpedido.alterado,true);
+  assert.deepEqual(await snapshot(),{volumes:'6',qtde_volume:6,valor_boolean:true});
+  const calcExpedido=await salvarNaTransacao(db,{...p,versao:volExpedido.versao,automatico:true,concluido:false});
+  assert.equal(calcExpedido.quantidade,3);
+  assert.deepEqual(await snapshot(),{volumes:'3',qtde_volume:3,valor_boolean:false});
+  assert.deepEqual((await db.query("SELECT h.campo01,convert_from(v.entrega,'UTF8') AS entrega,v.obs_entrega FROM erp_operacional.pedidos_v2 h JOIN erp_operacional.carradas_pedidos_v2 v USING(numero_pedido) WHERE h.numero_pedido=1")).rows[0],{campo01:e.dataExpedicao,entrega:'N',obs_entrega:'Observação logística'});
+  const limpar=await expedicao.salvarNaTransacao(db,{...e,versao:calcExpedido.versao,dataAnterior:e.dataExpedicao,dataExpedicao:''});
   assert.equal(limpar.alterado,true);
   assert.equal(limpar.dataExpedicao,'');
-  assert.deepEqual(await snapshot(),original);
+  assert.deepEqual(await snapshot(),{volumes:'3',qtde_volume:3,valor_boolean:false});
   await db.exec('ROLLBACK');
   assert.equal((await db.query('SELECT campo01 FROM erp_operacional.pedidos_v2 WHERE numero_pedido=1')).rows[0].campo01,null);
+  assert.deepEqual(await snapshot(),original);
+  for (const status of ["situacao='C',datacancelamento='2026-12-26'","dataentregue='2026-12-26'"]) {
+    await db.exec('BEGIN');
+    await db.exec("UPDATE erp_operacional.pedidos_v2 SET campo01='26/12/2026',"+status+" WHERE numero_pedido=1");
+    await assert.rejects(()=>salvarNaTransacao(db,p),/cancelado, entregue ou inativo/);
+    await db.exec('ROLLBACK');
+  }
   await db.exec("UPDATE erp_operacional.pedidos_v2 SET campo01='REGISTRO HISTORICO' WHERE numero_pedido=1");
   await assert.rejects(()=>expedicao.salvarNaTransacao(db,{...e,dataAnterior:'REGISTRO HISTORICO'}),/histórica fora do padrão/);
   await db.exec('UPDATE erp_operacional.pedidos_v2 SET campo01=NULL WHERE numero_pedido=1');
