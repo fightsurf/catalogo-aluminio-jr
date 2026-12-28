@@ -90,7 +90,8 @@ async function pedido(c,n) {
   const r=await c.query('SELECT h.numero_pedido,h.numero,h.situacao,h.tipopadrao,h.dataentregue,h.datacancelamento,h.campo01,h.volumes,h.saida_compat,m.numero_pedido AS mapa,m.numero_original,m.saida_origem,m.empresa_origem,m.pdv_origem FROM '+H+' h LEFT JOIN '+M+' m USING(numero_pedido) WHERE trim(h.numero)=$1 OR trim(m.numero_original)=$1 FOR UPDATE OF h',[n]);
   if(r.rows.length!==1)throw conflito('Pedido inexistente ou número comercial ambíguo.');
   const p=r.rows[0];
-  if(p.situacao!=='N'||p.tipopadrao!==1||p.dataentregue!=null||p.datacancelamento!=null||String(p.campo01??'').trim())throw conflito('Pedido cancelado, entregue, expedido ou não comercial.');
+  // Uma expedição registrada não impede preencher/corrigir a carrada.
+  if(p.situacao!=='N'||p.tipopadrao!==1||p.dataentregue!=null||p.datacancelamento!=null)throw conflito('Pedido cancelado, entregue ou não comercial.');
   if(p.mapa!=null){
     if(p.saida_origem==null||p.empresa_origem==null||p.pdv_origem==null||String(p.numero_original).trim()!==n)throw conflito('Identidade histórica incompleta ou divergente.');
   }else if(p.saida_compat==null||String(p.numero??'').trim()!==n)throw conflito('Identidade nativa incompleta.');
@@ -102,7 +103,10 @@ async function links(c,p) {
   return r.rows[0]??null;
 }
 async function conferirLink(c,p,v,n){
-  if(v.classificacao!=='direto'||v.entrega!=null||String(v.obs_entrega??'').trim())throw conflito('Vínculo reconciliado, em revisão ou com informação de entrega.');
+  // N/ausência indica vínculo não entregue; observações logísticas são
+  // mantidas no mesmo vínculo, não constituem prova de entrega.
+  const entrega=Buffer.from(v.entrega??[]).toString('latin1').trim().toUpperCase();
+  if(v.classificacao!=='direto'||(entrega!==''&&entrega!=='N'))throw conflito('Vínculo reconciliado, em revisão ou entregue.');
   const raw=await c.query('SELECT "SAIDA" AS saida,"EMPRESA" AS empresa,"PDV" AS pdv,"NUMERO" AS numero FROM '+O+' WHERE "CODIGO"=$1',[v.codigo]);
   if(raw.rows.length){
     const s=raw.rows[0];
@@ -209,6 +213,7 @@ async function alterarPorSaida(idMestre,codigoDestino,opts){
       await c.query('UPDATE '+V+' SET codigo_carrada=$1 WHERE codigo=$2',[destino,v.codigo]);
     }else if(v){
       if(p.mapa!=null)throw conflito('Retirada definitiva de vínculo histórico ainda não liberada; utilize transferência.');
+      if(String(p.campo01??'').trim())throw conflito('Pedido expedido: informe a carrada de destino para preservar o vínculo.');
       await exigirSemDependencias(c,p,n,v.codigo_carrada);
       await c.query('DELETE FROM '+V+' WHERE codigo=$1',[v.codigo]);
     }else{
