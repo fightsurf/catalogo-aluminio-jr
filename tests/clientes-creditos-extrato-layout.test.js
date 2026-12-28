@@ -10,8 +10,9 @@ const html = fs.readFileSync(path.join(raiz, 'views/legado/clientes-creditos/cli
 const server = fs.readFileSync(path.join(raiz, 'server.js'), 'utf8');
 
 test('cabeçalho do pagamento e atalhos de observação são compactos e preservam IDs', () => {
-  assert.match(html, /<h2>Registrar pagamento<\/h2>\s*<div class="tabs">\s*<button id="btnVista"[^>]*>À vista<\/button>\s*<button id="btnCheque"[^>]*>Cheque<\/button>/);
+  assert.match(html, /<h2 id="tituloRegistro">Registrar pagamento<\/h2>\s*<div class="tabs">\s*<button id="btnVista"[^>]*>À vista<\/button>\s*<button id="btnCheque"[^>]*>Cheque<\/button>/);
   assert.doesNotMatch(html, /PIX\/à vista ou cheque\. O pagamento entra/);
+  assert.doesNotMatch(html, /Extrato permanente:/);
   assert.doesNotMatch(html, /id="btnAjuste(Debito|Credito)"|>Voltar<\/a>/);
   assert.equal((html.match(/data-atalho-observacao="/g) || []).length, 3);
   const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
@@ -58,7 +59,7 @@ test('campos de pagamento aparecem na coluna esquerda e atalhos ao lado da obser
   const form = html.match(/<form id="formPagamento">[\s\S]*?<\/form>/)[0];
   const ids = ['valor', 'dataPgto', 'observacao'].map(id => form.indexOf('id="' + id + '"'));
   assert.ok(ids.every(i => i >= 0) && ids[0] < ids[1] && ids[1] < ids[2]);
-  assert.match(html, /#formPagamento \.form-grid\{grid-template-columns:minmax\(0,1fr\);align-items:start/);
+  assert.match(html, /#formPagamento \.form-grid,#formDivida \.form-grid\{grid-template-columns:minmax\(0,1fr\);align-items:start/);
   assert.match(form, /<div class="observacao-linha">\s*<input id="observacao"[^>]*>\s*<div class="observacao-atalhos"/);
   assert.match(html, /\.observacao-linha\{display:flex;align-items:center/);
   assert.match(html, /\.observacao-atalhos\{[^}]*flex-wrap:nowrap/);
@@ -69,4 +70,11 @@ test('Registrar dívida fica junto de Cheque e não dentro do formulário de pag
   assert.match(html, /<button id="btnCheque"[^>]*>Cheque<\/button>\s*<button id="btnRegistrarDivida"[^>]*>Registrar dívida<\/button>/);
   assert.doesNotMatch(html.match(/<form id="formPagamento">[\s\S]*?<\/form>/)[0], /id="btnRegistrarDivida"/);
   assert.equal((html.match(/id="btnRegistrarDivida"/g)||[]).length, 1);
+  assert.doesNotMatch(html, /id="modalDivida"|id="descricaoDivida"/);
+  const form = html.match(/<form id="formDivida" hidden>[\s\S]*?<\/form>/)[0];
+  const ids = ['valorDivida', 'dataDivida', 'observacaoDivida'].map(id => form.indexOf('id="' + id + '"'));
+  assert.ok(ids.every(i => i >= 0) && ids[0] < ids[1] && ids[1] < ids[2]);
+  assert.match(form, /<button id="btnSalvarDivida"[^>]*>Registrar dívida<\/button>/);
+  assert.doesNotMatch(form, /data-atalho-observacao|Registrar pagamento/);
 });
+

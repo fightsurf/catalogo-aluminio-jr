@@ -101,12 +101,32 @@ test('permite alterar dívida avulsa sem criar crédito', async () => {
   assert.ok(alteracoes.some(x => /UPDATE cliente_credito_lancamentos/.test(x.sql)));
 });
 
-test('extrato contém botão ao lado de Registrar pagamento e modal de dívida funcional', () => {
+test('extrato contém três abas, dívida avulsa inline e nenhum texto explicativo redundante', t => {
+  const { JSDOM } = require('jsdom');
   const html = fs.readFileSync(path.resolve(__dirname, '../views/legado/clientes-creditos/clientes-creditos-extrato.html'), 'utf8');
-  assert.match(html, /type="submit">Registrar pagamento<\/button>\s*<button id="btnRegistrarDivida"/);
-  assert.match(html, /id="formDivida"/);
-  assert.match(html, /id="descricaoDivida"[^>]+required/);
-  assert.match(html, /\/dividas/);
+  const dom = new JSDOM(html);
+  t.after(() => dom.window.close());
+  const d = dom.window.document;
+  assert.doesNotMatch(html, /Extrato permanente:/i);
+  assert.doesNotMatch(html, /PIX\/à vista ou cheque\. O pagamento entra na tabela atual do sistema e no extrato\./i);
+  const tabs = d.querySelector('.pagamento-cabecalho .tabs');
+  assert.ok(tabs);
+  assert.deepEqual([...tabs.querySelectorAll('button')].map(b => b.id), ['btnVista', 'btnCheque', 'btnRegistrarDivida']);
+  const pagamento = d.querySelector('#formPagamento');
+  const divida = d.querySelector('#formDivida');
+  assert.ok(pagamento && divida, 'as duas operações devem manter formulários distintos');
+  assert.ok(divida.hidden, 'a dívida é mostrada apenas após selecionar a terceira aba');
+  assert.equal(divida.closest('.modal-backdrop'), null);
+  assert.equal(d.querySelector('#modalDivida'), null);
+  assert.equal(d.querySelector('#descricaoDivida'), null);
+  assert.deepEqual([...divida.querySelectorAll('label')].map(l => l.textContent.trim()), ['Valor', 'Data da dívida', 'Observação']);
+  assert.equal(d.querySelector('#valorDivida').required, true);
+  assert.equal(d.querySelector('#dataDivida').required, true);
+  assert.equal(d.querySelector('#observacaoDivida').required, false);
+  assert.equal(divida.querySelector('[data-atalho-observacao]'), null);
+  assert.equal(divida.querySelector('button[type="submit"]').id, 'btnSalvarDivida');
+  assert.equal(divida.querySelector('button[type="submit"]').textContent.trim(), 'Registrar dívida');
+  assert.equal(pagamento.querySelector('button[type="submit"]').textContent.trim(), 'Registrar pagamento');
   const script = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(script, 'Script da página ausente');
   assert.doesNotThrow(() => new vm.Script(script[1]));
@@ -164,4 +184,86 @@ test('pagamento no extrato confirma excedente e reenvia exatamente a requisiçã
   d.querySelector('#valorEdicao').value='7,00';d.querySelector('#formEdicao').dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));
   await wait(()=>writes.length===3&&d.querySelector('#btnConferirCredito').hidden);
   assert.equal(writes[2].method,'PUT');assert.equal(writes[2].body.versaoOperacao,version);assert.equal(writes[2].body.saldoEsperado,'-1.00');
+});
+
+
+test('troca entre as três abas preserva rascunhos e grava dívida inline sem gerar pagamento', async t => {
+  const { JSDOM } = require('jsdom');
+  const crypto = require('node:crypto');
+  const html = fs.readFileSync(path.resolve(__dirname, '../views/legado/clientes-creditos/clientes-creditos-extrato.html'), 'utf8');
+  const dom = new JSDOM(html, { url: 'https://teste.local/clientes-creditos/extrato?favorecido=123', runScripts: 'outside-only' });
+  const w = dom.window, d = w.document;
+  t.after(() => w.close());
+  Object.defineProperty(w.crypto, 'randomUUID', { value: crypto.randomUUID });
+  const writes = [];
+  let saldo = 100;
+  const reply = data => ({ ok: true, json: async () => ({ success: true, data }) });
+  w.fetch = async (url, opt = {}) => {
+    if (opt.method === 'POST') {
+      const body = JSON.parse(opt.body);
+      writes.push({ url, body });
+      saldo += Number(String(body.valor).replace(',', '.'));
+      return reply({ id: 18, tipo: 'DIVIDA_AVULSA' });
+    }
+    return reply({ clienteNome: 'Cliente Teste', escritaHabilitada: true,
+      resumo: { saldo, totalDebito: saldo, totalCredito: 0 }, lancamentos: [] });
+  };
+  w.eval(fs.readFileSync(path.resolve(__dirname, '../public/js/pedido-requisicao.js'), 'utf8'));
+  w.eval([...d.querySelectorAll('script')].find(x => !x.src).textContent);
+  const wait = async fn => { for (let i = 0; i < 100; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 10)); } throw Error('Estado da tela não confirmado'); };
+  const pagamento = d.querySelector('#formPagamento'), divida = d.querySelector('#formDivida');
+  const campo = id => d.getElementById(id);
+  const mostra = el => { for (let e = el; e; e = e.parentElement) if (e.hidden || w.getComputedStyle(e).display === 'none') return false; return true; };
+  const hoje = () => { const data = new w.Date(); return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`; };
+  await wait(() => campo('titulo').textContent.includes('Cliente Teste'));
+  assert.ok(mostra(pagamento));
+  assert.ok(!mostra(divida));
+  assert.ok(campo('btnVista').classList.contains('active'));
+  assert.equal(campo('tituloRegistro').textContent.trim(), 'Registrar pagamento');
+  campo('valor').value = '20,00';
+  campo('observacao').value = 'rascunho do pagamento';
+  campo('btnRegistrarDivida').click();
+  assert.ok(!mostra(pagamento));
+  assert.ok(mostra(divida));
+  assert.ok(campo('btnRegistrarDivida').classList.contains('active'));
+  assert.equal(campo('tituloRegistro').textContent.trim(), 'Registrar dívida');
+  assert.equal(campo('dataDivida').value, hoje());
+  assert.ok([...d.querySelectorAll('[data-atalho-observacao]')].every(b => !mostra(b)));
+  campo('valorDivida').value = '25,50';
+  campo('dataDivida').value = '2026-12-26';
+  campo('observacaoDivida').value = 'Mercadoria extra';
+  campo('btnCheque').click();
+  assert.ok(mostra(pagamento));
+  assert.ok(!mostra(divida));
+  assert.ok(mostra(campo('campoDataVencimento')));
+  assert.equal(campo('tituloRegistro').textContent.trim(), 'Registrar pagamento');
+  assert.equal(campo('valor').value, '20,00');
+  assert.equal(campo('observacao').value, 'rascunho do pagamento');
+  campo('btnVista').click();
+  assert.ok(mostra(pagamento));
+  assert.ok(mostra(campo('campoDataPgto')));
+  assert.ok(!mostra(campo('campoDataVencimento')));
+  campo('btnRegistrarDivida').click();
+  assert.equal(campo('valorDivida').value, '25,50');
+  assert.equal(campo('dataDivida').value, '2026-12-26');
+  assert.equal(campo('observacaoDivida').value, 'Mercadoria extra');
+  // Mesmo que um submit do formulário oculto seja disparado, não grava pagamento no modo dívida.
+  pagamento.dispatchEvent(new w.Event('submit', {cancelable: true, bubbles: true}));
+  assert.equal(writes.length, 0);
+  divida.dispatchEvent(new w.Event('submit', {cancelable: true, bubbles: true}));
+  await wait(() => writes.length === 1 && campo('status').classList.contains('success'));
+  assert.equal(writes[0].url, '/api/legado/clientes-creditos/123/dividas');
+  assert.equal(writes[0].body.descricao, 'Dívida avulsa');
+  assert.equal(Number(String(writes[0].body.valor).replace(',', '.')), 25.5);
+  assert.equal(writes[0].body.dataLancamento, '2026-12-26');
+  assert.equal(writes[0].body.observacao, 'Mercadoria extra');
+  assert.ok(mostra(divida));
+  assert.ok(!mostra(pagamento));
+  assert.ok(campo('btnRegistrarDivida').classList.contains('active'));
+  assert.equal(campo('valorDivida').value, '');
+  assert.equal(campo('observacaoDivida').value, '');
+  assert.equal(campo('dataDivida').value, hoje());
+  campo('btnVista').click();
+  assert.equal(campo('valor').value, '20,00');
+  assert.equal(campo('observacao').value, 'rascunho do pagamento');
 });

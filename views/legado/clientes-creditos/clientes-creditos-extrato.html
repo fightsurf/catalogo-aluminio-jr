@@ -12,9 +12,10 @@
     .btn-whatsapp svg{width:19px;height:19px;fill:currentColor;flex:none}
     .pagamento-cabecalho{margin-bottom:12px}
     .pagamento-cabecalho .tabs{margin-top:10px;flex-wrap:wrap}
-    #formPagamento .form-grid{grid-template-columns:minmax(0,1fr);align-items:start;width:100%;max-width:560px}
-    #formPagamento .field:not(.observacao-field){width:100%;max-width:260px}
-    #formPagamento .actions{justify-content:flex-start}
+    #formPagamento[hidden],#formDivida[hidden]{display:none!important}
+    #formPagamento .form-grid,#formDivida .form-grid{grid-template-columns:minmax(0,1fr);align-items:start;width:100%;max-width:560px}
+    #formPagamento .field:not(.observacao-field),#formDivida .field:not(.observacao-field){width:100%;max-width:260px}
+    #formPagamento .actions,#formDivida .actions{justify-content:flex-start}
     .observacao-linha{display:flex;align-items:center;gap:8px;min-width:0}
     .observacao-linha input{flex:1 1 auto;width:auto;min-width:0}
     .observacao-atalhos{display:flex;flex:0 0 auto;flex-wrap:nowrap;gap:6px;margin:0}
@@ -36,7 +37,6 @@
     <div class="topbar">
       <div>
         <h1 id="titulo">Extrato do Cliente</h1>
-        <p class="muted">Extrato permanente: débitos aumentam a dívida; pagamentos reduzem.</p>
       </div>
 
     </div>
@@ -54,11 +54,11 @@
     </section>
     <section class="panel">
       <div class="pagamento-cabecalho">
-        <h2>Registrar pagamento</h2>
+        <h2 id="tituloRegistro">Registrar pagamento</h2>
         <div class="tabs">
-          <button id="btnVista" class="btn-secondary active" type="button">À vista</button>
-          <button id="btnCheque" class="btn-secondary" type="button">Cheque</button>
-          <button id="btnRegistrarDivida" class="btn-secondary" type="button">Registrar dívida</button>
+          <button id="btnVista" class="btn-secondary active" type="button" aria-pressed="true">À vista</button>
+          <button id="btnCheque" class="btn-secondary" type="button" aria-pressed="false">Cheque</button>
+          <button id="btnRegistrarDivida" class="btn-secondary" type="button" aria-pressed="false">Registrar dívida</button>
         </div>
       </div>
       <form id="formPagamento">
@@ -92,30 +92,17 @@
           </div>
         </div>
       </form>
-    </section>
-    <div id="modalDivida" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloDivida">
-      <div class="modal-card">
-        <div class="modal-head">
-          <div>
-            <h2 id="tituloDivida">Registrar dívida avulsa</h2>
-            <p class="muted">Nova compra manual no extrato, sem gerar ou vincular pedido.</p>
-          </div>
-          <button id="btnFecharDivida" class="btn-secondary" type="button">Fechar</button>
-        </div>
-        <form id="formDivida">
-          <div class="form-grid" style="grid-template-columns:1fr 1fr;">
-            <div class="field"><label for="dataDivida">Data da dívida</label><input id="dataDivida" type="date" required /></div>
-            <div class="field"><label for="valorDivida">Valor (R$)</label><input id="valorDivida" type="text" inputmode="decimal" placeholder="0,00" required /></div>
-            <div class="field" style="grid-column:1/-1"><label for="descricaoDivida">Descrição da compra</label><input id="descricaoDivida" type="text" maxlength="300" placeholder="Ex.: Mercadoria retirada sem pedido" required /></div>
-            <div class="field" style="grid-column:1/-1"><label for="observacaoDivida">Observação (opcional)</label><textarea id="observacaoDivida" maxlength="500"></textarea></div>
-          </div>
-          <div class="modal-actions">
-            <button id="btnCancelarDivida" class="btn-secondary" type="button">Cancelar</button>
+      <form id="formDivida" hidden>
+        <div class="form-grid">
+          <div class="field"><label for="valorDivida">Valor</label><input id="valorDivida" type="text" inputmode="decimal" placeholder="0,00" required /></div>
+          <div class="field"><label for="dataDivida">Data da dívida</label><input id="dataDivida" type="date" required /></div>
+          <div class="field observacao-field"><label for="observacaoDivida">Observação</label><textarea id="observacaoDivida" maxlength="500"></textarea></div>
+          <div class="actions">
             <button id="btnSalvarDivida" class="btn-primary" type="submit">Registrar dívida</button>
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </section>
     <div id="modalWhatsappExtrato" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloWhatsappExtrato">
       <div class="modal-card">
         <div class="modal-head">
@@ -202,6 +189,7 @@
 
     const el = {
       titulo: document.getElementById('titulo'),
+      tituloRegistro: document.getElementById('tituloRegistro'),
       status: document.getElementById('status'),
       totalDebito: document.getElementById('totalDebito'),
       totalCredito: document.getElementById('totalCredito'),
@@ -226,14 +214,10 @@
       btnConfirmarWhatsappExtrato: document.getElementById('btnConfirmarWhatsappExtrato'),
       whatsappDestino: document.getElementById('whatsappDestino'),
       whatsappMensagem: document.getElementById('whatsappMensagem'),
-      modalDivida: document.getElementById('modalDivida'),
       formDivida: document.getElementById('formDivida'),
-      btnFecharDivida: document.getElementById('btnFecharDivida'),
-      btnCancelarDivida: document.getElementById('btnCancelarDivida'),
       btnSalvarDivida: document.getElementById('btnSalvarDivida'),
       dataDivida: document.getElementById('dataDivida'),
       valorDivida: document.getElementById('valorDivida'),
-      descricaoDivida: document.getElementById('descricaoDivida'),
       observacaoDivida: document.getElementById('observacaoDivida'),
       btnAjusteDebito: document.getElementById('btnAjusteDebito'),
       btnAjusteCredito: document.getElementById('btnAjusteCredito'),
@@ -325,17 +309,18 @@
     function atualizarTravasCredito(){
       let pendente=null,erro=false;
       try{pendente=requisicoes.obter();}catch(e){erro=true;msg(e.message,'error');}
-      const travado=gravandoCredito||Boolean(pendente)||erro;
+      const travado=gravandoCredito||salvandoDivida||Boolean(pendente)||erro;
       el.form.querySelector('button[type=submit]').disabled=travado||dados?.escritaHabilitada!==true;
       document.getElementById('creditoPendente').hidden=!pendente;
       document.getElementById('btnConferirCredito').hidden=!pendente;
       document.getElementById('btnConferirCredito').disabled=gravandoCredito;
       el.formEdicao.querySelector('button[type=submit]').disabled=travado;
+      el.btnSalvarDivida.disabled=travado||!favorecido||!dados;
       // Uma resposta incerta não autoriza criar outra operação financeira.
       [el.btnRegistrarDivida,el.btnAjusteDebito,el.btnAjusteCredito].filter(Boolean).forEach(b=>b.disabled=travado);
     }
     async function enviarCredito(registro){
-      if(gravandoCredito)return;
+      if(gravandoCredito||salvandoDivida)return;
       const {payload,contexto}=registro;
       if(String(contexto.favorecido)!==String(favorecido))throw Error('Há lançamento pendente de outro cliente nesta aba. Abra o extrato daquele cliente antes de reenviar.');
       gravandoCredito=true;atualizarTravasCredito();msg('Conferindo gravação no PostgreSQL...');
@@ -355,6 +340,13 @@
       tipo = novoTipo;
       el.btnVista.classList.toggle('active', tipo === 'V');
       el.btnCheque.classList.toggle('active', tipo === 'C');
+      el.btnRegistrarDivida.classList.toggle('active', tipo === 'D');
+      el.btnVista.setAttribute('aria-pressed', String(tipo === 'V'));
+      el.btnCheque.setAttribute('aria-pressed', String(tipo === 'C'));
+      el.btnRegistrarDivida.setAttribute('aria-pressed', String(tipo === 'D'));
+      el.form.hidden = tipo === 'D';
+      el.formDivida.hidden = tipo !== 'D';
+      el.tituloRegistro.textContent = tipo === 'D' ? 'Registrar dívida' : 'Registrar pagamento';
       document.getElementById('campoDataPgto').style.display = tipo === 'V' ? 'block' : 'none';
       document.getElementById('campoDataVencimento').style.display = tipo === 'C' ? 'block' : 'none';
       document.getElementById('campoNumeroCheque').style.display = tipo === 'C' ? 'block' : 'none';
@@ -362,22 +354,6 @@
       el.dataPgto.required = tipo === 'V';
       el.dataVencimento.required = tipo === 'C';
       el.titularCheque.required=tipo==='C';
-    }
-
-    function abrirDivida() {
-      if (!favorecido || !dados) {
-        msg('Selecione um cliente antes de registrar a dívida.', 'error');
-        return;
-      }
-      el.formDivida.reset();
-      el.dataDivida.value = hoje();
-      el.modalDivida.classList.add('show');
-      setTimeout(() => el.valorDivida.focus(), 50);
-    }
-
-    function fecharDivida() {
-      if (salvandoDivida) return;
-      el.modalDivida.classList.remove('show');
     }
 
     async function abrirWhatsappExtrato() {
@@ -562,7 +538,7 @@
     async function salvar(evento) {
       evento.preventDefault();
       try {
-        if(gravandoCredito||requisicoes.obter()||dados?.escritaHabilitada!==true)return;
+        if(tipo==='D'||salvandoDivida||gravandoCredito||requisicoes.obter()||dados?.escritaHabilitada!==true)return;
         const valor=moedaExata(el.valor.value),saldo=Number(dados.resumo.saldo);
         const excedente=valor>Math.max(saldo,0);
         if(excedente&&!window.confirm('Valor superior à dívida do cliente. Confirmar crédito excedente?'))return;
@@ -575,15 +551,19 @@
 
     async function salvarDivida(evento) {
       evento.preventDefault();
-      if (salvandoDivida) return;
-      salvandoDivida = true;
-      el.btnSalvarDivida.disabled = true;
+      if (tipo !== 'D' || salvandoDivida || gravandoCredito || !favorecido || !dados) return;
       try {
+        if (requisicoes.obter()) {
+          msg('Confira o lançamento pendente antes de registrar uma dívida.', 'error');
+          return;
+        }
+        salvandoDivida = true;
+        atualizarTravasCredito();
         msg('Registrando dívida avulsa...');
         const payload = {
           dataLancamento: el.dataDivida.value,
           valor: el.valorDivida.value,
-          descricao: el.descricaoDivida.value,
+          descricao: 'Dívida avulsa',
           observacao: el.observacaoDivida.value,
           clienteNome: dados?.clienteNome || dados?.cliente_nome || ''
         };
@@ -594,14 +574,15 @@
           body: JSON.stringify(payload)
         });
 
-        el.modalDivida.classList.remove('show');
+        el.formDivida.reset();
+        el.dataDivida.value = hoje();
         await carregar();
         msg('Dívida avulsa registrada no extrato.', 'success');
       } catch (error) {
         msg(error.message || 'Falha ao registrar dívida avulsa.', 'error');
       } finally {
         salvandoDivida = false;
-        el.btnSalvarDivida.disabled = false;
+        atualizarTravasCredito();
       }
     }
 
@@ -634,7 +615,7 @@
 
     async function salvarEdicao(evento) {
       evento.preventDefault();
-      if (!lancamentoEmEdicao) return;
+      if (!lancamentoEmEdicao || salvandoDivida) return;
 
       try {
         msg('Salvando alteração...');
@@ -686,18 +667,13 @@
     el.form.addEventListener('submit', salvar);
     document.getElementById('btnConferirCredito').addEventListener('click',async()=>{try{const r=requisicoes.obter();if(r)await enviarCredito(r);}catch(e){msg(e.message,'error');}});
     atualizarTravasCredito();
-    el.btnRegistrarDivida.addEventListener('click', abrirDivida);
+    el.btnRegistrarDivida.addEventListener('click', () => setTipo('D'));
     el.btnWhatsappExtrato.addEventListener('click', abrirWhatsappExtrato);
     el.btnFecharWhatsappExtrato.addEventListener('click', fecharWhatsappExtrato);
     el.btnCancelarWhatsappExtrato.addEventListener('click', fecharWhatsappExtrato);
     el.btnConfirmarWhatsappExtrato.addEventListener('click', confirmarWhatsappExtrato);
     el.modalWhatsappExtrato.addEventListener('click', (evento) => {
       if (evento.target === el.modalWhatsappExtrato) fecharWhatsappExtrato();
-    });
-    el.btnFecharDivida.addEventListener('click', fecharDivida);
-    el.btnCancelarDivida.addEventListener('click', fecharDivida);
-    el.modalDivida.addEventListener('click', (evento) => {
-      if (evento.target === el.modalDivida) fecharDivida();
     });
     el.formDivida.addEventListener('submit', salvarDivida);
     el.btnAjusteDebito?.addEventListener('click', () => abrirAjuste('DEBITO'));
@@ -720,6 +696,7 @@
     el.formEdicao.addEventListener('submit', salvarEdicao);
 
     el.dataPgto.value = hoje();
+    el.dataDivida.value = hoje();
     el.dataAjuste.value = hoje();
     carregar();
   </script>
