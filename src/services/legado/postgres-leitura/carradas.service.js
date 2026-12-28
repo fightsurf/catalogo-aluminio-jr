@@ -192,6 +192,19 @@ async function listarCarradasDisponiveis(codigoAtual, dias = 120) {
   return rows.map(mapCarrada);
 }
 
+async function listarSelecaoPedido(codigoPreSelecionado) {
+  const codigo = codigoPreSelecionado == null || codigoPreSelecionado === ''
+    ? null : normalizarInteiro(codigoPreSelecionado, 'codigo');
+  const sql = `
+    SELECT GC.CODIGO, GC.DATA::date::text AS DATA, GC.MOTORISTA, GC.ANALISADO
+    FROM GEORGE_CARRADA GC
+    WHERE (GC.DATA >= CURRENT_DATE - 7${codigo ? ' OR GC.CODIGO = ?' : ''})
+    ORDER BY GC.DATA DESC NULLS LAST, GC.CODIGO DESC NULLS LAST
+  `;
+  const rows = await database.query(sql, codigo ? [codigo] : [], { leituraCompacta: true });
+  return rows.map(mapCarrada);
+}
+
 async function listarCarradas() {
   const sql = `
     SELECT
@@ -721,6 +734,7 @@ module.exports = {
   listarPedidosPorNumero,
   listarCarradasDisponiveis,
   listarCarradas,
+  listarSelecaoPedido,
   listarCarradasComResumoProducao,
   listarCarradasDetalhesProducao,
   buscarDetalheCarrada

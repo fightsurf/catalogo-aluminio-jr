@@ -1,7 +1,7 @@
 # Promoção pós-venda de pedidos
 
 ## Como abrir
-Na tela `/legado/pedidos-insercao-v2`, depois de **Salvar pedido** com sucesso, o botão **Promoção** aparece junto às demais ações. O modal não abre automaticamente. Acesso e agendamento exigem sessão de administrador (`requireAuth`); não há código secreto nem sequência de teclas.
+Na tela `/pedidos-insercao-v2`, depois de **Salvar pedido** com sucesso, o botão **Promoção** aparece junto às demais ações. O modal não abre automaticamente. Acesso e agendamento exigem sessão de administrador (`requireAuth`); não há código secreto nem sequência de teclas.
 
 ## Modal de promoção
 Escolha um produto com foto no catálogo: serão mostrados a foto, o preço de tabela, o custo atualizado e a margem bruta estimada. Informe o **preço promocional**, que pode ser menor, igual ou maior que o preço de tabela ou o custo de composição. Produtos sem custo cadastrado também podem ser promovidos; o custo é exibido como indisponível e registrado como zero no histórico da oferta. A margem estimada é apenas informativa e nunca impede o agendamento.

@@ -327,6 +327,11 @@ async function listarPedidosPorNumero(numero) {
 }
 
 async function listarCarradas(opcoes = {}) {
+  // A inserção de pedido precisa só dos cabeçalhos, não de produção/status.
+  if (opcoes.selecaoPedido === '1') {
+    const response = await legadoBridgeService.get('/api/carradas/selecao-pedido', { codigo: opcoes.codigo });
+    return response.dados || [];
+  }
   const incluirResumoProducao = opcoes.incluirResumoProducao !== false;
   let response;
 
