@@ -198,9 +198,14 @@ app.use('/api/legado/pagamentos', pagamentosLegadoRoutes);
 app.use('/legado/pagamentos', pagamentosLegadoViewRoutes);
 app.use('/api/legado/cheques', chequesLegadoRoutes);
 app.get('/cheques/controle', require('./src/controllers/legado/cheques/cheques.view.controller').abrirControleCheques);
+app.get('/cheques/controle/preparar', require('./src/controllers/legado/cheques/cheques.view.controller').abrirControleCheques);
 app.get('/legado/cheques/controle', (req, res) => {
   const inicio = req.originalUrl.indexOf('?');
   return res.redirect(308, '/cheques/controle' + (inicio < 0 ? '' : req.originalUrl.slice(inicio)));
+});
+app.get('/legado/cheques/controle/preparar', (req, res) => {
+  const inicio = req.originalUrl.indexOf('?');
+  return res.redirect(308, '/cheques/controle/preparar' + (inicio < 0 ? '' : req.originalUrl.slice(inicio)));
 });
 app.use('/legado/cheques', chequesLegadoViewRoutes);
 app.use('/api/legado/clientes-creditos', clientesCreditosLegadoRoutes);
@@ -773,7 +778,3 @@ require('./src/services/integracoes/youtube-fila.service').iniciar();
 require('./src/services/marketing/agendadorModulos.service').iniciar();
 // Consulta periodica ao Google Contatos apenas quando o bot esta ligado.
 require('./src/services/bot/google-contatos.service').iniciarSincronizador();
-
-
-
-

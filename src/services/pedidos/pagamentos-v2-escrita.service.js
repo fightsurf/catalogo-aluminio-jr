@@ -1,6 +1,7 @@
 'use strict';
 const pool=require('../../../db/connection');
 const crypto=require('node:crypto');
+const chequeHistorico=require('./cheques-historicos.sql');
 const OPERACOES='erp_operacional.pagamentos_v2_operacoes';
 const ORIGEM='fbw_9d6c6c740c584d28';
 function validar(p){
@@ -674,7 +675,7 @@ function normalizarEncaminhamento(p){
  return {d,id,hash};
 }
 function txConsultaCheque(c){
- return {query:async(sql,params=[])=>{const q=require('../legado/postgres-leitura/query').prepare(sql,params,ORIGEM,{v2:true,vendedores:true,cheques:true});return (await c.query(q.text,q.values)).rows;}};
+ return {query:async(sql,params=[],opts={})=>{const q=require('../legado/postgres-leitura/query').prepare(sql,params,ORIGEM,{v2:true,vendedores:true,cheques:true,...opts});return (await c.query(q.text,q.values)).rows;}};
 }
 const ORIGEM_CHEQUE='PEDIDO_LEGADO_CHEQUE';
 async function listarFornecedoresPostgresCheque(){
@@ -701,6 +702,18 @@ async function conferirFornecedorPrestacao(c,p,fornecedor){
 async function origensCheques(c,rows){
  const origens=[];
  for(const p of rows){
+  if(p.codigo_historico!=null){
+   // O cheque físico pode ter uma venda antiga sem mapeamento de pedido.
+   // A origem financeira é o código do cheque, já verificado e único.
+   // Só associe a referência técnica se o mapeamento canônico for válido.
+   const refs=await c.query(`SELECT m.empresa_origem AS empresa,m.saida_origem AS saida,m.pdv_origem AS pdv
+    FROM erp_operacional.mapa_numero_pedido m JOIN erp_operacional.pedidos_v2 h USING(numero_pedido)
+    WHERE m.numero_pedido=$1 AND h.favorecido=$2 AND h.situacao='N'
+    AND EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_VENDAS" v WHERE v."CODIGO"=$3 AND trim(convert_from(v."NUMERO",'LATIN1'))=trim(m.numero_original))`,[p.numero_pedido,p.cliente_venda,p.venda_historica]);
+   const ref=refs.rows[0],mapeado=refs.rowCount===1&&Object.values(ref).every(v=>v!=null&&Number.isSafeInteger(Number(v)))&&Number(ref.saida)>0;
+   origens.push({codigo:p.codigo,empresa:mapeado?Number(ref.empresa):null,saida:mapeado?Number(ref.saida):null,pdv:mapeado?Number(ref.pdv):null,origemHistorica:true,codVenda:p.venda_historica});
+   continue;
+  }
   if(p.classificacao==='financeiro_cliente'){const l=await conferirCreditoCliente(c,p);origens.push({codigo:p.codigo,empresa:null,saida:null,pdv:null,clienteId:p.cliente_id,creditoLancamentoId:Number(l.id)});continue;}
   const refs=await c.query(`SELECT m.empresa_origem AS empresa,m.saida_origem AS saida,m.pdv_origem AS pdv FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=$1
  UNION ALL SELECT -1,h.saida_compat,0 FROM erp_operacional.pedidos_v2 h WHERE h.numero_pedido=$1 AND NOT EXISTS(SELECT 1 FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=h.numero_pedido)`,[p.numero_pedido]);
@@ -763,10 +776,14 @@ async function encaminharChequesNaTransacao(c,p){
   if(fornecedor.length!==1)throw erroDireto('Fornecedor não encontrado, inativo ou ambíguo.',409);
  }
  const ids=d.cheques.map(x=>x.codigo);
- const r=await c.query(`SELECT p.* FROM erp_operacional.pagamentos_v2 p
+ const r=await c.query(`SELECT p.*,o."CODIGO" AS codigo_historico,o."COD_VENDA" AS venda_historica,v."FAVORECIDO" AS cliente_venda
+ FROM erp_operacional.pagamentos_v2 p
  LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=p.numero_pedido AND h.favorecido=p.cliente_id AND h.situacao='N'
- WHERE p.codigo=ANY($1::integer[]) AND p.condicao='C' AND p.pago='N' AND p.data_pgto IS NULL AND ((p.classificacao='direto' AND h.numero_pedido IS NOT NULL) OR (p.classificacao='financeiro_cliente' AND p.numero_pedido IS NULL AND p.cliente_id>0)) AND p.versao_operacao IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_VENDAS_PGTO" o WHERE o."CODIGO"=p.codigo)
+ LEFT JOIN ${ORIGEM}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=p.codigo
+ LEFT JOIN ${ORIGEM}."GEORGE_VENDAS" v ON v."CODIGO"=o."COD_VENDA"
+ WHERE p.codigo=ANY($1::integer[]) AND p.condicao='C' AND p.pago='N' AND p.data_pgto IS NULL
+ AND ((o."CODIGO" IS NULL AND p.versao_operacao IS NOT NULL AND ((p.classificacao='direto' AND h.numero_pedido IS NOT NULL) OR (p.classificacao='financeiro_cliente' AND p.numero_pedido IS NULL AND p.cliente_id>0)))
+ OR (${chequeHistorico.origemValida('p','o',ORIGEM)} AND ${chequeHistorico.semDependencias('p','o',ORIGEM)} AND v."FAVORECIDO">0))
  AND NOT EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_CHEQUES_ESCOLHA" o WHERE o."CARRADA_PEDIDOS_PGTO_COD"=p.codigo)
  AND NOT EXISTS(SELECT 1 FROM ${ESCOLHAS} i WHERE i.carrada_pedidos_pgto_cod=p.codigo AND i.estornado_em IS NULL)
  AND NOT EXISTS(SELECT 1 FROM public.prestacao_pagamentos pp WHERE pp.origem_pagamento_codigo=p.codigo)
@@ -776,9 +793,21 @@ async function encaminharChequesNaTransacao(c,p){
    EXISTS(SELECT 1 FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=h.numero_pedido AND m.empresa_origem=l.origem_empresa AND m.saida_origem=l.origem_saida AND m.pdv_origem=l.origem_pdv)
    OR (NOT EXISTS(SELECT 1 FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=h.numero_pedido) AND l.origem_empresa=-1 AND l.origem_saida=h.saida_compat AND l.origem_pdv=0)))
  ORDER BY p.codigo FOR UPDATE OF p`,[ids]);
- if(r.rowCount!==ids.length||r.rows.some((x,i)=>x.codigo!==d.cheques[i].codigo||x.versao_operacao!==d.cheques[i].versao||centavosBanco(x.valor)!==d.cheques[i].centavos))throw erroDireto('Cheque histórico, vinculado, indisponível ou desatualizado. Releia a consulta.',409);
+ // Leia a elegibilidade legada novamente, DENTRO dos locks da gravação.
+ // A venda, o comprador/vendedor reais e a versão/saldo devem conferir.
+ const historicos=new Map();
+ if(r.rows.some(x=>x.codigo_historico!=null)){
+  const estoque=await require('../legado/postgres-leitura/cheques.service').listarCheques({disponiveis:true,codigosInternos:ids},tx);
+  for(const x of estoque)if(x.disponivelEncaminhamento&&x.codVenda!=null){
+   if(historicos.has(x.codigo))throw erroDireto('Cheque histórico com origem ambígua.',409);
+   historicos.set(x.codigo,x);
+  }
+ }
+ if(r.rowCount!==ids.length||r.rows.some((x,i)=>x.codigo!==d.cheques[i].codigo||
+  (x.codigo_historico!=null?(historicos.get(x.codigo)?.versaoEncaminhamento!==d.cheques[i].versao||historicos.get(x.codigo)?.codVenda!==x.venda_historica||historicos.get(x.codigo)?.clienteId!==x.cliente_venda):x.versao_operacao!==d.cheques[i].versao)||
+  centavosBanco(x.valor)!==d.cheques[i].centavos))throw erroDireto('Cheque histórico, vinculado, indisponível ou desatualizado. Releia a consulta.',409);
  const creditos=[];
- for(const x of r.rows)if(x.classificacao==='financeiro_cliente'){
+ for(const x of r.rows)if(x.codigo_historico==null&&x.classificacao==='financeiro_cliente'){
   const l=await conferirCreditoCliente(c,x);
   if(d.data<l.data_iso)throw erroDireto('Encaminhamento anterior ao recebimento do cheque do crédito.',409);
   creditos.push({codigo:x.codigo,lancamentoId:Number(l.id),clienteId:x.cliente_id,valor:centavosBanco(l.valor_credito)/100});
@@ -786,7 +815,7 @@ async function encaminharChequesNaTransacao(c,p){
  const soma=d.cheques.reduce((a,x)=>a+x.centavos,0);
  if(!Number.isSafeInteger(soma))throw erroDireto('Total fora do limite seguro.');
  if(prestacao&&soma>antes.saldo)throw erroDireto('Valor dos cheques supera o saldo da prestação.',409);
- const clientes=[...new Set(r.rows.map(x=>x.cliente_id))];
+ const clientes=[...new Set(r.rows.map(x=>x.codigo_historico!=null?x.cliente_venda:x.cliente_id))];
  const nomes=await tx.query('SELECT F.FAVORECIDO,F.NOME FROM FAVORECIDOS F WHERE F.FAVORECIDO IN ('+clientes.map(()=>'?').join(',')+')',clientes);
  if(nomes.length!==clientes.length||new Set(nomes.map(x=>x.favorecido)).size!==clientes.length)throw erroDireto('Cadastro de cliente ambíguo ou ausente.',409);
  const codigo=await codigoEncaminhamento(c,ENCAM,'GEORGE_CHEQUES_ENCAMINHA','cheques_encaminhamentos_v2_codigo_seq');
@@ -796,10 +825,12 @@ async function encaminharChequesNaTransacao(c,p){
  await c.query('INSERT INTO '+ENCAM+'(codigo,data,descricao,favorecido,requisicao_id,hash,recibo,fornecedor_id) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)',[codigo,d.data,d.observacao,d.fornecedorId??null,id,hash,JSON.stringify(recibo),d.fornecedorPostgresId??null]);
  for(const x of d.cheques){
   const p=r.rows.find(v=>v.codigo===x.codigo),versao=crypto.randomUUID();
-  const snapshot={codigo:p.codigo,numeroCheque:p.numero_cheque,titularCheque:p.titular_cheque,dataVencimento:p.data_vencimento,cliente:nomes.find(v=>v.favorecido===p.cliente_id)?.nome,clienteId:p.cliente_id,numeroPedido:p.numero_pedido,valor:x.centavos/100};
+  const historico=p.codigo_historico!=null,clienteId=historico?p.cliente_venda:p.cliente_id;
+  const snapshot={codigo:p.codigo,numeroCheque:p.numero_cheque,titularCheque:p.titular_cheque,dataVencimento:p.data_vencimento,cliente:nomes.find(v=>v.favorecido===clienteId)?.nome,clienteId,numeroPedido:historico?historicos.get(p.codigo)?.numeroPedido:p.numero_pedido,valor:x.centavos/100};
+  if(historico){snapshot.origemHistorica=true;snapshot.codVenda=p.venda_historica;snapshot.numeroPedidoOperacional=p.numero_pedido;}
   const escolha=await codigoEncaminhamento(c,ESCOLHAS,'GEORGE_CHEQUES_ESCOLHA','cheques_encaminhamentos_itens_v2_codigo_seq');
   await c.query('INSERT INTO '+ESCOLHAS+'(codigo,carrada_pedidos_pgto_cod,cheque_encaminha_cod,valor,versao_anterior,versao_encaminhada,snapshot) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)',[escolha,x.codigo,codigo,(x.centavos/100).toFixed(2),x.versao,versao,JSON.stringify(snapshot)]);
-  const changed=await c.query("UPDATE erp_operacional.pagamentos_v2 SET pago='C',versao_operacao=$2 WHERE codigo=$1 AND pago='N' AND versao_operacao=$3 RETURNING codigo",[x.codigo,versao,x.versao]);
+  const changed=await c.query("UPDATE erp_operacional.pagamentos_v2 SET pago='C',versao_operacao=$2 WHERE codigo=$1 AND pago='N' AND versao_operacao IS NOT DISTINCT FROM $3::uuid RETURNING codigo",[x.codigo,versao,p.versao_operacao]);
   if(changed.rowCount!==1)throw Error('Mudança de situação não conferiu.');
  }
  if(prestacao){
@@ -834,7 +865,6 @@ async function bloquearDependenciasCheque(c){
  await c.query('LOCK TABLE erp_operacional.pagamentos_v2 IN SHARE ROW EXCLUSIVE MODE');
 }
 const CHEQUE_SEM_DEPENDENCIAS=n=>`
- AND NOT EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_VENDAS_PGTO" o WHERE o."CODIGO"=p.codigo)
  AND NOT EXISTS(SELECT 1 FROM ${ORIGEM}."GEORGE_CHEQUES_ESCOLHA" o WHERE o."CARRADA_PEDIDOS_PGTO_COD"=p.codigo)
  AND NOT EXISTS(SELECT 1 FROM public.prestacao_pagamentos pp WHERE pp.origem_pagamento_codigo=p.codigo)
  AND NOT EXISTS(SELECT 1 FROM public.prestacao_pagamento_origens pp WHERE pp.origem_pagamento_codigo=p.codigo AND ($${n}::integer IS NULL OR pp.prestacao_pagamento_id<>$${n}))
@@ -842,6 +872,11 @@ const CHEQUE_SEM_DEPENDENCIAS=n=>`
  AND NOT EXISTS(SELECT 1 FROM public.cliente_credito_lancamentos l WHERE l.tipo='BAIXA_PARA_CREDITO' AND l.cancelado_em IS NULL AND (
   EXISTS(SELECT 1 FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=h.numero_pedido AND m.empresa_origem=l.origem_empresa AND m.saida_origem=l.origem_saida AND m.pdv_origem=l.origem_pdv)
   OR (NOT EXISTS(SELECT 1 FROM erp_operacional.mapa_numero_pedido m WHERE m.numero_pedido=h.numero_pedido) AND l.origem_empresa=-1 AND l.origem_saida=h.saida_compat AND l.origem_pdv=0)))`;
+const CHEQUE_GRUPO_VALIDO=n=>`(
+ (o."CODIGO" IS NULL AND ((p.classificacao='direto' AND h.numero_pedido IS NOT NULL) OR (p.classificacao='financeiro_cliente' AND p.numero_pedido IS NULL AND p.cliente_id>0)))
+ OR (${chequeHistorico.origemValida('p','o',ORIGEM)} AND ${chequeHistorico.semDependencias('p','o',ORIGEM,n)}
+ AND i.snapshot @> '{"origemHistorica":true}'::jsonb AND i.snapshot->>'codVenda'=o."COD_VENDA"::text)
+)`;
 async function estornarEncaminhamentoNaTransacao(c,codigo,p){
  const {d,id,hash}=normalizarEstornoEncaminhamento(codigo,p),anterior=await reciboMovimento(c,id,hash);
  if(anterior)return anterior;
@@ -852,15 +887,16 @@ async function estornarEncaminhamentoNaTransacao(c,codigo,p){
  await bloquearDependenciasCheque(c);
  const antes=await conferirPrestacao(c,prestacao),vinculo=await conferirVinculoCheque(c,h,prestacao);
  if(vinculo&&(await c.query("SELECT 1 FROM public.prestacao_creditos_fornecedor WHERE pagamento_destino_id=$1 AND status='UTILIZADO'",[vinculo.pagamentoId])).rowCount)throw erroDireto('Pagamento vinculado a crédito utilizado.',409);
- const itens=await c.query(`SELECT i.codigo AS escolha,i.valor AS valor_encaminhado,i.versao_encaminhada,p.codigo,p.valor,p.versao_operacao,p.pago,p.classificacao,p.cliente_id,p.numero_pedido
+ const itens=await c.query(`SELECT i.codigo AS escolha,i.valor AS valor_encaminhado,i.versao_encaminhada,p.codigo,p.valor,p.versao_operacao,p.pago,p.classificacao,p.cliente_id,p.numero_pedido,o."CODIGO" AS codigo_historico
  FROM ${ESCOLHAS} i JOIN erp_operacional.pagamentos_v2 p ON p.codigo=i.carrada_pedidos_pgto_cod
  LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=p.numero_pedido AND h.favorecido=p.cliente_id AND h.situacao='N'
- WHERE i.cheque_encaminha_cod=$1 AND i.estornado_em IS NULL AND p.condicao='C' AND p.pago='C' AND ((p.classificacao='direto' AND h.numero_pedido IS NOT NULL) OR (p.classificacao='financeiro_cliente' AND p.numero_pedido IS NULL AND p.cliente_id>0)) AND p.data_pgto IS NULL
+ LEFT JOIN ${ORIGEM}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=p.codigo
+ WHERE i.cheque_encaminha_cod=$1 AND i.estornado_em IS NULL AND p.condicao='C' AND p.pago='C' AND ${CHEQUE_GRUPO_VALIDO(2)} AND p.data_pgto IS NULL
  AND i.versao_encaminhada IS NOT NULL AND i.snapshot IS NOT NULL AND p.versao_operacao=i.versao_encaminhada AND p.valor=i.valor ${CHEQUE_SEM_DEPENDENCIAS(2)}
  ORDER BY p.codigo FOR UPDATE OF i,p`,[d.codigo,vinculo?.pagamentoId??null]);
  if(itens.rowCount!==d.quantidade||itens.rows.reduce((n,x)=>n+centavosBanco(x.valor),0)!==d.centavos)throw erroDireto('Estorno integral bloqueado: cheque liquidado, devolvido, alterado ou vinculado.',409);
  const creditos=[];
- for(const x of itens.rows)if(x.classificacao==='financeiro_cliente'){
+ for(const x of itens.rows)if(x.codigo_historico==null&&x.classificacao==='financeiro_cliente'){
   const l=await conferirCreditoCliente(c,x),original=h.recibo.creditosCliente?.find(v=>v.codigo===x.codigo);
   if(!original||original.lancamentoId!==Number(l.id)||original.clienteId!==x.cliente_id||centavosBanco(original.valor)!==centavosBanco(x.valor))throw erroDireto('Crédito vinculado ao encaminhamento diverge do comprovante.',409);
   creditos.push(original);
@@ -917,15 +953,16 @@ async function liquidarChequeNaTransacao(c,codigo,p){
  await bloquearDependenciasCheque(c);
  const vinculo=grupo?await conferirVinculoCheque(c,grupo,prestacao):null;
  const antes=await conferirPrestacao(c,prestacao);
- const r=await c.query(`SELECT p.*,i.cheque_encaminha_cod,i.versao_encaminhada,i.valor AS valor_encaminhado,e.data::text AS data_encaminhamento,e.estornado_em AS grupo_estornado
+ const r=await c.query(`SELECT p.*,i.cheque_encaminha_cod,i.versao_encaminhada,i.valor AS valor_encaminhado,e.data::text AS data_encaminhamento,e.estornado_em AS grupo_estornado,o."CODIGO" AS codigo_historico
  FROM erp_operacional.pagamentos_v2 p LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=p.numero_pedido AND h.favorecido=p.cliente_id AND h.situacao='N'
+ LEFT JOIN ${ORIGEM}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=p.codigo
  LEFT JOIN ${ESCOLHAS} i ON i.carrada_pedidos_pgto_cod=p.codigo AND i.estornado_em IS NULL
  LEFT JOIN ${ENCAM} e ON e.codigo=i.cheque_encaminha_cod
- WHERE p.codigo=$1 AND p.condicao='C' AND p.pago=$2 AND ((p.classificacao='direto' AND h.numero_pedido IS NOT NULL) OR (p.classificacao='financeiro_cliente' AND p.numero_pedido IS NULL AND p.cliente_id>0)) AND p.data_pgto IS NULL AND p.versao_operacao=$3 ${CHEQUE_SEM_DEPENDENCIAS(4)} FOR UPDATE OF p`,[d.codigo,d.situacao,d.versao,vinculo?.pagamentoId??null]);
+ WHERE p.codigo=$1 AND p.condicao='C' AND p.pago=$2 AND ${CHEQUE_GRUPO_VALIDO(4)} AND p.data_pgto IS NULL AND p.versao_operacao=$3 ${CHEQUE_SEM_DEPENDENCIAS(4)} FOR UPDATE OF p`,[d.codigo,d.situacao,d.versao,vinculo?.pagamentoId??null]);
  const x=r.rows[0];
  if(r.rowCount!==1||centavosBanco(x.valor)!==d.centavos|| (d.situacao==='N'&&x.cheque_encaminha_cod!=null) || (d.situacao==='C'&&(!x.cheque_encaminha_cod||x.grupo_estornado!=null||x.versao_encaminhada!==d.versao||centavosBanco(x.valor_encaminhado)!==d.centavos)))throw erroDireto('Cheque histórico, vinculado, indisponível ou desatualizado.',409);
  let credito=null;
- if(x.classificacao==='financeiro_cliente'){
+ if(x.codigo_historico==null&&x.classificacao==='financeiro_cliente'){
   const l=await conferirCreditoCliente(c,x);
   if(d.data<l.data_iso)throw erroDireto('Liquidação anterior ao recebimento do cheque do crédito.',409);
   if(grupo){const original=grupo.recibo.creditosCliente?.find(v=>v.codigo===x.codigo);if(!original||original.lancamentoId!==Number(l.id)||original.clienteId!==x.cliente_id||centavosBanco(original.valor)!==centavosBanco(x.valor))throw erroDireto('Crédito vinculado ao encaminhamento diverge do comprovante.',409);}
@@ -1276,6 +1313,7 @@ async function testarCiclo(numeroPedido){
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
 module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque,encaminharCheques,testarEncaminhamentoCheque,estornarEncaminhamento,consultarItensEstornados,liquidarCheque,testarMovimentosCheque,listarPrestacoesEncaminhamento,listarFornecedoresPostgresCheque,operarCreditoCliente,testarCreditoCliente};
+
 
 
 

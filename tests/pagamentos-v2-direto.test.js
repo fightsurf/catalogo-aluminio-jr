@@ -31,14 +31,14 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  CREATE TABLE erp_operacional.mapa_numero_pedido(numero_pedido integer PRIMARY KEY,saida_origem integer,empresa_origem integer,pdv_origem integer,numero_original text);
  CREATE TABLE erp_operacional.pagamentos_v2(codigo integer PRIMARY KEY,numero_pedido integer,cliente_id integer,condicao text,data_vencimento timestamp,pago text,data_pgto timestamp,valor numeric,titular_cheque text,observacao text,numero_cheque text,classificacao text);
  CREATE TABLE erp_operacional.auditoria_vinculos_financeiros_v2(codigo integer,revisao_cliente text);
- CREATE TABLE ${schema}."GEORGE_VENDAS_PGTO"("CODIGO" integer PRIMARY KEY,"COD_VENDA" integer,"EMPRESA" integer,"SAIDA" integer,"PDV" integer);
+ CREATE TABLE ${schema}."GEORGE_VENDAS_PGTO"("CODIGO" integer PRIMARY KEY,"COD_VENDA" integer,"EMPRESA" integer,"SAIDA" integer,"PDV" integer,"CONDICAO" bytea,"PAGO" bytea,"DATA_PGTO" timestamp,"VALOR" real);
  INSERT INTO public.clientes(id,favorecido_firebird,nome,cidade,uf) VALUES(42,42,'CLIENTE TESTE','CIDADE','PB'),(43,43,'OUTRO CLIENTE','CIDADE','PB');
  INSERT INTO public.vendedores VALUES(7,'VENDEDOR','',0,true);
  INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,total,favorecido,situacao,saida_compat) VALUES(20215,'0020215',100,42,'N',NULL),(20216,'0020216',80,43,'N',300001),(20217,'0020217',50,42,'N',300002),(20218,'0020218',75,42,'N',300003);
  INSERT INTO erp_operacional.carradas_pedidos_v2 VALUES(20215,1717),(20217,1718),(20218,1718);
  INSERT INTO erp_operacional.mapa_numero_pedido VALUES(20215,271974,-1,0,'0020215');
  INSERT INTO erp_operacional.pagamentos_v2 VALUES(100,20215,42,'V',NULL,'S','2026-12-24',20,'','','','direto'),(101,NULL,NULL,'V',NULL,'S','2026-12-24',5,'','','','revisar');
- INSERT INTO ${schema}."GEORGE_VENDAS_PGTO" VALUES(100,NULL,-1,271974,0),(101,NULL,NULL,NULL,NULL);
+ INSERT INTO ${schema}."GEORGE_VENDAS_PGTO"("CODIGO","COD_VENDA","EMPRESA","SAIDA","PDV") VALUES(100,NULL,-1,271974,0),(101,NULL,NULL,NULL,NULL);
  `);
  const cols=(nome,skip=new Set())=>contrato.tabelas.find(t=>t.nome===nome).colunas.filter(c=>!skip.has(c.nome)).map(c=>'"'+c.nome+'" '+c.tipo_pg);
  const h=contrato.tabelas.find(t=>t.nome==='SAIDAS').colunas.filter(c=>!['EMPRESA','SAIDA','PDV','NUMERO','TOTAL','FAVORECIDO','SITUACAO'].includes(c.nome)).map(c=>'ADD COLUMN IF NOT EXISTS "'+c.nome.toLowerCase()+'" '+(c.codec==='bytes'?'text':c.tipo_pg)).join(',');
@@ -62,7 +62,7 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  await query("INSERT INTO erp_legado.favorecidos_origem VALUES(301,$1::jsonb)",[JSON.stringify({TIPOFAVORECIDO:'2',NOME:{base64:Buffer.from('SUPPLIER TESTE').toString('base64')},DESATIVADO:{base64:'Tg=='}})]);
  await query("INSERT INTO erp_operacional.pagamentos_v2(codigo,condicao,pago,valor,classificacao) VALUES(102,'C','N',3,'revisar')");
  await query('INSERT INTO '+schema+'."GEORGE_VENDAS_PGTO"("CODIGO") VALUES(102)');
- const pq=require('../src/services/legado/postgres-leitura/query'),tx={query:async(sql,params=[])=>{const q=pq.prepare(sql,params,schema,{v2:true,vendedores:true,cheques:true});return (await query(q.text,q.values)).rows;}};
+ const pq=require('../src/services/legado/postgres-leitura/query'),tx={query:async(sql,params=[],opts={})=>{const q=pq.prepare(sql,params,schema,{v2:true,vendedores:true,cheques:true,...opts});return (await query(q.text,q.values)).rows;}};
  await query("INSERT INTO erp_operacional.pagamentos_v2(codigo,cliente_id,condicao,pago,valor,classificacao) VALUES(103,42,'C','D',3,'financeiro_cliente')");
  await query('INSERT INTO '+schema+'."GEORGE_VENDAS_PGTO"("CODIGO") VALUES(103)');
  const histCred=(await require('../src/services/legado/postgres-leitura/cheques.service').listarCheques({codigo:103,pago:'D'},tx))[0];assert.equal(histCred.cliente,'CLIENTE TESTE');assert.equal(histCred.numeroPedido,'');assert.equal(histCred.disponivelEncaminhamento,false);assert.equal(histCred.classificacao,'financeiro_cliente');
@@ -333,6 +333,75 @@ test('pagamento direto PostgreSQL preserva chaves, saldo, versões e recibos; AP
  assert.equal((await query('SELECT count(*)::int AS n FROM public.cliente_credito_lancamentos')).rows[0].n,1);
  process.env.PAGAMENTOS_V2_ESCRITA='0';
  res=await req(path+'/baixa-credito','POST',baixa,auth);assert.equal(res.status,409);assert.equal((await res.json()).codigoErro,'PAGAMENTOS_V2_DESABILITADO');
+
+ // Recepção histórica imutável, sem saída mapeada: encaminhar pelo
+ // cheque físico real (venda/cliente/vendedor), com ou sem prestação.
+ await query(`INSERT INTO ${schema}."GEORGE_VENDAS"("CODIGO","NUMERO","FAVORECIDO","VENDEDOR") VALUES(900,convert_to('C43','UTF8'),43,7),(901,convert_to('0099999','UTF8'),43,7)`);
+ await query(`INSERT INTO ${schema}."GEORGE_VENDAS_PGTO"("CODIGO","COD_VENDA","CONDICAO","PAGO","VALOR") VALUES(104,900,convert_to('C','UTF8'),convert_to('N','UTF8'),3.25),(105,901,convert_to('C','UTF8'),convert_to('N','UTF8'),4.5),(106,901,convert_to('C','UTF8'),convert_to('N','UTF8'),2),(107,901,convert_to('C','UTF8'),convert_to('S','UTF8'),2)`);
+ await query(`INSERT INTO erp_operacional.pagamentos_v2(codigo,cliente_id,condicao,pago,valor,classificacao,numero_cheque) VALUES(104,43,'C','N',3.25,'financeiro_cliente','104'),(105,43,'C','N',4.5,'revisar','105'),(106,42,'C','N',2,'via_venda','106'),(107,43,'C','N',2,'revisar','107')`);
+ const ctl=require('../src/services/legado/postgres-leitura/cheques.service');
+ const historicos=async()=>new Map((await ctl.listarChequesDisponiveis(tx)).dados.map(x=>[x.codigo,x]));
+ const antesOrigem=(await query('SELECT * FROM '+schema+'."GEORGE_VENDAS_PGTO" WHERE "CODIGO" BETWEEN 104 AND 107 ORDER BY "CODIGO"')).rows;
+ const antesOperacional=(await query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE codigo IN(104,105) ORDER BY codigo')).rows;
+ let estoque=await historicos();
+ assert.equal(estoque.get(104).versaoOperacao,null);
+ assert.match(estoque.get(104).versaoEncaminhamento,/^[0-9a-f-]{36}$/);
+ assert.equal(estoque.get(104).disponivelEncaminhamento,true);
+ assert.equal(estoque.get(105).disponivelEncaminhamento,true);
+ assert.equal(estoque.get(106).disponivelEncaminhamento,false,'cliente migrado divergente');
+ assert.equal(estoque.get(107).disponivelEncaminhamento,false,'origem já paga');
+ const histReq={data:'2026-12-25',fornecedorPostgresId:2,confirmarSemPrestacao:true,observacao:'TESTE HISTÓRICO',requisicaoId:uuid(),cheques:[{codigo:104,versaoOperacao:estoque.get(104).versaoEncaminhamento,valorEsperado:'3,25'}]};
+ await assert.rejects(()=>svc.encaminharCheques({...histReq,cheques:[{...histReq.cheques[0],versaoOperacao:uuid()}]}),/desatualizado/);
+ await query("INSERT INTO public.prestacao_pagamentos(origem_pagamento_codigo) VALUES(104)");
+ assert.equal((await historicos()).get(104).disponivelEncaminhamento,false);
+ await assert.rejects(()=>svc.encaminharCheques(histReq),/indisponível/);
+ await query('DELETE FROM public.prestacao_pagamentos WHERE origem_pagamento_codigo=104');
+ const hg=await svc.encaminharCheques(histReq);assert.equal(hg.valorTotal,3.25);
+ assert.equal((await svc.encaminharCheques(histReq)).reutilizada,true);
+ assert.equal((await historicos()).has(104),false);
+ await assert.rejects(()=>svc.encaminharCheques({...histReq,requisicaoId:uuid()}),/indisponível/);
+ const histEstorno={encaminhamentoId:histReq.requisicaoId,quantidadeEsperada:1,valorEsperado:'3,25',motivo:'TESTE HIST',confirmarEstorno:true,requisicaoId:uuid()};
+ await svc.estornarEncaminhamento(hg.codigo,histEstorno);
+ estoque=await historicos(); const estHist=estoque.get(104);assert.equal(estHist.disponivelEncaminhamento,true);assert.notEqual(estHist.versaoEncaminhamento,histReq.cheques[0].versaoOperacao);
+ await assert.rejects(()=>svc.encaminharCheques({...histReq,requisicaoId:uuid()}),/desatualizado/);
+ const histPrest={data:'2026-12-25',fornecedorPostgresId:2,prestacaoId:190,saldoEsperado:'100.00',observacao:'TESTE HISTÓRICO',requisicaoId:uuid(),cheques:[{codigo:104,versaoOperacao:estHist.versaoEncaminhamento,valorEsperado:'3,25'},{codigo:105,versaoOperacao:estoque.get(105).versaoEncaminhamento,valorEsperado:'4,50'}]};
+ const hp=await svc.encaminharCheques(histPrest);assert.equal(hp.valorTotal,7.75);
+ assert.equal(hp.prestacaoVinculada.saldoApos,92.25);
+ assert.deepEqual(hp.prestacaoVinculada.origens.map(x=>[x.codigo,x.empresa,x.saida,x.pdv]),[[104,null,null,null],[105,null,null,null]]);
+ const pHist=(await query("SELECT * FROM erp_operacional.pagamentos_v2 WHERE codigo=104")).rows[0];
+ await assert.rejects(()=>svc.operarDireto('excluir',104,{...ref,requisicaoId:uuid(),versaoOperacao:pHist.versao_operacao}),/histórico|vinculado|não encontrado|Pedido/);
+ const hpe={encaminhamentoId:histPrest.requisicaoId,quantidadeEsperada:2,valorEsperado:'7,75',motivo:'TESTE HIST PREST',confirmarEstorno:true,requisicaoId:uuid()};
+ assert.equal((await svc.estornarEncaminhamento(hp.codigo,hpe)).prestacaoEstornada.saldoApos,100);
+ estoque=await historicos();
+ const hpr={...histPrest,requisicaoId:uuid(),cheques:histPrest.cheques.map(x=>({...x,versaoOperacao:estoque.get(x.codigo).versaoEncaminhamento}))};
+ const hr=await svc.encaminharCheques(hpr);
+ const hl=(await ctl.listarCheques({codigo:104,pago:'C'},tx))[0];
+ const hliq=await svc.liquidarCheque(104,{requisicaoId:uuid(),versaoOperacao:hl.versaoOperacao,valorEsperado:'3,25',situacaoEsperada:'C',dataPgto:'2026-12-25',observacao:'TESTE HIST',confirmarLiquidacao:true});
+ assert.equal(hliq.pago,'S');assert.equal(hliq.prestacaoSemNovoAbatimento,true);
+ assert.equal(Number((await query('SELECT saldo_restante FROM public.prestacoes WHERE id=190')).rows[0].saldo_restante),92.25);
+ await assert.rejects(()=>svc.estornarEncaminhamento(hr.codigo,{...hpe,encaminhamentoId:hpr.requisicaoId,requisicaoId:uuid()}),/liquidado/);
+ assert.equal((await historicos()).has(104),false);
+ const depoisOrigem=(await query('SELECT * FROM '+schema+'."GEORGE_VENDAS_PGTO" WHERE "CODIGO" BETWEEN 104 AND 107 ORDER BY "CODIGO"')).rows;
+ assert.deepEqual(depoisOrigem,antesOrigem,'a recepção Firebird nunca pode ser modificada');
+ const depoisOperacional=(await query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE codigo IN(104,105) ORDER BY codigo')).rows;
+ const apenasSaldo=({pago,data_pgto,versao_operacao,...resto})=>resto;
+ assert.deepEqual(depoisOperacional.map(apenasSaldo),antesOperacional.map(apenasSaldo),'encaminhar/estornar/liquidar não altera dados do cheque histórico');
+
+ // Histórico corretamente mapeado continua bloqueado para editar/excluir
+ // mesmo quando ganha UUID operacional após encaminhamento/estorno.
+ await query("INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,total,favorecido,situacao,vendedor,data) VALUES(20219,'0020219',50,43,'N',7,'2026-12-24')");
+ await query("INSERT INTO erp_operacional.mapa_numero_pedido VALUES(20219,271979,-1,0,'0020219')");
+ await query(`INSERT INTO ${schema}."GEORGE_VENDAS"("CODIGO","NUMERO","FAVORECIDO","VENDEDOR") VALUES(902,convert_to('0020219','UTF8'),43,7)`);
+ await query(`INSERT INTO ${schema}."GEORGE_VENDAS_PGTO"("CODIGO","COD_VENDA","CONDICAO","PAGO","VALOR","EMPRESA","SAIDA","PDV") VALUES(108,902,convert_to('C','UTF8'),convert_to('N','UTF8'),6,-1,271979,0)`);
+ await query("INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,cliente_id,condicao,pago,valor,classificacao,numero_cheque) VALUES(108,20219,43,'C','N',6,'direto','108')");
+ estoque=await historicos();assert.equal(estoque.get(108).disponivelEncaminhamento,true);
+ const mreq={data:'2026-12-25',fornecedorPostgresId:1,prestacaoId:182,saldoEsperado:'100',observacao:'TESTE HISTÓRICO MAPEADO',requisicaoId:uuid(),cheques:[{codigo:108,versaoOperacao:estoque.get(108).versaoEncaminhamento,valorEsperado:'6'}]};
+ const mg=await svc.encaminharCheques(mreq);
+ assert.deepEqual(mg.prestacaoVinculada.origens.map(x=>[x.codigo,x.empresa,x.saida,x.pdv]),[[108,-1,271979,0]]);
+ await svc.estornarEncaminhamento(mg.codigo,{encaminhamentoId:mreq.requisicaoId,quantidadeEsperada:1,valorEsperado:'6',motivo:'TESTE HIST',confirmarEstorno:true,requisicaoId:uuid()});
+ const mantes=(await query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE codigo=108')).rows[0];
+ await assert.rejects(()=>svc.operarDireto('excluir',108,{empresa:-1,saida:271979,pdv:0,requisicaoId:uuid(),versaoOperacao:mantes.versao_operacao}),/histórico ou vinculado|alteração bloqueada/);
+ assert.deepEqual((await query('SELECT * FROM erp_operacional.pagamentos_v2 WHERE codigo=108')).rows[0],mantes);
 });
 
 

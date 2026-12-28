@@ -11,7 +11,7 @@ function loadService(executor = { query() { throw new Error('Conexão não autor
   const filename = path.join(__dirname, '../src/services/legado/postgres-leitura/cheques.service.js');
   const mod = { exports: {} };
   new Function('require', 'module', 'exports', fs.readFileSync(filename, 'utf8'))(
-    name => { assert.equal(name, './query'); return executor; }, mod, mod.exports
+    name => { if (name === 'node:crypto') return require(name); assert.equal(name, './query'); return executor; }, mod, mod.exports
   );
   return mod.exports;
 }
@@ -44,7 +44,7 @@ async function createDatabase() {
 
 const schema = `
 CREATE TABLE GEORGE_VENDAS_PGTO(
-  codigo int, versao_operacao text, classificacao_v2 text,
+  codigo int, versao_operacao text, classificacao_v2 text, historico_encaminhavel boolean DEFAULT false,
   cod_venda int, condicao text, data_vencimento date, pago text,
   data_pgto date, valor decimal(15,2), titular_cheque text, numero_cheque text,
   cliente_id_credito int, empresa int, saida int, pdv int
@@ -85,6 +85,7 @@ VALUES
  (17,'versao-nativa','direto',NULL,'C','2027-01-01','N',NULL,9.99,'Titular','17',NULL,-1,202,0),
  (18,'versao-nativa','direto',NULL,'C','2027-01-01','N',NULL,9.99,'Titular','18',NULL,-1,999,0),
  (19,NULL,'financeiro_cliente',101,'C','2027-01-01','N',NULL,9.99,'Titular','19',10,NULL,NULL,NULL);
+UPDATE GEORGE_VENDAS_PGTO SET historico_encaminhavel=true WHERE codigo IN (1,16);
 `;
 
 test('disponibilidade replica venda/cliente/vendedor do legado, preserva novas origens válidas e exclui órfãos', async t => {
@@ -96,8 +97,15 @@ test('disponibilidade replica venda/cliente/vendedor do legado, preserva novas o
   assert.deepEqual(dados.map(c => c.codigo).sort((a,b) => a-b), [1,11,13,16]);
   assert.equal(total, 4);
   assert.equal(valorTotal, 3.87);
-  assert.equal(dados.find(c => c.codigo === 1).disponivelEncaminhamento, false);
-  assert.equal(dados.find(c => c.codigo === 16).disponivelEncaminhamento, false);
+  for (const codigo of [1,16]) {
+    const historico = dados.find(c => c.codigo === codigo);
+    assert.equal(historico.disponivelEncaminhamento, true);
+    assert.equal(historico.versaoOperacao, null);
+    assert.match(historico.versaoEncaminhamento, /^[a-f0-9-]{36}$/);
+  }
+  assert.notEqual(dados.find(c => c.codigo === 1).versaoEncaminhamento, dados.find(c => c.codigo === 16).versaoEncaminhamento);
+  const repetido = await service.listarChequesDisponiveis(db);
+  assert.deepEqual(repetido.dados.map(c => c.versaoEncaminhamento), dados.map(c => c.versaoEncaminhamento));
   assert.equal(dados.find(c => c.codigo === 11).disponivelEncaminhamento, true);
   assert.equal(dados.find(c => c.codigo === 13).disponivelEncaminhamento, true);
   const consultaGeral = await service.listarCheques({}, db);

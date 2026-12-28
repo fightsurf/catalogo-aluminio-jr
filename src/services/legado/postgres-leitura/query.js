@@ -208,7 +208,13 @@ function tableProjection(name, schema, edits = {}) {
   if (edits.v2 && name === 'GEORGE_VENDAS_PGTO') {
     // COD_VENDA é mantido somente para consumidores históricos durante a transição.
     const chavePedido = edits.carradasV2 === 'indicadores' ? 'v.numero_pedido,' : '';
-    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT ${chavePedido}v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,to_jsonb(v)->>'versao_operacao' AS versao_operacao,CASE WHEN to_jsonb(v)->>'classificacao'='financeiro_cliente' THEN (to_jsonb(v)->>'cliente_id')::int ELSE NULL END AS cliente_id_credito,to_jsonb(v)->>'classificacao' AS classificacao_v2,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
+    let historicoCheque = '';
+    if (edits.estoqueCheques) {
+      const historico = require('../../pedidos/cheques-historicos.sql');
+      const elegivel = edits.cheques ? historico.origemValida('v','o',schema)+' AND '+historico.semDependencias('v','o',schema) : 'false';
+      historicoCheque = `(${elegivel}) AS historico_encaminhavel,`;
+    }
+    return `george_vendas_pgto AS NOT MATERIALIZED (SELECT ${chavePedido}${historicoCheque}v.codigo,o."COD_VENDA" AS cod_venda,v.condicao,v.data_vencimento,v.pago,v.data_pgto,v.valor,v.titular_cheque,v.observacao,v.numero_cheque,to_jsonb(v)->>'versao_operacao' AS versao_operacao,CASE WHEN to_jsonb(v)->>'classificacao'='financeiro_cliente' THEN (to_jsonb(v)->>'cliente_id')::int ELSE NULL END AS cliente_id_credito,to_jsonb(v)->>'classificacao' AS classificacao_v2,CASE WHEN o."CODIGO" IS NOT NULL THEN o."EMPRESA" ELSE COALESCE(m.empresa_origem,-1) END AS empresa,CASE WHEN o."CODIGO" IS NOT NULL THEN o."SAIDA" ELSE COALESCE(m.saida_origem,h.saida_compat) END AS saida,CASE WHEN o."CODIGO" IS NOT NULL THEN o."PDV" ELSE COALESCE(m.pdv_origem,0) END AS pdv FROM erp_operacional.pagamentos_v2 v LEFT JOIN ${quote(schema)}."GEORGE_VENDAS_PGTO" o ON o."CODIGO"=v.codigo LEFT JOIN erp_operacional.mapa_numero_pedido m ON m.numero_pedido=v.numero_pedido LEFT JOIN erp_operacional.pedidos_v2 h ON h.numero_pedido=v.numero_pedido)`;
   }
   if (edits.v2 && name === 'GEORGE_CARRADA') {
     return "george_carrada AS NOT MATERIALIZED (SELECT codigo,data,convert_from(motorista,'LATIN1') AS motorista,convert_from(km_final,'LATIN1') AS km_final,convert_from(km_inicial,'LATIN1') AS km_inicial,convert_from(tipo,'LATIN1') AS tipo,convert_from(analisado,'LATIN1') AS analisado FROM erp_operacional.carradas_v2)";
@@ -290,7 +296,7 @@ function tableProjection(name, schema, edits = {}) {
     return `${effective} AS ${quote(column.nome.toLowerCase())}`;
   });
   if(name==='FUNCIONARIOS')columns.push('NULL::text AS versao_operacao');
-  if(name==='GEORGE_VENDAS_PGTO')columns.push('NULL::text AS versao_operacao','NULL::int AS cliente_id_credito','NULL::text AS classificacao_v2');
+  if(name==='GEORGE_VENDAS_PGTO'){columns.push('NULL::text AS versao_operacao','NULL::int AS cliente_id_credito','NULL::text AS classificacao_v2');if(edits.estoqueCheques)columns.push('false AS historico_encaminhavel');}
   if(name==='GEORGE_CHEQUES_ENCAMINHA')columns.push('NULL::text AS requisicao_encaminhamento','NULL::text AS estornado_em','NULL::int AS quantidade_original','NULL::numeric AS valor_original','NULL::text AS motivo_estorno','NULL::jsonb AS prestacao_vinculada','NULL::text AS fornecedor_nome_nativo');
   const join = name === 'ITENS' && edits.itens ? ' LEFT JOIN erp_operacional.item_edicoes e ON e.item = src."ITEM"' : name === 'PRODUTOSPRECO' && edits.precos ? ' LEFT JOIN erp_operacional.preco_edicoes e ON e.produtopreco = src."PRODUTOPRECO"' : '';
   const extra=edits.v2&&edits.cheques?(name==='GEORGE_CHEQUES_ENCAMINHA'?' UNION ALL SELECT codigo,data,descricao,favorecido,requisicao_id::text,estornado_em::text,(recibo->>\'quantidade\')::int,(recibo->>\'valorTotal\')::numeric,motivo_estorno,recibo->\'prestacaoVinculada\',recibo->\'fornecedorPostgres\'->>\'nome\' FROM erp_operacional.cheques_encaminhamentos_v2':name==='GEORGE_CHEQUES_ESCOLHA'?' UNION ALL SELECT codigo,carrada_pedidos_pgto_cod,cheque_encaminha_cod FROM erp_operacional.cheques_encaminhamentos_itens_v2 WHERE estornado_em IS NULL':''):'';
@@ -338,7 +344,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, chavePedidoV2 = false, leituraCompacta = false } = {}) {
+  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, chavePedidoV2 = false, leituraCompacta = false, estoqueCheques = false } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
@@ -368,6 +374,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         edits.porNumeroPedido = porNumeroPedido;
         edits.porNumeroExato = porNumeroExato;
         edits.chavePedidoV2 = chavePedidoV2;
+        edits.estoqueCheques = estoqueCheques;
       }
       if(inspected.tables.includes('FUNCIONARIOS')) {
         const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe");
@@ -394,6 +401,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
 }
 
 module.exports = { ...createExecutor(), createExecutor, prepare, inspect, unavailable, CONTRACT_HASH };
+
 
 
 

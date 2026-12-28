@@ -27,23 +27,39 @@ test('controle de cheques tem rota própria, redireciona links antigos e preserv
   });
   assert.deepEqual(registers.map(r => `${r.method} ${r.route}`), [
     'use /api/legado/cheques', 'get /cheques/controle',
-    'get /legado/cheques/controle', 'use /legado/cheques'
+    'get /cheques/controle/preparar', 'get /legado/cheques/controle',
+    'get /legado/cheques/controle/preparar', 'use /legado/cheques'
   ]);
   assert.equal(registers[0].handler, api);
   assert.equal(registers[1].handler, controller.abrirControleCheques);
-  assert.equal(registers[3].handler, view);
-  const redirect = registers[2].handler;
-  for (const query of ['', '?dataIni=2026-12-01&origem=A%20B&x=%2F&x=2']) {
-    const res = { redirect(status, url) {
-      assert.equal(status, 308);
-      assert.equal(url, '/cheques/controle' + query);
+  assert.equal(registers[2].handler, controller.abrirControleCheques);
+  assert.equal(registers[5].handler, view);
+  const arquivoControle = path.join(root, 'views/legado/cheques/controle-cheques.html');
+  for (const suffix of ['', '/preparar']) {
+    const canonical = registers.find(r => r.route === '/cheques/controle' + suffix).handler;
+    assert.equal(canonical({ path: '/cheques/controle' + suffix }, { sendFile(file) {
+      assert.equal(file, arquivoControle);
+      assert.ok(fs.existsSync(file));
       return 'ok';
-    } };
-    assert.equal(redirect({ originalUrl: '/legado/cheques/controle' + query }, res), 'ok');
+    } }), 'ok');
+  }
+  for (const suffix of ['', '/preparar']) {
+    const redirect = registers.find(r => r.route === '/legado/cheques/controle' + suffix).handler;
+    for (const query of ['', '?dataIni=2026-12-01&origem=A%20B&x=%2F&x=2']) {
+      const res = { redirect(status, url) {
+        assert.equal(status, 308);
+        assert.equal(url, '/cheques/controle' + suffix + query);
+        return 'ok';
+      } };
+      assert.equal(redirect({ originalUrl: '/legado/cheques/controle' + suffix + query }, res), 'ok');
+    }
   }
   const html = fs.readFileSync(path.join(root, 'views/legado/cheques/cheques.html'), 'utf8');
   assert.match(html, /href="\/cheques\/controle"/);
   assert.doesNotMatch(html, /href="\/legado\/cheques\/controle"/);
+  const controle = fs.readFileSync(arquivoControle, 'utf8');
+  assert.match(controle, /<a\b(?=[^>]*id="open-draft")(?=[^>]*href="\/cheques\/controle\/preparar")[^>]*>/);
+  assert.match(controle, /<a\b(?=[^>]*id="back-to-control")(?=[^>]*href="\/cheques\/controle")[^>]*>/);
 });
 
 test('catálogo só exibe endereço canônico e preserva a personalização anterior', async () => {
@@ -63,6 +79,8 @@ test('catálogo só exibe endereço canônico e preserva a personalização ante
   let catalog = await mod.exports.getCatalog();
   assert.ok(catalog.find(app => app.rota === '/legado/cheques'));
   assert.ok(!catalog.find(app => app.rota === '/legado/cheques/controle'));
+  assert.ok(!catalog.find(app => app.rota === '/cheques/controle/preparar'));
+  assert.ok(!catalog.find(app => app.rota === '/legado/cheques/controle/preparar'));
   let entry = catalog.find(app => app.rota === '/cheques/controle');
   assert.ok(entry);
   assert.equal(entry.nome, oldConfig.nome);
@@ -75,3 +93,4 @@ test('catálogo só exibe endereço canônico e preserva a personalização ante
   assert.equal(entry.nome, newConfig.nome);
   assert.equal(entry.favorito, false);
 });
+

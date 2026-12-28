@@ -1,6 +1,7 @@
 'use strict';
 // Leitura PostgreSQL; sem fallback para a ponte da fábrica.
 const db = require('./query');
+const crypto = require('node:crypto');
 
 function limparTexto(valor) {
   if (valor === undefined || valor === null) return '';
@@ -41,10 +42,22 @@ function dataOpcional(valor, nomeCampo) {
 }
 
 function mapCheque(row) {
+  const aberto = limparTexto(row.pago)==='N' && row.data_pgto==null && row.cheque_encaminha_cod==null && Boolean(row.favorecido);
+  const historico = row.cod_venda!=null && row.historico_encaminhavel===true && Boolean(row.vendedor);
+  const nativo = row.cod_venda==null && Boolean(row.versao_operacao && (row.numero||row.classificacao_v2==='financeiro_cliente'));
+  const encaminhavel = aberto && (historico || nativo) && Number.isSafeInteger(Math.round(Number(row.valor)*100)) && Number(row.valor)>0;
+  // Token de concorrência exclusivo para encaminhamento histórico; não
+  // transforma uma cópia histórica em pagamento editável ou liquidável.
+  let versaoEncaminhamento = encaminhavel ? row.versao_operacao : null;
+  if (encaminhavel && historico && !versaoEncaminhamento) {
+    const h=crypto.createHash('sha256').update(JSON.stringify(['historico-encaminhamento-v1',row.codigo,row.cod_venda,Math.round(Number(row.valor)*100)])).digest('hex');
+    versaoEncaminhamento=h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20,32);
+  }
   return {
     codigo: row.codigo ?? null,
     versaoOperacao: row.versao_operacao ?? null,
-    disponivelEncaminhamento: Boolean(row.versao_operacao && row.pago==='N' && row.data_pgto==null && row.cheque_encaminha_cod==null && (row.numero||row.classificacao_v2==='financeiro_cliente') && row.favorecido),
+    versaoEncaminhamento: versaoEncaminhamento ?? null,
+    disponivelEncaminhamento: Boolean(encaminhavel),
     codVenda: row.cod_venda ?? null,
     classificacao:row.classificacao_v2??null,
     condicao: limparTexto(row.condicao),
@@ -56,6 +69,7 @@ function mapCheque(row) {
     numeroCheque: limparTexto(row.numero_cheque),
     numeroPedido: limparTexto(row.numero),
     cliente: limparTexto(row.favorecido),
+    clienteId: row.cliente_id ?? null,
     vendedor: limparTexto(row.vendedor),
     fornecedorEncaminhamento: limparTexto(row.fornecedor_encaminhamento),
     chequeEncaminhaCod: row.cheque_encaminha_cod ?? null,
@@ -70,8 +84,8 @@ async function listarCheques(filtros = {},tx=db) {
   // A listagem de estoque reproduz o INNER JOIN da consulta
   // getChequesDisponiveis do AlumínioWeb: cheque aberto, venda, cliente e vendedor.
   // Novas origens PostgreSQL (pedido e crédito de cliente) têm vínculos próprios.
-  // Ausência de versão não invalida um cheque histórico para consulta, mas a
-  // operação continua protegida por disponivelEncaminhamento e validação transacional.
+  // A elegibilidade histórica adicional é conferida pela projeção PostgreSQL
+  // e repetida na transação de encaminhamento, sem liberar edição.
   if (filtros.disponiveis === true) {
     condicoes.push("UPPER(TRIM(COALESCE(GVP.PAGO, ''))) = 'N'");
     condicoes.push('GVP.DATA_PGTO IS NULL AND GCES.CHEQUE_ENCAMINHA_COD IS NULL');
@@ -83,6 +97,15 @@ async function listarCheques(filtros = {},tx=db) {
         OR (GVP.CLASSIFICACAO_V2='direto' AND GVP.COD_VENDA IS NULL AND S.NUMERO IS NOT NULL AND S.SITUACAO='N')
       ))
     )`);
+  }
+
+  // Uso interno da transação: confira somente os itens selecionados
+  // e não reexecute a consulta de todo o estoque enquanto os locks estão ativos.
+  if (filtros.codigosInternos != null) {
+    const ids=filtros.codigosInternos;
+    if (!Array.isArray(ids)||!ids.length||ids.length>200||ids.some(x=>!Number.isSafeInteger(x)||x<=0)||new Set(ids).size!==ids.length) throw new Error('Códigos de cheques inválidos.');
+    condicoes.push('GVP.CODIGO IN ('+ids.map(()=>'?').join(',')+')');
+    parametros.push(...ids);
   }
 
   const codigo = inteiroOpcional(filtros.codigo, 'codigo');
@@ -237,6 +260,7 @@ async function listarCheques(filtros = {},tx=db) {
   const sql = `
     SELECT
       GVP.CODIGO,
+      ${filtros.disponiveis === true ? 'GVP.HISTORICO_ENCAMINHAVEL,' : 'false AS HISTORICO_ENCAMINHAVEL,'}
       GVP.VERSAO_OPERACAO,
       GVP.CLASSIFICACAO_V2,
       GVP.COD_VENDA,
@@ -248,6 +272,7 @@ async function listarCheques(filtros = {},tx=db) {
       GVP.TITULAR_CHEQUE,
       GVP.NUMERO_CHEQUE,
       CASE WHEN GVP.CLASSIFICACAO_V2='financeiro_cliente' THEN NULL ELSE COALESCE(GV.NUMERO,S.NUMERO) END AS NUMERO,
+      F1.FAVORECIDO AS CLIENTE_ID,
       TRIM(COALESCE(F1.NOME, '')) AS FAVORECIDO,
       TRIM(COALESCE(F2.NOME, '')) AS VENDEDOR,
       TRIM(COALESCE(GCEN.FORNECEDOR_NOME_NATIVO, F3.NOME, '')) AS FORNECEDOR_ENCAMINHAMENTO,
@@ -273,7 +298,7 @@ async function listarCheques(filtros = {},tx=db) {
     ORDER BY GVP.DATA_VENCIMENTO ${filtros.disponiveis === true ? 'ASC' : 'DESC'} NULLS LAST, GVP.CODIGO DESC NULLS LAST
   `;
 
-  const rows = await tx.query(sql, parametros);
+  const rows = await tx.query(sql, parametros, {estoqueCheques:filtros.disponiveis === true});
   return rows.map(mapCheque);
 }
 
@@ -295,6 +320,7 @@ module.exports = {
   listarCheques,
   listarChequesDisponiveis
 };
+
 
 
 
