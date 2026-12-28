@@ -179,3 +179,77 @@ test('serviço da tela evita a segunda busca de cabeçalho e preserva fallback',
   assert.deepEqual(calls, ['/api/legado/pedidos','/api/pagamentos/pedidos/por-numero']);
   assert.deepEqual(anterior, otimizado);
 });
+
+test('pagamentos abrem pelo número exato e usam a chave real sem repetir o cabeçalho', async () => {
+  const { createDispatcher } = require('../src/services/legado/postgres-leitura/dispatcher');
+  const consultas = [];
+  const linha = { numero: '0020215', chave_pedido_v2: 87, saida: 300, empresa: -1, pdv: 0,
+    total: 100, favorecido: 101, vendedor: 201, data: '2026-12-26' };
+  let linhas = [linha];
+  const pagamentos = carregarFinanceiro({
+    projecaoV2Ativa: () => true,
+    async query(sql, params, options) {
+      const preparada = prepare(sql, params, schema, { v2: true, ...options });
+      consultas.push(preparada);
+      if (options.porNumeroExato) {
+        assert.deepEqual(params, ['0020215']);
+        assert.match(preparada.text, /refs_favorecidos_pedido/);
+        assert.match(sql, /TRIM\(T.NUMERO\) = \?/);
+        return linhas;
+      }
+      if (options.porSaidaPedido) return linhas.filter(l => l.saida === params[0]);
+      const refs = JSON.parse(params[0]);
+      if (refs.length === 1) {
+        assert.equal(refs[0].chave_v2, 87);
+        assert.match(sql, /gvp.NUMERO_PEDIDO = r.CHAVE_V2/);
+      }
+      return [{ pedido_indice: 0, codigo: 999, valor: 20 }];
+    }
+  });
+  const dispatcher = createDispatcher({ services: { pagamentos } });
+  const modulo = new Module('pagamentos');
+  modulo.require = id => {
+    if (id === '../postgres-leitura/dispatcher') return dispatcher;
+    if (id.includes('clientes-creditos')) return { aplicarBaixaEmDetalhe: async d => d, aplicarBaixasEmPedidos: async p => p };
+    if (id.includes('prestacao_contas')) return { listarVinculosPagamentosPedido: async () => [] };
+    if (id.includes('pagamentos-v2-escrita')) return { buscarDistribuicoesPorCodigos: async () => new Map() };
+    assert.fail(id);
+  };
+  const arquivo = path.resolve(__dirname, '../src/services/legado/pagamentos/pagamentos.service.js');
+  modulo._compile(fs.readFileSync(arquivo, 'utf8'), arquivo);
+  const buscar = modulo.exports.buscarPedidoComPagamentos;
+  const detalhe = await buscar({ numero: '0020215' });
+  assert.equal(consultas.length, 2);
+  assert.equal(detalhe.pedido.numero, linha.numero);
+  assert.equal(detalhe.resumo.saldoRestante, 80);
+  assert.doesNotMatch(JSON.stringify(detalhe), /chavePedidoV2|chave_pedido_v2/);
+  assert.deepEqual(await buscar({ empresa: -1, saida: 300, pdv: 0 }), detalhe);
+  await assert.rejects(buscar({ empresa: 2, saida: 300, pdv: 0 }), { statusCode: 404 });
+  await assert.rejects(buscar({ numero: ['0020215', '0020216'] }), { statusCode: 400 });
+  linhas = [linha, { ...linha, saida: 301, chave_pedido_v2: -87, favorecido: 102 }];
+  const escolha = await buscar({ numero: '0020215' });
+  assert.equal(escolha.pedido, undefined);
+  assert.deepEqual(escolha.opcoes.map(p => [p.favorecido, p.saldoRestante]), [[101,80],[102,100]]);
+});
+
+test('links antigos redirecionam antes de servir a tela e links por número não consultam a base na rota HTML', async () => {
+  const arquivo = path.resolve(__dirname, '../src/controllers/legado/pagamentos/pagamentos.view.controller.js');
+  const modulo = new Module(arquivo);
+  let leituras = 0;
+  modulo.require = id => id === 'path' ? path : { numeroDoLinkAntigo: async q => {
+    leituras++;
+    return q.saida === '300' ? '0020215' : null;
+  } };
+  modulo._compile(fs.readFileSync(arquivo, 'utf8'), arquivo);
+  const abrir = query => modulo.exports.abrirPaginaPagamentos({query}, {
+    redirect: (status, url) => [status, url],
+    sendFile: arquivo => path.basename(arquivo),
+    status: code => ({send: () => code})
+  }, e => { throw e; });
+  assert.equal(await abrir({ numero: '0020215' }), 'pagamentos.html');
+  assert.equal(await abrir({}), 'pagamentos.html');
+  assert.equal(leituras, 0);
+  assert.deepEqual(await abrir({ empresa: '-1', saida: '300', pdv: '0' }), [302, '/pagamentos?numero=0020215']);
+  assert.equal(leituras, 1);
+  assert.equal(await abrir({ empresa: '-1', saida: '301', pdv: '0' }), 404);
+});

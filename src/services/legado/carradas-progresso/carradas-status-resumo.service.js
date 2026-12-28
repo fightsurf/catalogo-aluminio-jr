@@ -390,6 +390,48 @@ async function excluirStatusCarrada(codigoCarrada) {
   await pool.query(`DELETE FROM carradas_status_resumo WHERE codigo_carrada = $1`, [codigo]);
 }
 
+// O status só precisa da quitação. Consultar o detalhe de cada pedido também
+// carregava prestações e distribuições e ocupava o pool durante a atualização.
+async function pagamentosQuitadosEmLote(codigoCarrada, fases) {
+  if (fases.every(fase => fase.booleanSet.has('PAGAMENTO_QUITADO'))) return true;
+
+  const { listarReferenciasDaCarrada } = require('../postgres-leitura/carradas.service');
+  const { enriquecerPedidosComResumo } = require('../postgres-leitura/pagamentos.service');
+  const creditos = require('../clientes-creditos/clientes-creditos.service');
+  const referencias = await listarReferenciasDaCarrada(codigoCarrada);
+  if (referencias.length !== fases.length) return false;
+
+  // O número da carrada pode se repetir ou diferir do número do cabeçalho.
+  // Vincule pela identidade completa antes de aplicar a marcação manual.
+  const chave = (p, numero) => JSON.stringify([p.empresa, p.saida, p.pdv, limparTexto(numero)]);
+  const porChave = new Map();
+  for (const ref of referencias) {
+    if (![ref.empresa, ref.saida, ref.pdv, ref.chavePedidoV2].every(Number.isSafeInteger) ||
+        ref.saida <= 0 || !limparTexto(ref.numeroCarrada)) return false;
+    const id = chave(ref, ref.numeroCarrada);
+    const anterior = porChave.get(id);
+    if (anterior && anterior.ref.chavePedidoV2 !== ref.chavePedidoV2) return false;
+    porChave.set(id, { ref, quantidade: (anterior?.quantidade || 0) + 1 });
+  }
+  const consultar = [];
+  for (const { pedido, booleanSet } of fases) {
+    const entrada = porChave.get(chave(pedido, pedido.numero));
+    if (!entrada || entrada.quantidade <= 0) return false;
+    entrada.quantidade--;
+    const { ref } = entrada;
+    if (ref.total !== Number(pedido.total) || ref.favorecido !== pedido.cliente?.favorecido) return false;
+    if (!booleanSet.has('PAGAMENTO_QUITADO')) consultar.push(ref);
+  }
+  const saldos = await creditos.aplicarBaixasEmPedidos(await enriquecerPedidosComResumo(consultar));
+  return saldos.length === consultar.length && consultar.every((ref, i) => {
+    const saldo = saldos[i];
+    return saldo && saldo.chavePedidoV2 === ref.chavePedidoV2 &&
+      chave(saldo, saldo.numeroCarrada) === chave(ref, ref.numeroCarrada) &&
+      saldo.numero === ref.numero && saldo.favorecido === ref.favorecido &&
+      saldo.totalVenda === ref.total && calcularPagamentoQuitado({ resumo: saldo });
+  });
+}
+
 async function calcularStatusCarrada(codigoCarradaParam, { carrada: carradaCarregada } = {}) {
   const codigoCarrada = parseCodigoCarrada(codigoCarradaParam);
   const carrada = Number(carradaCarregada?.codigo) === codigoCarrada
@@ -443,7 +485,14 @@ async function calcularStatusCarrada(codigoCarradaParam, { carrada: carradaCarre
     return { pedido, booleanSet, demaisConcluidas };
   });
   let semicompleta = fasesPorPedido.every(item => item.demaisConcluidas);
-  if (semicompleta) {
+  if (semicompleta && process.env.PEDIDOS_V2_PROJECAO === '1') {
+    try {
+      semicompleta = await pagamentosQuitadosEmLote(codigoCarrada, fasesPorPedido);
+    } catch (error) {
+      // Sem saldo confirmado, preserve o comportamento da leitura individual.
+      semicompleta = false;
+    }
+  } else if (semicompleta) {
     const pagamentos = await Promise.all(fasesPorPedido.map(async ({ pedido, booleanSet }) => {
       if (booleanSet.has('PAGAMENTO_QUITADO')) return true;
       if (!pedido?.saida) return false;

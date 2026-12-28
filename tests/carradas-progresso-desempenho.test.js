@@ -107,3 +107,51 @@ test('navegação usa apenas vizinhas e não impede o uso da matriz pronta', asy
   assert.equal(q('#btnProximaCarrada').disabled, false);
   assert.deepEqual(errors, []);
 });
+
+test('clique na coluna de pagamento abre o pedido da linha em outra aba com uma única consulta por número', async t => {
+  const matriz = await ambiente({ pedidos: base.slice(0, 2) }).service.buscarMatriz(20);
+  // As duas linhas exibem o mesmo número na carrada. Os cabeçalhos financeiros são diferentes.
+  assert.deepEqual(matriz.pedidos.map(p => [p.numero, p.numeroPagamento]), [['0001', '1'], ['0001', '2']]);
+  matriz.pedidos[1].numeroPagamento = '0020216';
+  const abas = [], consultas = [], erros = [];
+  const virtualConsole = new VirtualConsole().on('jsdomError', e => erros.push(e.message));
+  const resposta = data => ({ ok: true, json: async () => ({ success: true, data }) });
+  const progresso = new JSDOM(html, {
+    url: 'https://teste.invalid/legado/carradas/progresso?codigo=20',
+    runScripts: 'dangerously', virtualConsole,
+    beforeParse(win) {
+      win.open = (url, destino) => abas.push([url, destino]);
+      win.fetch = async url => resposta(url.endsWith('/vizinhas') ? {} : matriz);
+    }
+  });
+  t.after(() => progresso.window.close());
+  await new Promise(resolve => setImmediate(resolve));
+  const botoes = progresso.window.document.querySelectorAll('#tbodyMatriz [data-fase-codigo="PAGAMENTO_QUITADO"]');
+  assert.equal(botoes.length, 2);
+  botoes[1].click();
+  assert.deepEqual(abas, [['/pagamentos?numero=0020216', '_blank']]);
+
+  const pagina = fs.readFileSync(path.join(__dirname, '../views/legado/pagamentos/pagamentos.html'), 'utf8');
+  const pagamentos = new JSDOM(pagina, {
+    url: new URL(abas[0][0], progresso.window.location.href).href,
+    runScripts: 'dangerously', virtualConsole,
+    beforeParse(win) {
+      win.PedidoRequisicao = require('../public/js/pedido-requisicao');
+      win.fetch = async (url, opcoes = {}) => {
+        consultas.push([opcoes.method || 'GET', url]);
+        return resposta({
+          pedido: { ...base[1], numero: '0020216' }, pagamentos: [],
+          resumo: { totalVenda: 100, totalPago: 0, saldoRestante: 100 }
+        });
+      };
+    }
+  });
+  t.after(() => pagamentos.window.close());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(erros, []);
+  assert.deepEqual(consultas, [['GET', '/api/legado/pagamentos/pedido?numero=0020216']]);
+  const painel = pagamentos.window.document.querySelector('#painelPedidoSelecionado');
+  assert.match(painel.textContent, /0020216/);
+  assert.match(painel.textContent, /Cliente 2/);
+  assert.ok(painel.querySelector('#formPagamento'));
+});

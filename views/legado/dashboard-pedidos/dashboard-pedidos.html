@@ -382,12 +382,8 @@
     }
 
     function montarLinkPagamentos(pedido) {
-      const params = new URLSearchParams({
-        empresa: String(pedido.empresa ?? -1),
-        saida: String(pedido.saida ?? ''),
-        pdv: String(pedido.pdv ?? 0)
-      });
-      return `/pagamentos?${params.toString()}`;
+      const numero = String(pedido?.numero ?? '').trim();
+      return numero ? `/pagamentos?numero=${encodeURIComponent(numero)}` : '/pagamentos';
     }
 
     function montarCardPedido(pedido) {

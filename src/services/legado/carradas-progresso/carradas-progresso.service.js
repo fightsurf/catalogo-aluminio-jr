@@ -1135,6 +1135,8 @@ async function buscarMatriz(codigoCarradaParam) {
 
     return {
       numero: numeroPedido,
+      // O vínculo da carrada pode ter uma numeração histórica diferente.
+      numeroPagamento: limparTexto(detalhePagamento?.resumo?.numero),
       expedicaoIdentidade: (() => {
         const rows=(versoesPorNumero.get(numeroPedido) || []).filter(v=>v.codigo===pedido.codigo && v.numero===numeroPedido &&
           v.saida===pedido.saida && v.empresa===pedido.empresa && v.pdv===pedido.pdv &&

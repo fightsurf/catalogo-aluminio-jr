@@ -388,39 +388,60 @@ async function listarPedidosPorNumero(numero) {
   return resumidos.map(({ chavePedidoV2, ...pedido }) => pedido);
 }
 
-async function buscarPedido(empresa, saida, pdv, tx = database) {
-  const empresaId = normalizarInteiro(empresa, 'empresa');
-  const saidaId = normalizarInteiroPositivo(saida, 'saida');
-  const pdvId = normalizarInteiro(pdv, 'pdv');
+// Só para converter favoritos antigos antes de servir a página. Não carregar
+// clientes, saldos nem pagamentos durante o redirecionamento.
+async function numeroDoLinkAntigo({ empresa, saida, pdv }, tx = database) {
+  if (![empresa, saida, pdv].every(v => typeof v === 'string' && /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v))) ||
+      Number(saida) <= 0) return null;
+  const rows = await tx.query(
+    'SELECT T.NUMERO, T.EMPRESA, T.PDV FROM SAIDAS T WHERE T.SAIDA = ?',
+    [Number(saida)], { porSaidaPedido: true, leituraCompacta: true }
+  );
+  const exatos = rows.filter(row => row.empresa === Number(empresa) && row.pdv === Number(pdv));
+  return exatos.length === 1 ? limparTexto(exatos[0].numero) || null : null;
+}
+
+// O número comercial é texto e pode se repetir no histórico. A chave V2
+// só pode vir do cabeçalho encontrado, nunca da conversão do número exibido.
+async function buscarCabecalhosPagamento({ numero, empresa = EMPRESA_PADRAO, saida, pdv = PDV_PADRAO }, tx) {
+  const porNumeroExato = numero !== undefined && saida === undefined;
+  const v2 = tx.projecaoV2Ativa?.() === true;
+  const porSaidaPedido = !porNumeroExato && v2;
+  let filtro, parametros, empresaId, pdvId;
+  if (porNumeroExato) {
+    const texto = normalizarNumeroTexto(numero);
+    if (!texto) return [];
+    filtro = 'TRIM(T.NUMERO) = ?';
+    parametros = [texto];
+  } else {
+    empresaId = normalizarInteiro(empresa, 'empresa');
+    const saidaId = normalizarInteiroPositivo(saida, 'saida');
+    pdvId = normalizarInteiro(pdv, 'pdv');
+    filtro = porSaidaPedido ? 'T.SAIDA = ?' : 'T.EMPRESA = ? AND T.SAIDA = ? AND T.PDV = ?';
+    parametros = porSaidaPedido ? [saidaId] : [empresaId, saidaId, pdvId];
+  }
 
   const sql = `
     SELECT
-      S.EMPRESA,
-      S.SAIDA,
-      S.PDV,
-      S.NUMERO,
-      S.DATA,
-      S.TOTAL,
-      S.DESCONTO,
-      S.OBS,
-      S.FAVORECIDO,
-      S.VENDEDOR,
+      ${v2 ? 'T.CHAVE_PEDIDO_V2,' : ''}
+      T.EMPRESA, T.SAIDA, T.PDV, T.NUMERO, T.DATA, T.TOTAL, T.DESCONTO,
+      T.OBS, T.FAVORECIDO, T.VENDEDOR,
       TRIM(COALESCE(F.NOME, '')) AS CLIENTE_NOME,
       TRIM(COALESCE(F.CIDADE, '')) AS CLIENTE_CIDADE,
       TRIM(COALESCE(F.UF, '')) AS CLIENTE_UF,
       TRIM(COALESCE(F.FONE1, '')) AS CLIENTE_TELEFONE1,
       TRIM(COALESCE(V.NOME, '')) AS VENDEDOR_NOME
-    FROM SAIDAS S
-    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = S.FAVORECIDO
-    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = S.VENDEDOR
-    WHERE S.EMPRESA = ?
-      AND S.SAIDA = ?
-      AND S.PDV = ?
-    LIMIT 1
+    FROM SAIDAS T
+    LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO = T.FAVORECIDO
+    LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO = T.VENDEDOR
+    WHERE ${filtro}
   `;
-
-  const rows = await tx.query(sql, [empresaId, saidaId, pdvId]);
-  return rows[0] ? mapPedido(rows[0]) : null;
+  const rows = await tx.query(sql, parametros, {
+    porNumeroExato, porSaidaPedido, chavePedidoV2: v2, leituraCompacta: true
+  });
+  // A projeção por saída aceita apenas um parâmetro. Conferir os demais
+  // componentes antes de usar qualquer dado financeiro de um link antigo.
+  return porSaidaPedido ? rows.filter(r => r.empresa === empresaId && r.pdv === pdvId) : rows;
 }
 
 // Consulta o conjunto de pagamentos uma vez para toda a lista. Os dois ramos
@@ -519,14 +540,16 @@ async function enriquecerPedidosComResumo(pedidos, tx = database) {
   }));
 }
 
-async function buscarDetalhePedidoComPagamentos({ empresa = EMPRESA_PADRAO, saida, pdv = PDV_PADRAO }, tx = database) {
-  const pedido = await buscarPedido(empresa, saida, pdv, tx);
-
-  if (!pedido) {
-    return null;
+async function buscarDetalhePedidoComPagamentos(filtros, tx = database) {
+  const rows = await buscarCabecalhosPagamento(filtros, tx);
+  if (!rows.length) return null;
+  if (rows.length > 1) {
+    if (filtros.saida !== undefined) throw Object.assign(new Error('Referência de pedido ambígua.'), { statusCode: 409 });
+    return { opcoes: await enriquecerPedidosComResumo(rows.map(mapPedido), tx) };
   }
-
-  let pagamentos = await listarPagamentosDoPedido(pedido, tx);
+  const pedido = mapPedido(rows[0]);
+  const referencia = { ...pedido, chavePedidoV2: rows[0].chave_pedido_v2 };
+  let pagamentos = await listarPagamentosDoPedido(referencia, tx);
   if(process.env.PAGAMENTOS_V2_AUDITORIA==='1' && tx===database){
     try{
       const pool=require('../../../../db/connection');
@@ -552,6 +575,7 @@ async function buscarDetalhePedidoComPagamentos({ empresa = EMPRESA_PADRAO, said
 }
 
 module.exports = {
+  numeroDoLinkAntigo,
   enriquecerPedidosComResumo,
   listarPagamentosRealizados,
   listarPedidosPorCliente,

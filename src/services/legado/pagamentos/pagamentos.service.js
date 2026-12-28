@@ -111,12 +111,16 @@ function montarPayloadLegadoDoPagamento(pagamento, fallback = {}) {
   };
 }
 
-async function buscarDetalheLegado({ empresa = -1, saida, pdv = 0 }) {
-  const params = new URLSearchParams({
-    empresa: String(empresa),
-    saida: String(saida),
-    pdv: String(pdv)
-  });
+async function buscarDetalheLegado({ numero, empresa = -1, saida, pdv = 0 }) {
+  const params = new URLSearchParams();
+  if (numero !== undefined) {
+    if (typeof numero !== 'string' || !numero.trim()) throw criarErro('Informe um único número de pedido.');
+    params.set('numero', numero.trim());
+  } else {
+    params.set('empresa', String(empresa));
+    params.set('saida', String(saida));
+    params.set('pdv', String(pdv));
+  }
   const response = await request(`/api/pagamentos/pedido?${params.toString()}`);
   return response.dado || null;
 }
@@ -194,9 +198,11 @@ async function enriquecerVinculosPrestacao(detalhe) {
 
   if (!codigos.length) return detalhe;
 
-  const vinculos = await prestacaoContasService.listarVinculosPagamentosPedido(codigos);
+  const [vinculos, distribuicoes] = await Promise.all([
+    prestacaoContasService.listarVinculosPagamentosPedido(codigos),
+    financeiroV2Ativo() ? require('../../pedidos/pagamentos-v2-escrita.service').buscarDistribuicoesPorCodigos(codigos) : new Map()
+  ]);
   const porCodigo = new Map(vinculos.map((vinculo) => [Number(vinculo.origem_pagamento_codigo), vinculo]));
-  const distribuicoes=financeiroV2Ativo()?await require('../../pedidos/pagamentos-v2-escrita.service').buscarDistribuicoesPorCodigos(codigos):new Map();
 
   return {
     ...detalhe,
@@ -213,8 +219,11 @@ function financeiroV2Ativo(){
 }
 function indicarFinanceiroV2(detalhe){return detalhe?{...detalhe,financeiroV2:financeiroV2Ativo()}:detalhe;}
 
-async function buscarPedidoComPagamentos({ empresa = -1, saida, pdv = 0 }) {
-  const detalhe = await buscarDetalheLegado({ empresa, saida, pdv });
+async function buscarPedidoComPagamentos(filtros) {
+  const detalhe = await buscarDetalheLegado(filtros);
+  if (detalhe?.opcoes) {
+    return { opcoes: await clientesCreditosService.aplicarBaixasEmPedidos(detalhe.opcoes) };
+  }
   const comBaixa = await clientesCreditosService.aplicarBaixaEmDetalhe(detalhe);
   return indicarFinanceiroV2(await enriquecerVinculosPrestacao(comBaixa));
 }

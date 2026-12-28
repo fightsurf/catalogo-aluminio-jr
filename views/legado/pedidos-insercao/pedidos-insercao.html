@@ -273,22 +273,7 @@
     }
 
     function obterUrlPagamentosPedido() {
-      const pedido = ultimoPedidoSalvo || ultimoRelatorio || null;
-      const empresa = pedido?.empresa;
-      const saida = pedido?.saida ?? pedido?.idMestre;
-      const pdv = pedido?.pdv ?? 0;
-
-      if (saida !== undefined && saida !== null && String(saida).trim() !== '') {
-        const params = new URLSearchParams({
-          empresa: String(empresa ?? -1),
-          saida: String(saida),
-          pdv: String(pdv)
-        });
-
-        return `/pagamentos?${params.toString()}`;
-      }
-
-      const numero = String(pedido?.numero || '').trim();
+      const numero = String((ultimoPedidoSalvo || ultimoRelatorio)?.numero ?? '').trim();
       if (!numero) {
         return '/pagamentos';
       }
@@ -753,7 +738,7 @@
 
     function atualizarBotoesAcao() {
       const exibirRelatorios = !!ultimoRelatorio?.numero;
-      const exibirPagamento = !!(ultimoPedidoSalvo?.numero || ultimoPedidoSalvo?.saida || ultimoRelatorio?.numero);
+      const exibirPagamento = !!String((ultimoPedidoSalvo || ultimoRelatorio)?.numero ?? '').trim();
 
       btnImprimirRelatorio.style.display = exibirRelatorios ? 'inline-flex' : 'none';
       btnImprimirRelatorioProducao.style.display = exibirRelatorios ? 'inline-flex' : 'none';

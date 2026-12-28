@@ -93,6 +93,7 @@ test('baixa: escritor real rejeita payload antigo ou sem saldo esperado antes de
     require(nome) {
       if (nome === '../../../db/connection') return pool;
       if (nome === 'node:crypto') return require('node:crypto');
+      if (nome === './cheques-historicos.sql') return require('../src/services/pedidos/cheques-historicos.sql');
       assert.fail('dependência inesperada: ' + nome);
     }
   });

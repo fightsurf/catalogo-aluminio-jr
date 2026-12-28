@@ -1524,20 +1524,7 @@
     }
 
     function obterUrlPagamentos(pedido) {
-      const empresa = pedido?.empresa;
-      const saida = pedido?.saida ?? pedido?.idMestre;
-      const pdv = pedido?.pdv ?? 0;
-
-      if (saida !== undefined && saida !== null && String(saida).trim() !== '') {
-        const params = new URLSearchParams({
-          empresa: String(empresa ?? -1),
-          saida: String(saida),
-          pdv: String(pdv)
-        });
-        return `/pagamentos?${params.toString()}`;
-      }
-
-      const numeroPedido = String(pedido?.numero || '').trim();
+      const numeroPedido = String(pedido?.numero ?? '').trim();
       if (!numeroPedido) return '/pagamentos';
       return `/pagamentos?numero=${encodeURIComponent(numeroPedido)}`;
     }

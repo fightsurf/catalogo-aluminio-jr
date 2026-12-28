@@ -178,16 +178,10 @@
       corpo.innerHTML = ordenados.map((pedido) => {
         const numero = escapeHtml(pedido.numero || '-');
         const href = `/pedidos?numero=${encodeURIComponent(pedido.numero || '')}`;
-        // A tela de pagamentos identifica o pedido pela chave completa de SAIDAS.
-        // Usar apenas o número pode resultar em mais de um pedido na busca.
-        const paramsPagamentos = new URLSearchParams({
-          empresa: String(pedido.empresa ?? -1),
-          saida: String(pedido.saida ?? ''),
-          pdv: String(pedido.pdv ?? 0)
-        });
-        const hrefPagamentos = pedido.saida
-          ? `/pagamentos?${paramsPagamentos.toString()}`
-          : `/pagamentos?numero=${encodeURIComponent(pedido.numero || '')}`;
+        const numeroPedido = String(pedido.numero ?? '').trim();
+        const hrefPagamentos = numeroPedido
+          ? `/pagamentos?numero=${encodeURIComponent(numeroPedido)}`
+          : '/pagamentos';
 
         return `
           <tr>

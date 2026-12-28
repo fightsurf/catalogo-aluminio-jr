@@ -922,7 +922,7 @@
       return pedidoTemSaldoPendente(pedido) ? 'card-pedido-incompleto' : '';
     }
 
-    function renderPedidosDisponiveis(pedidos) {
+    function renderPedidosDisponiveis(pedidos, desambiguar = false) {
       estado.pedidosDisponiveis = Array.isArray(pedidos) ? pedidos : [];
       atualizarVisibilidadeListaPedidos();
 
@@ -945,7 +945,9 @@
             </div>
           </div>
           <div class="card-actions">
-            <button class="btn-primary" data-pedido="${escapeHtml(JSON.stringify({ empresa: pedido.empresa, saida: pedido.saida, pdv: pedido.pdv }))}">Selecionar pedido</button>
+            <button class="btn-primary" data-pedido="${escapeHtml(JSON.stringify(desambiguar || !pedido.numero
+              ? { empresa: pedido.empresa, saida: pedido.saida, pdv: pedido.pdv }
+              : { numero: pedido.numero }))}">Selecionar pedido</button>
           </div>
         </div>
       `).join('');
@@ -1525,13 +1527,18 @@
     async function selecionarPedido(filtros) {
       try {
         mostrarStatus('info', 'Carregando pagamentos do pedido...');
-        const params = new URLSearchParams({
-          empresa: filtros.empresa,
-          saida: filtros.saida,
-          pdv: filtros.pdv
-        });
+        const params = new URLSearchParams(filtros);
         const data = await request(`/api/legado/pagamentos/pedido?${params.toString()}`);
+        if (data.opcoes) {
+          limparPedidoSelecionado();
+          renderPedidosDisponiveis(data.opcoes, true);
+          mostrarStatus('warning', 'Há mais de um pedido com esse número. Confira o cliente, a data e o valor antes de selecionar.');
+          return;
+        }
         aplicarDetalhePedido(data);
+        const numero = String(data.pedido.numero ?? '').trim();
+        const destino = numero ? `/pagamentos?numero=${encodeURIComponent(numero)}` : '/pagamentos';
+        window.history.replaceState(window.history.state, '', destino);
         limparStatus();
       } catch (error) {
         mostrarStatus('error', error.message || 'Falha ao carregar o pedido.');
@@ -1629,20 +1636,12 @@
 
     async function inicializarPorQueryString() {
       const params = new URLSearchParams(window.location.search);
-      const empresa = params.get('empresa');
-      const saida = params.get('saida');
-      const pdv = params.get('pdv');
       const numero = (params.get('numero') || '').trim();
-
-      if (empresa && saida && pdv !== null) {
-        await selecionarPedido({ empresa, saida, pdv });
-        return;
-      }
 
       if (numero) {
         setModoBusca('numero');
         el.buscaNumero.value = numero;
-        await buscarPedidosPorNumero();
+        await selecionarPedido({ numero });
       }
     }
 

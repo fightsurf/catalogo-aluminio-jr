@@ -3029,6 +3029,7 @@
               <button
                 class="${classes}"
                 data-numero-pedido="${escapeHtml(pedido.numero)}"
+                ${fase.codigo === 'PAGAMENTO_QUITADO' ? `data-numero-pagamento="${escapeHtml(pedido.numeroPagamento ?? pedido.numero)}"` : ''}
                 data-fase-codigo="${escapeHtml(fase.codigo)}"
                 ${readonly}
                 title="${escapeHtml(fase.nome)}"
@@ -3210,15 +3211,9 @@
 
       el.tbodyMatriz.querySelectorAll('[data-fase-codigo="PAGAMENTO_QUITADO"]').forEach((botao) => {
         botao.addEventListener('click', () => {
-          const numeroPedido = botao.dataset.numeroPedido;
-          const pedido = obterPedido(numeroPedido);
-          if (!pedido) return;
-          const params = new URLSearchParams({
-            empresa: pedido.empresa ?? -1,
-            saida: pedido.saida ?? '',
-            pdv: pedido.pdv ?? 0
-          });
-          window.open(`/pagamentos?${params.toString()}`, '_blank');
+          const numero = botao.dataset.numeroPagamento.trim();
+          const url = numero ? `/pagamentos?numero=${encodeURIComponent(numero)}` : '/pagamentos';
+          window.open(url, '_blank', 'noopener');
         });
       });
     }

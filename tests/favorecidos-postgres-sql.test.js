@@ -12,7 +12,7 @@ test('FAVORECIDOS read services execute against a real PostgreSQL engine', async
   t.after(() => fixture.close());
   const services = Object.fromEntries(['cadastros', 'pedidos', 'pedidos-cliente', 'carradas', 'pagamentos',
     'cheques', 'dashboard-pedidos', 'mala-direta', 'performance-vendas', 'performance-expedicao']
-    .map(name => [name, fixture.loadService(name)]));
+    .map(name => [name, fixture.loadService(name, { 'node:crypto': require('node:crypto') })]));
   const { executor, today, dateBR } = fixture;
   const [ano, mes] = today.split('-').map(Number);
   async function sqlTest(name, run) {
@@ -104,6 +104,14 @@ test('FAVORECIDOS read services execute against a real PostgreSQL engine', async
   await sqlTest('payment links combine direct and legacy payments without mixing another customer', async () => {
     const s = services.pagamentos;
     const detail = await s.buscarDetalhePedidoComPagamentos({ empresa: -1, saida: 10, pdv: 0 });
+    const linkAntigo = { empresa: '-1', saida: '10', pdv: '0' };
+    assert.equal(await s.numeroDoLinkAntigo(linkAntigo), '0010');
+    assert.equal(await s.numeroDoLinkAntigo({ ...linkAntigo, pdv: '1' }), null);
+    assert.equal(await s.numeroDoLinkAntigo({ ...linkAntigo, saida: '10x' }), null);
+    const direto = await s.buscarDetalhePedidoComPagamentos({ numero: '0010' });
+    assert.deepEqual(plain(direto), plain(detail));
+    assert.equal(await s.buscarDetalhePedidoComPagamentos({ numero: '001' }), null);
+    assert.equal(await s.buscarDetalhePedidoComPagamentos({ numero: '10' }), null);
     assert.equal(detail.pedido.favorecido, 101);
     assert.equal(detail.resumo.totalPago, 50);
     assert.equal(detail.resumo.saldoRestante, 50);

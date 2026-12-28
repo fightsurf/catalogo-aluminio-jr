@@ -90,7 +90,7 @@ async function buscarPedidoComPagamentos(req, res) {
 
     return res.status(200).json({ success: true, data });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Erro ao buscar pedido.', error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao buscar pedido.', error: error.message });
   }
 }
 
