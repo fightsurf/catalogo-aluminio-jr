@@ -1534,12 +1534,12 @@
           saida: String(saida),
           pdv: String(pdv)
         });
-        return `/legado/pagamentos?${params.toString()}`;
+        return `/pagamentos?${params.toString()}`;
       }
 
       const numeroPedido = String(pedido?.numero || '').trim();
-      if (!numeroPedido) return '/legado/pagamentos';
-      return `/legado/pagamentos?numero=${encodeURIComponent(numeroPedido)}`;
+      if (!numeroPedido) return '/pagamentos';
+      return `/pagamentos?numero=${encodeURIComponent(numeroPedido)}`;
     }
 
     function abrirTelaPagamentos(pedido) {

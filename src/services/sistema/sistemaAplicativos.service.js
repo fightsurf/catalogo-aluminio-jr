@@ -28,9 +28,9 @@ const OVERRIDES = {
   '/pedidos': { nome: 'Pedidos', categoria: 'Vendas', icone: 'clipboard-list', descricao: 'Consulta dos pedidos.' },
   '/legado/pedidos-cliente': { nome: 'Pedidos por Cliente', categoria: 'Vendas', icone: 'users', descricao: 'Histórico e resumo de pedidos por cliente.' },
   '/pedidos-insercao-v2': { nome: 'Inserir Pedido', categoria: 'Vendas', icone: 'file-plus', descricao: 'Inserção de pedido por produtos ou relatório WhatsApp.' },
-  '/legado/pagamentos': { nome: 'Pagamentos', categoria: 'Financeiro', icone: 'wallet', descricao: 'Consulta de pagamentos do sistema legado.' },
-  '/legado/pagamentos/distribuir': { nome: 'Distribuir Pagamentos', categoria: 'Financeiro', icone: 'split', descricao: 'Distribuição de pagamentos entre pedidos.' },
-  '/legado/pagamentos/realizados': { nome: 'Pagamentos Realizados', categoria: 'Financeiro', icone: 'circle-check', descricao: 'Pesquisa de pagamentos realizados.' },
+  '/pagamentos': { nome: 'Pagamentos', categoria: 'Financeiro', icone: 'wallet', descricao: 'Consulta de pagamentos do sistema legado.' },
+  '/pagamentos/distribuir': { nome: 'Distribuir Pagamentos', categoria: 'Financeiro', icone: 'split', descricao: 'Distribuição de pagamentos entre pedidos.' },
+  '/pagamentos/realizados': { nome: 'Pagamentos Realizados', categoria: 'Financeiro', icone: 'circle-check', descricao: 'Pesquisa de pagamentos realizados.' },
   '/legado/cheques': { nome: 'Cheques', categoria: 'Financeiro', icone: 'banknote', descricao: 'Consulta e acompanhamento de cheques.' },
   '/cheques/controle': { nome: 'Controle de Cheques', categoria: 'Financeiro', icone: 'banknote', descricao: 'Controle de cheques e encaminhamentos.' },
   '/legado/clientes-creditos': { nome: 'Créditos de Clientes', categoria: 'Financeiro', icone: 'badge-dollar-sign', descricao: 'Créditos disponíveis e extratos dos clientes.' },
@@ -176,7 +176,7 @@ async function getCatalog() {
   const { rows } = await pool.query(`SELECT rota,nome,categoria,visibilidade,favorito,ordem,atualizado_em FROM sistema_aplicativos_config`);
   const configs = new Map(rows.map(r => [normalizeRoute(r.rota), r]));
   return discovered.map(rota => {
-    const app = baseApp(rota), cfg = configs.get(rota) || (rota === '/pedidos' || rota === '/pedidos-insercao-v2' || rota === '/cheques/controle' ? configs.get(`/legado${rota}`) : null);
+    const app = baseApp(rota), cfg = configs.get(rota) || (rota === '/pedidos' || rota === '/pedidos-insercao-v2' || rota === '/cheques/controle' || rota === '/pagamentos' || rota === '/pagamentos/distribuir' || rota === '/pagamentos/realizados' ? configs.get(`/legado${rota}`) : null);
     if (!cfg) return app;
     const categoria = (cfg.categoria || app.categoria).trim();
     return { ...app, nome:(cfg.nome || app.nome).trim(), categoria, icone: app.icone || defaultIcon(categoria), visibilidade:cfg.visibilidade || 'principal', favorito:Boolean(cfg.favorito), ordem:cfg.ordem, personalizado:true, atualizadoEm:cfg.atualizado_em };

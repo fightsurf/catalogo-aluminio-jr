@@ -285,15 +285,15 @@
           pdv: String(pdv)
         });
 
-        return `/legado/pagamentos?${params.toString()}`;
+        return `/pagamentos?${params.toString()}`;
       }
 
       const numero = String(pedido?.numero || '').trim();
       if (!numero) {
-        return '/legado/pagamentos';
+        return '/pagamentos';
       }
 
-      return `/legado/pagamentos?numero=${encodeURIComponent(numero)}`;
+      return `/pagamentos?numero=${encodeURIComponent(numero)}`;
     }
 
     function abrirTelaPagamentos() {

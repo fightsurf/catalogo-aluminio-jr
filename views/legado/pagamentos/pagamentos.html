@@ -433,10 +433,10 @@
         <p class="muted">Escolha o pedido e faça o CRUD completo dos pagamentos.</p>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn-primary" type="button" onclick="window.location.href='/legado/pagamentos/distribuir'">
+        <button class="btn-primary" type="button" onclick="window.location.href='/pagamentos/distribuir'">
           Distribuir pagamento
         </button>
-        <button class="btn-secondary" type="button" onclick="window.location.href='/legado/pagamentos/realizados'">
+        <button class="btn-secondary" type="button" onclick="window.location.href='/pagamentos/realizados'">
           Pagamentos realizados
         </button>
       </div>
@@ -624,6 +624,9 @@
 
     function formatarData(valor) {
       if (!valor) return '';
+      // Datas financeiras são datas de calendário: não converta ISO para o fuso do navegador.
+      const iso = typeof valor === 'string' && valor.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/);
+      if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
       const data = new Date(valor);
       if (Number.isNaN(data.getTime())) return String(valor);
       return data.toLocaleDateString('pt-BR');
@@ -631,6 +634,8 @@
 
     function formatarDataInput(valor) {
       if (!valor) return '';
+      const iso = typeof valor === 'string' && valor.match(/^(\d{4}-\d{2}-\d{2})(?:$|[T ])/);
+      if (iso) return iso[1];
       const data = new Date(valor);
       if (Number.isNaN(data.getTime())) return '';
       const ano = data.getFullYear();

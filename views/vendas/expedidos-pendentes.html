@@ -186,8 +186,8 @@
           pdv: String(pedido.pdv ?? 0)
         });
         const hrefPagamentos = pedido.saida
-          ? `/legado/pagamentos?${paramsPagamentos.toString()}`
-          : `/legado/pagamentos?numero=${encodeURIComponent(pedido.numero || '')}`;
+          ? `/pagamentos?${paramsPagamentos.toString()}`
+          : `/pagamentos?numero=${encodeURIComponent(pedido.numero || '')}`;
 
         return `
           <tr>

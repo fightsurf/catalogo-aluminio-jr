@@ -195,7 +195,11 @@ app.use('/legado/carradas', (req, res) => res.redirect(308, `/carradas${req.url 
 app.use('/api/legado/semanas', semanasLegadoRoutes);
 app.use('/legado/semanas', semanasLegadoViewRoutes);
 app.use('/api/legado/pagamentos', pagamentosLegadoRoutes);
-app.use('/legado/pagamentos', pagamentosLegadoViewRoutes);
+app.use('/pagamentos', pagamentosLegadoViewRoutes);
+app.use('/legado/pagamentos', (req, res) => {
+  const sufixo = req.url === '/' ? '' : req.url.startsWith('/?') ? req.url.slice(1) : req.url;
+  return res.redirect(308, `/pagamentos${sufixo}`);
+});
 app.use('/api/legado/cheques', chequesLegadoRoutes);
 app.get('/cheques/controle', require('./src/controllers/legado/cheques/cheques.view.controller').abrirControleCheques);
 app.get('/cheques/controle/preparar', require('./src/controllers/legado/cheques/cheques.view.controller').abrirControleCheques);

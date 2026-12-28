@@ -85,3 +85,22 @@ test('estorno de grupo conserva recibo original e confirmação entre desktop e 
  const b=ambiente(a.storage,true);b.sandbox.fetch=async(url,o)=>{chamadas.push({url,body:JSON.parse(o.body)});return {ok:true,json:async()=>({success:true,data:{reciboOperacao:{requisicaoId:p.payload.requisicaoId,codigo:123},reutilizada:true}})}};
  await b.run('executarPagamentoPendente(pagamentoPendente(),true)');assert.deepEqual(chamadas[0],chamadas[1]);assert.equal(b.read('pagamentoPendente()'),null);
 });
+
+test('datas dos pagamentos preservam o dia de calendário no desktop e mobile', () => {
+ const tzAnterior=process.env.TZ;
+ process.env.TZ='America/Sao_Paulo';
+ try {
+   const desktop=ambiente(),mobile=ambiente(new Map(),true);
+   for(const valor of ['2026-12-28','2026-12-28T00:00:00.000Z','2026-12-28 00:00:00']){
+     const v=JSON.stringify(valor);
+     assert.equal(desktop.run('formatarData('+v+')'),'28/12/2026');
+     assert.equal(desktop.run('formatarDataInput('+v+')'),'2026-12-28');
+     assert.equal(mobile.run('formatarData('+v+')'),'28/12/2026');
+     assert.equal(mobile.run('dataInput('+v+')'),'2026-12-28');
+   }
+   assert.equal(desktop.run("formatarDataInput(new Date(2026,11,28,23,45))"),'2026-12-28');
+ } finally {
+   if(tzAnterior===undefined)delete process.env.TZ;
+   else process.env.TZ=tzAnterior;
+ }
+});

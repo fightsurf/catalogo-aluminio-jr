@@ -291,7 +291,7 @@
       </div>
       <div class="actions">
         <a class="button-link" href="/legado/carradas">Carradas</a>
-        <a class="button-link" href="/legado/pagamentos">Pagamentos</a>
+        <a class="button-link" href="/pagamentos">Pagamentos</a>
         <button id="btnRecarregar" type="button">Recarregar</button>
       </div>
     </div>
@@ -387,7 +387,7 @@
         saida: String(pedido.saida ?? ''),
         pdv: String(pedido.pdv ?? 0)
       });
-      return `/legado/pagamentos?${params.toString()}`;
+      return `/pagamentos?${params.toString()}`;
     }
 
     function montarCardPedido(pedido) {
