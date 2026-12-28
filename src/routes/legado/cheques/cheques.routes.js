@@ -69,6 +69,8 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
         gce.descricao AS descricao, gce.data AS data_encaminhamento,
         gce.requisicao_encaminhamento,gce.estornado_em,gce.motivo_estorno,gce.prestacao_vinculada,
         COALESCE(gce.quantidade_original,COUNT(gvp.codigo)) AS quantidade,
+        COUNT(CASE WHEN gvp.pago='C' AND gvp.data_pgto IS NULL THEN gvp.codigo END) AS quantidade_ativa,
+        COUNT(CASE WHEN gvp.pago='C' AND gvp.data_pgto IS NULL AND gvp.versao_operacao IS NOT NULL THEN gvp.codigo END) AS quantidade_versionada,
         COALESCE(gce.valor_original,SUM(ROUND(gvp.valor::numeric,2)),0) AS valor_total
       FROM (
         SELECT codigo, favorecido, descricao, data, requisicao_encaminhamento,estornado_em,motivo_estorno,quantidade_original,valor_original,prestacao_vinculada,fornecedor_nome_nativo
@@ -83,16 +85,24 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
       ORDER BY gce.codigo DESC
     `);
     console.info('[cheques] Encaminhamentos: SQL do PostgreSQL respondeu em ' + (Date.now() - startedAt) + ' ms; grupos=' + rows.length);
-    const dados = rows.slice(0, limite).map(r => ({
+    const dados = rows.slice(0, limite).map(r => {
+      const quantidade=numeric(r.quantidade,'quantidade'),nativo=Boolean(r.requisicaoencaminhamento);
+      // Apenas candidato; a confirmação relê os itens e o estorno valida
+      // novamente todos os vínculos financeiros dentro da transação.
+      const quantidadeAtiva=Number(nativo?r.quantidadeversionada:r.quantidadeativa);
+      const podeEstornar=escritaHabilitada()&&!r.estornadoem&&quantidade>0&&quantidadeAtiva===quantidade;
+      return {
       id: String(numeric(r.codigo, 'codigo')),
       date: r.dataencaminhamento ?? '',
       supplier: r.fornecedor ?? '',
       description: r.descricao ?? '',
-      count: numeric(r.quantidade, 'quantidade'),
+      count: quantidade,
       total: numeric(r.valortotal, 'valor_total'),
-      nativo:Boolean(r.requisicaoencaminhamento),encaminhamentoId:r.requisicaoencaminhamento??null,
-      estornadoEm:r.estornadoem??null,motivoEstorno:r.motivoestorno??null,prestacaoVinculada:r.prestacaovinculada??null
-    }));
+      nativo,encaminhamentoId:r.requisicaoencaminhamento??null,
+      estornadoEm:r.estornadoem??null,motivoEstorno:r.motivoestorno??null,prestacaoVinculada:r.prestacaovinculada??null,
+      podeEstornar,motivoBloqueio:podeEstornar?null:!escritaHabilitada()?'Gravações indisponíveis.':r.estornadoem?'Encaminhamento já excluído.':'Há cheques liquidados, devolvidos ou sem vínculo reversível.'
+      };
+    });
     if (dados.some((g, i) => !integer(g.id, {min:1}) || (i > 0 && Number(g.id) >= Number(dados[i - 1].id)) || (cursor !== null && Number(g.id) >= cursor))) {
       throw new Error('Ordenação ou código inválido na lista de encaminhamentos.');
     }
@@ -160,12 +170,18 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
     return res.status(400).json({ success: false, message: 'Código ou página de encaminhamento inválido.' });
   }
   try {
-    const cab=await select('SELECT codigo,requisicao_encaminhamento,estornado_em,quantidade_original FROM george_cheques_encaminha WHERE codigo='+codigo);
+    const cab=await select('SELECT codigo,requisicao_encaminhamento,estornado_em,quantidade_original,valor_original FROM george_cheques_encaminha WHERE codigo='+codigo);
     if(cab.length>1)throw Error('Encaminhamento ambíguo.');
     if(cab[0]?.estornadoem){
       const originais=await financeiro.consultarItensEstornados(codigo);
       if(originais.length!==Number(cab[0].quantidadeoriginal))throw Error('Histórico de estorno incompleto.');
       return res.json({success:true,dados:originais.slice(offset,offset+DETAIL_SIZE),nextOffset:originais.length>offset+DETAIL_SIZE?offset+DETAIL_SIZE:null,estornado:true,escritaHabilitada:false});
+    }
+    let validacaoEstorno;
+    if(req.query.validarEstorno==='1'&&offset===0){
+      if(!escritaHabilitada()||!cab[0])validacaoEstorno={podeEstornar:false,motivoBloqueio:'Encaminhamento indisponível para exclusão.'};
+      else if(cab[0].requisicaoencaminhamento)validacaoEstorno={podeEstornar:true,encaminhamentoId:cab[0].requisicaoencaminhamento,quantidade:numeric(cab[0].quantidadeoriginal,'quantidade'),valorTotal:numeric(cab[0].valororiginal,'valor_total')};
+      else validacaoEstorno=await financeiro.consultarEncaminhamentoHistoricoEstornavel(codigo);
     }
     const rows = await select(`
       SELECT
@@ -188,7 +204,7 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
       cliente: r.cliente ?? '',
       valor: numeric(r.valor, 'valor'),pago:String(r.pago??'').trim(),dataPgto:r.datapgto??null,versaoOperacao:r.versaooperacao??null
     }));
-    return res.json({ success: true, dados, nextOffset: rows.length > DETAIL_SIZE ? offset + DETAIL_SIZE : null,estornado:false,escritaHabilitada:escritaHabilitada()&&Boolean(cab[0]?.requisicaoencaminhamento) });
+    return res.json({ success: true, dados, nextOffset: rows.length > DETAIL_SIZE ? offset + DETAIL_SIZE : null,estornado:false,escritaHabilitada:escritaHabilitada()&&Boolean(cab[0]?.requisicaoencaminhamento),...(validacaoEstorno?{validacaoEstorno}:{}) });
   } catch (error) {
     return failure(res, error);
   }

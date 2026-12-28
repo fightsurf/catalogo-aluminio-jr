@@ -2,57 +2,98 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM,VirtualConsole}=require('jsdom'),crypto=require('node:crypto');
 const html=fs.readFileSync(path.join(__dirname,'../views/legado/cheques/controle-cheques.html'),'utf8');
 const script=fs.readFileSync(path.join(__dirname,'../public/js/pedido-requisicao.js'),'utf8');
+function assertZebra(w,rows){
+ assert.ok(rows.length>=2);
+ assert.notEqual(w.getComputedStyle(rows[0]).backgroundColor,w.getComputedStyle(rows[1]).backgroundColor);
+ assert.equal(w.getComputedStyle(rows[1]).backgroundColor,'rgb(241, 245, 249)');
+}
 async function waitFor(fn){
  for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,10));}
  throw Error('Estado da tela não confirmado.');
 }
-test('estorno e liquidação: tela usa versão/recibo, retoma a mesma requisição e preserva histórico',async t=>{
+test('Excluir na grade confere os cheques, usa estorno idempotente e preserva histórico, sem Liquidar no modal',async t=>{
  const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
  t.after(()=>w.close());
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  Object.defineProperty(w.crypto,'randomUUID',{value:crypto.randomUUID});
- const id=crypto.randomUUID(),version=crypto.randomUUID(),groups=[{id:'2431',date:'2026-12-25',supplier:'Fornecedor A',count:1,total:10,nativo:true,encaminhamentoId:id,estornadoEm:null},{id:'2430',date:'2026-12-24',supplier:'Fornecedor B',count:1,total:10,nativo:true,encaminhamentoId:crypto.randomUUID(),estornadoEm:null}];
+ const id=crypto.randomUUID(),tokenLegacy=crypto.randomUUID(),version=crypto.randomUUID();
+ const groups=[
+  {id:'2431',date:'2026-12-25',supplier:'Fornecedor A',count:1,total:10,nativo:true,encaminhamentoId:id,estornadoEm:null,podeEstornar:true,prestacaoVinculada:{id:1,titulo:'Prestação teste',valorTotal:10}},
+  {id:'2430',date:'2026-12-24',supplier:'Fornecedor B',count:2,total:20,nativo:false,encaminhamentoId:null,estornadoEm:null,podeEstornar:true},
+  {id:'2429',date:'2026-12-23',supplier:'Fornecedor C',count:1,total:10,nativo:false,encaminhamentoId:null,estornadoEm:null,podeEstornar:true},
+  {id:'2428',date:'2026-12-22',supplier:'Fornecedor D',count:1,total:10,nativo:true,encaminhamentoId:crypto.randomUUID(),estornadoEm:null,podeEstornar:false,motivoBloqueio:'Há cheque liquidado.'}
+ ];
  const cheque={codigo:27001,numeroCheque:'123',titularCheque:'Titular',cliente:'Cliente',valor:10,pago:'C',versaoOperacao:version};
- const available={...cheque,codigo:27002,pago:'N',disponivelEncaminhamento:true};
- const writes=[];
+ const writes=[],reads=[];
  let falharEstorno=true;
  const reply=(data,ok=true)=>({ok,json:async()=>data});
  w.fetch=async(url,init={})=>{
   if(init.method==='POST'){
    const p=JSON.parse(init.body);writes.push({url,p});
-   if(url.endsWith('/estornar')){
-    if(falharEstorno){falharEstorno=false;throw Error('timeout simulado');}
-    groups[0].estornadoEm='2026-12-25T14:00:00Z';groups[0].motivoEstorno=p.motivo;
-    return reply({success:true,dados:{acao:'estornar_encaminhamento',codigo:2431,requisicaoId:p.requisicaoId,encaminhamentoId:id,quantidade:1,valorTotal:10}});
-   }
-   return reply({success:true,dados:{acao:'liquidar_cheque',codigo:Number(url.split('/').at(-2)),requisicaoId:p.requisicaoId,valorTotal:10,pago:'S',dataPgto:p.dataPgto}});
+   assert.match(url,/\/estornar$/);
+   const group=groups.find(g=>url.endsWith('/'+g.id+'/estornar'));
+   assert.ok(group);
+   if(falharEstorno){falharEstorno=false;throw Error('timeout simulado');}
+   group.estornadoEm='2026-12-25T14:00:00Z';group.motivoEstorno=p.motivo;
+   return reply({success:true,dados:{acao:'estornar_encaminhamento',codigo:Number(group.id),requisicaoId:p.requisicaoId,encaminhamentoId:p.encaminhamentoId,quantidade:group.count,valorTotal:group.total}});
   }
-  if(url.includes('/encaminhamentos/fornecedores'))return reply({success:true,escritaHabilitada:true,dados:[{id:1,nome:'Fornecedor A'}]});
-  if(url.includes('/encaminhamentos/2431'))return reply({success:true,dados:[cheque],nextOffset:null,estornado:Boolean(groups[0].estornadoEm),escritaHabilitada:!groups[0].estornadoEm});
-  if(url.includes('/encaminhamentos/2430'))return reply({success:true,dados:[{...cheque,codigo:27003}],nextOffset:null,estornado:false,escritaHabilitada:true});
+  reads.push(url);
+  if(url.includes('/encaminhamentos/2431'))return reply({success:true,dados:[cheque],nextOffset:null,estornado:Boolean(groups[0].estornadoEm),escritaHabilitada:!groups[0].estornadoEm,validacaoEstorno:{podeEstornar:true,encaminhamentoId:id,quantidade:1,valorTotal:10}});
+  if(url.includes('/encaminhamentos/2430')){
+   const offset=new URL(url,'https://teste.local').searchParams.get('offset');
+   return reply({success:true,dados:[{...cheque,codigo:offset==='0'?27003:27004,versaoOperacao:null}],nextOffset:offset==='0'?1:null,estornado:false,escritaHabilitada:false,validacaoEstorno:offset==='0'?{podeEstornar:true,encaminhamentoId:tokenLegacy,quantidade:2,valorTotal:20}:undefined});
+  }
+  if(url.includes('/encaminhamentos/2429'))return reply({success:true,dados:[{...cheque,codigo:27005,versaoOperacao:null}],nextOffset:null,estornado:false,validacaoEstorno:{podeEstornar:false,motivoBloqueio:'Há vínculo financeiro incompatível.'}});
   if(url.includes('/encaminhamentos'))return reply({success:true,escritaHabilitada:true,dados:groups,nextCursor:null});
-  if(url.endsWith('/cheques/disponiveis'))return reply({success:true,dados:[available],total:1,valorTotal:10});
   throw Error('URL inesperada '+url);
  };
  w.eval(script);
  w.eval([...d.querySelectorAll('script')].find(x=>!x.src).textContent);
  await waitFor(()=>d.querySelector('[data-forward]'));
- d.querySelector('[data-forward]').click();await waitFor(()=>d.querySelector('[data-estornar]'));
- assert.equal(d.querySelector('[data-liquidar-grupo]').dataset.liquidarGrupo,'27001');
- d.querySelector('[data-estornar]').click();assert.equal(d.querySelector('#movimento-dialog').open,true);
+ assertZebra(w,d.querySelectorAll('#forward-body>tr'));
+ assert.equal(d.querySelector('[data-excluir="2431"]').textContent,'Excluir');
+ assert.equal(d.querySelector('[data-excluir="2428"]').disabled,true);
+ assert.match(d.querySelector('[data-excluir="2428"]').title,/liquidado/);
+
+ d.querySelector('[data-forward="2431"]').click();
+ await waitFor(()=>d.querySelector('#forward-detail tbody')?.textContent.includes('123'));
+ assert.equal(d.querySelector('[data-liquidar-grupo]'),null);
+ assert.equal(d.querySelector('[data-estornar]'),null);
+ assert.doesNotMatch(d.querySelector('#forward-detail').textContent,/O estorno devolve|Estornar encaminhamento|Liquidar/);
+ assert.equal(d.querySelector('#forward-detail table thead tr').cells.length,6);
+ d.querySelector('[data-close="forward-dialog"]').click();
+
+ d.querySelector('[data-excluir="2431"]').click();
+ await waitFor(()=>d.querySelector('#movimento-dialog').open);
+ assert.equal(d.querySelector('#movimento-title').textContent,'Excluir encaminhamento');
+ assert.match(d.querySelector('#movimento-resumo').textContent,/prestação vinculada/);
+ assert.ok(reads.some(url=>url.includes('/encaminhamentos/2431?offset=0&validarEstorno=1')));
+ assert.equal(writes.length,0,'conferência não pode gravar');
+ d.querySelector('#movimento-confirmar').click();
+ assert.equal(writes.length,0,'motivo obrigatório antes da exclusão');
  d.querySelector('#movimento-motivo').value='Devolução do grupo ao caixa';
  d.querySelector('#movimento-confirmar').click();await waitFor(()=>d.querySelector('#movimento-confirmar').textContent==='Reenviar mesma requisição');
  assert.equal(writes.length,1);assert.equal(writes[0].p.encaminhamentoId,id);assert.equal(writes[0].p.quantidadeEsperada,1);
  assert.equal(d.querySelector('#movimento-motivo').disabled,true);
  d.querySelector('#movimento-confirmar').click();await waitFor(()=>!d.querySelector('#movimento-dialog').open&&d.querySelector('#forward-body').textContent.includes('Estornado'));
  assert.deepEqual(writes[0],writes[1]);assert.equal(w.sessionStorage.getItem('ajr.cheques.movimento.pendente'),null);
- d.querySelector('[data-forward]').click();await waitFor(()=>d.querySelector('#forward-detail').textContent.includes('comprovante e os itens originais'));
+ assert.equal(d.querySelector('[data-excluir="2431"]'),null);
+ d.querySelector('[data-forward="2431"]').click();await waitFor(()=>d.querySelector('#forward-detail').textContent.includes('comprovante e os itens originais'));
  assert.equal(d.querySelector('[data-estornar]'),null);assert.equal(d.querySelector('[data-liquidar-grupo]'),null);d.querySelector('[data-close="forward-dialog"]').click();
- d.querySelector('[data-forward="2430"]').click();await waitFor(()=>d.querySelector('[data-liquidar-grupo]'));
- d.querySelector('[data-liquidar-grupo]').click();assert.equal(d.querySelector('#movimento-title').textContent,'Liquidar cheque');
- d.querySelector('#movimento-data').value='2026-12-25';d.querySelector('#movimento-confirmar').click();await waitFor(()=>writes.length===3&&!d.querySelector('#movimento-dialog').open);
- assert.equal(writes[2].url,'/api/legado/cheques/27003/liquidar');assert.equal(writes[2].p.versaoOperacao,version);assert.equal(writes[2].p.situacaoEsperada,'C');assert.equal(writes[2].p.valorEsperado,'10.00');assert.equal(writes[2].p.confirmarLiquidacao,true);
+
+ d.querySelector('[data-excluir="2430"]').click();await waitFor(()=>d.querySelector('#movimento-dialog').open);
+ assert.ok(reads.some(url=>url.includes('/encaminhamentos/2430?offset=1')));
+ assert.equal(writes.length,2);
+ d.querySelector('#movimento-motivo').value='Devolução histórica ao caixa';
+ d.querySelector('#movimento-confirmar').click();await waitFor(()=>writes.length===3&&!d.querySelector('#movimento-dialog').open);
+ assert.equal(writes[2].url,'/api/legado/cheques/encaminhamentos/2430/estornar');
+ assert.equal(writes[2].p.encaminhamentoId,tokenLegacy);assert.equal(writes[2].p.quantidadeEsperada,2);assert.equal(writes[2].p.valorEsperado,'20.00');
+ await waitFor(()=>d.querySelector('[data-excluir="2430"]')===null);
+ d.querySelector('[data-excluir="2429"]').click();
+ await waitFor(()=>d.querySelector('[data-excluir="2429"]').disabled&&d.querySelector('[data-excluir="2429"]').title.includes('incompatível'));
+ assert.equal(d.querySelector('#movimento-dialog').open,false);
+ assert.equal(writes.length,3,'grupo histórico incompatível não pode gravar');
 });
 
 
@@ -131,7 +172,7 @@ test('Cheques disponíveis lista todos, com quantidade e saldo, sem gravar; prep
  const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
  t.after(()=>w.close());w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  const atuais=[
-  {codigo:27002,numeroCheque:'1001',numeroPedido:'0020100',titularCheque:'Titular disponível',cliente:'Cliente A',valor:10.01,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()},
+  {codigo:27002,numeroCheque:'1001',numeroPedido:'0020100',titularCheque:'Titular disponível',cliente:'Cliente A',dataVencimento:'2026-12-31',valor:10.01,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()},
   {codigo:27003,numeroCheque:'1002',titularCheque:'Titular histórico',cliente:'Cliente B',valor:20.02,pago:'N',disponivelEncaminhamento:false,versaoOperacao:null},
  ];
  const chamadas=[];
@@ -152,6 +193,7 @@ test('Cheques disponíveis lista todos, com quantidade e saldo, sem gravar; prep
  const dialog=d.querySelector('#available-dialog'),tbody=d.querySelector('#available-body');
  assert.equal(dialog.open,true);
  assert.equal(tbody.rows.length,2);
+ assertZebra(w,tbody.rows);
  assert.equal(tbody.closest('table').querySelector('th').textContent,'Número do pedido');
  assert.equal(tbody.rows[0].cells[0].textContent,'0020100');
  assert.equal(tbody.rows[0].cells.length,6);
@@ -167,6 +209,13 @@ test('Cheques disponíveis lista todos, com quantidade e saldo, sem gravar; prep
  pw.eval(script);pw.eval([...pd.querySelectorAll('script')].find(x=>!x.src).textContent);
  await waitFor(()=>pd.querySelector('[data-choose="27002"]')&&!pd.querySelector('#draft-supplier').disabled);
  assert.equal(pd.querySelector('#draft-page').hidden,false);
+ assertZebra(pw,pd.querySelectorAll('#draft-choices>label.choice'));
+ assert.deepEqual([...pd.querySelector('.choice-head').children].map(x=>x.textContent),['','Titular / cheque','Cliente','Data de vencimento','Valor']);
+ const first=pd.querySelector('[data-choose="27002"]').closest('label.choice'),due=first.querySelector('.due-date');
+ assert.match(due.textContent,/31\/12\/2026$/);
+ assert.equal(due.previousElementSibling.classList.contains('owner'),true);
+ assert.equal(due.nextElementSibling.classList.contains('num'),true);
+ assert.match(pd.querySelector('[data-choose="27003"]').closest('label.choice').querySelector('.due-date').textContent,/-$/);
  assert.equal(pd.querySelector('[data-choose="27002"]').disabled,false);
  const historico=pd.querySelector('[data-choose="27003"]');
  assert.equal(historico.disabled,true,'histórico sem token de encaminhamento não pode ser selecionado');
@@ -217,7 +266,7 @@ test('preparação sem prestação: todos os cheques, nomes ordenados e token hi
  const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle/preparar',runScripts:'outside-only',virtualConsole:new VirtualConsole()}),w=dom.window,d=w.document;
  t.after(()=>w.close());Object.defineProperty(w.crypto,'randomUUID',{value:crypto.randomUUID});
  const token=crypto.randomUUID(),rows=Array.from({length:105},(_,i)=>({codigo:27000+i,numeroCheque:String(i),valor:10,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()}));
- rows[104].versaoOperacao=null;rows[104].versaoEncaminhamento=token;
+ rows[104].versaoOperacao=null;rows[104].versaoEncaminhamento=token;rows[104].dataVencimento='2027-01-02';
  const writes=[],consultas=[];const reply=data=>({ok:true,json:async()=>({success:true,...data})});
  w.fetch=async(url,init={})=>{
   consultas.push(url);
@@ -236,6 +285,14 @@ test('preparação sem prestação: todos os cheques, nomes ordenados e token hi
  assert.equal(d.querySelector('#draft-prestacao-field').hidden,true);
  const supplier=d.querySelector('#draft-supplier');supplier.value='2';supplier.dispatchEvent(new w.Event('change',{bubbles:true}));
  const historical=d.querySelector('[data-choose="27104"]');assert.equal(historical.disabled,false);historical.click();
+ const chip=d.querySelector('#draft-selected .chip');
+ assert.equal(w.getComputedStyle(chip.querySelector('.chip-number')).fontWeight,'400');
+ assert.equal(w.getComputedStyle(chip.querySelector('strong')).fontWeight,'700');
+ assert.equal(chip.querySelector('strong').nextElementSibling.classList.contains('chip-due'),true);
+ assert.match(chip.querySelector('.chip-due').textContent,/02\/01\/2027$/);
+ assert.equal(w.getComputedStyle(chip.querySelector('.chip-due')).fontWeight,'400');
+ assert.equal(chip.dataset.unselect,'27104');
+ assert.equal(w.getComputedStyle(chip).whiteSpace,'nowrap');
  assert.match(d.querySelector('#draft-sum').textContent,/R\$\s*10,00/);assert.match(d.querySelector('#draft-total').textContent,/R\$\s*1\.050,00/);
  assert.equal(d.querySelector('#draft-save').disabled,false);d.querySelector('#draft-save').click();
  await waitFor(()=>writes.length===1&&!!w.sessionStorage.getItem('ajr.cheques.encaminhamento.confirmado'));
