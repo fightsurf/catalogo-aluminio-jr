@@ -11,8 +11,13 @@
     .btn-whatsapp:disabled{opacity:.55;cursor:wait}
     .btn-whatsapp svg{width:19px;height:19px;fill:currentColor;flex:none}
     .pagamento-cabecalho{margin-bottom:12px}
-    .pagamento-cabecalho .tabs{margin-top:10px}
-    .observacao-atalhos{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+    .pagamento-cabecalho .tabs{margin-top:10px;flex-wrap:wrap}
+    #formPagamento .form-grid{grid-template-columns:minmax(0,1fr);align-items:start;width:100%;max-width:560px}
+    #formPagamento .field:not(.observacao-field){width:100%;max-width:260px}
+    #formPagamento .actions{justify-content:flex-start}
+    .observacao-linha{display:flex;align-items:center;gap:8px;min-width:0}
+    .observacao-linha input{flex:1 1 auto;width:auto;min-width:0}
+    .observacao-atalhos{display:flex;flex:0 0 auto;flex-wrap:nowrap;gap:6px;margin:0}
     .observacao-atalhos button{width:36px;height:32px;min-height:32px;padding:4px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#111827}
     .observacao-atalhos button:hover{background:#f3f4f6}
     .observacao-atalhos .santander-icone{display:block;width:23px;height:23px;overflow:hidden}
@@ -53,6 +58,7 @@
         <div class="tabs">
           <button id="btnVista" class="btn-secondary active" type="button">À vista</button>
           <button id="btnCheque" class="btn-secondary" type="button">Cheque</button>
+          <button id="btnRegistrarDivida" class="btn-secondary" type="button">Registrar dívida</button>
         </div>
       </div>
       <form id="formPagamento">
@@ -62,10 +68,11 @@
           <div id="campoDataVencimento" class="field" style="display:none"><label for="dataVencimento">Vencimento do cheque</label><input id="dataVencimento" type="date" /></div>
           <div id="campoNumeroCheque" class="field" style="display:none"><label for="numeroCheque">Número do cheque</label><input id="numeroCheque" type="text" maxlength="10" /></div>
           <div id="campoTitularCheque" class="field" style="display:none"><label for="titularCheque">Titular</label><input id="titularCheque" type="text" maxlength="100" /></div>
-          <div class="field">
+          <div class="field observacao-field">
             <label for="observacao">Observação</label>
-            <input id="observacao" type="text" maxlength="300" />
-            <div class="observacao-atalhos" aria-label="Atalhos de observação">
+            <div class="observacao-linha">
+              <input id="observacao" type="text" maxlength="300" />
+              <div class="observacao-atalhos" aria-label="Atalhos de observação">
               <button type="button" data-atalho-observacao="santander" title="Pix Santander" aria-label="Pix Santander">
                 <span class="santander-icone" aria-hidden="true"><img src="https://upload.wikimedia.org/wikipedia/commons/b/b8/Banco_Santander_Logotipo.svg" alt="" /></span>
               </button>
@@ -77,11 +84,11 @@
                   <rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M5 9h1m12 6h1"/>
                 </svg>
               </button>
+              </div>
             </div>
           </div>
           <div class="actions">
             <button class="btn-primary" type="submit">Registrar pagamento</button>
-            <button id="btnRegistrarDivida" class="btn-secondary" type="button">Registrar dívida</button>
           </div>
         </div>
       </form>

@@ -52,3 +52,21 @@ test('rota canônica e redirecionamento preservam parâmetros e listagem anterio
     handler({originalUrl:'/legado/clientes-creditos/extrato'+query},{redirect(status,url){assert.equal(status,308);assert.equal(url,'/clientes-creditos/extrato'+query);}});
   }
 });
+
+
+test('campos de pagamento aparecem na coluna esquerda e atalhos ao lado da observação', () => {
+  const form = html.match(/<form id="formPagamento">[\s\S]*?<\/form>/)[0];
+  const ids = ['valor', 'dataPgto', 'observacao'].map(id => form.indexOf('id="' + id + '"'));
+  assert.ok(ids.every(i => i >= 0) && ids[0] < ids[1] && ids[1] < ids[2]);
+  assert.match(html, /#formPagamento \.form-grid\{grid-template-columns:minmax\(0,1fr\);align-items:start/);
+  assert.match(form, /<div class="observacao-linha">\s*<input id="observacao"[^>]*>\s*<div class="observacao-atalhos"/);
+  assert.match(html, /\.observacao-linha\{display:flex;align-items:center/);
+  assert.match(html, /\.observacao-atalhos\{[^}]*flex-wrap:nowrap/);
+  for (const id of ['dataVencimento','numeroCheque','titularCheque']) assert.match(form, new RegExp('id="' + id + '"'));
+});
+
+test('Registrar dívida fica junto de Cheque e não dentro do formulário de pagamento', () => {
+  assert.match(html, /<button id="btnCheque"[^>]*>Cheque<\/button>\s*<button id="btnRegistrarDivida"[^>]*>Registrar dívida<\/button>/);
+  assert.doesNotMatch(html.match(/<form id="formPagamento">[\s\S]*?<\/form>/)[0], /id="btnRegistrarDivida"/);
+  assert.equal((html.match(/id="btnRegistrarDivida"/g)||[]).length, 1);
+});
