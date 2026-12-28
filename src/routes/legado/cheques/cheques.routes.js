@@ -39,16 +39,29 @@ function failure(res, error) {
 
 router.get('/', controller.listarCheques);
 
+// Estoque de cheques: leitura PostgreSQL, sem recorrer ao Firebird ou à ponte.
+router.get('/disponiveis', requireAuth, async (req, res) => {
+  try {
+    const cheques = require('../../../services/legado/postgres-leitura/cheques.service');
+    return res.json({ success:true, ...await cheques.listarChequesDisponiveis() });
+  } catch (error) {
+    console.error('[cheques] Consulta de estoque indisponível:', error.code || 'CONSULTA_FALHOU');
+    return res.status(502).json({success:false,message:'Não foi possível consultar os cheques disponíveis no PostgreSQL.'});
+  }
+});
+
 // Consultas fixas, somente leitura, com a mesma autenticação do terminal SQL.
 // O navegador nunca fornece SQL. O cursor é apenas um código inteiro validado.
 router.get('/encaminhamentos', requireAuth, async (req, res) => {
+  const limite = req.query.limite === undefined ? PAGE_SIZE : integer(req.query.limite, { min: 1, max: PAGE_SIZE });
+  if (limite === null) return res.status(400).json({ success:false, message:'Limite de encaminhamentos inválido.' });
   const cursor = req.query.antes === undefined ? null : integer(req.query.antes, { min: 1 });
   if (req.query.antes !== undefined && cursor === null) {
     return res.status(400).json({ success: false, message: 'Cursor de encaminhamento inválido.' });
   }
   try {
     // Limitar os cabeçalhos ANTES das junções evita agrupar todo o histórico
-    // de cheques para devolver apenas 50 encaminhamentos à página.
+    // de cheques para devolver apenas a quantidade pedida à página.
     const where = cursor === null ? '' : 'WHERE codigo < ' + cursor;
     const startedAt = Date.now();
     const rows = await select(`
@@ -61,7 +74,7 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
         SELECT codigo, favorecido, descricao, data, requisicao_encaminhamento,estornado_em,motivo_estorno,quantidade_original,valor_original,prestacao_vinculada,fornecedor_nome_nativo
         FROM george_cheques_encaminha
         ${where}
-        ORDER BY codigo DESC LIMIT ${PAGE_SIZE + 1}
+        ORDER BY codigo DESC LIMIT ${limite + 1}
       ) gce
       LEFT JOIN george_cheques_escolha gces ON gce.codigo = gces.cheque_encaminha_cod
       LEFT JOIN george_vendas_pgto gvp ON gces.carrada_pedidos_pgto_cod = gvp.codigo
@@ -70,7 +83,7 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
       ORDER BY gce.codigo DESC
     `);
     console.info('[cheques] Encaminhamentos: SQL do PostgreSQL respondeu em ' + (Date.now() - startedAt) + ' ms; grupos=' + rows.length);
-    const dados = rows.slice(0, PAGE_SIZE).map(r => ({
+    const dados = rows.slice(0, limite).map(r => ({
       id: String(numeric(r.codigo, 'codigo')),
       date: r.dataencaminhamento ?? '',
       supplier: r.fornecedor ?? '',
@@ -83,7 +96,7 @@ router.get('/encaminhamentos', requireAuth, async (req, res) => {
     if (dados.some((g, i) => !integer(g.id, {min:1}) || (i > 0 && Number(g.id) >= Number(dados[i - 1].id)) || (cursor !== null && Number(g.id) >= cursor))) {
       throw new Error('Ordenação ou código inválido na lista de encaminhamentos.');
     }
-    return res.json({ success: true, dados, nextCursor: rows.length > PAGE_SIZE ? dados[dados.length - 1].id : null, escritaHabilitada:escritaHabilitada() });
+    return res.json({ success: true, dados, nextCursor: rows.length > limite ? dados[dados.length - 1].id : null, escritaHabilitada:escritaHabilitada() });
   } catch (error) {
     return failure(res, error);
   }
@@ -182,6 +195,7 @@ router.get('/encaminhamentos/:codigo', requireAuth, async (req, res) => {
 });
 
 module.exports = router;
+
 
 
 

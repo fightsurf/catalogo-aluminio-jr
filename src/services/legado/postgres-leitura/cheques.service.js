@@ -67,6 +67,23 @@ function mapCheque(row) {
 async function listarCheques(filtros = {},tx=db) {
   const condicoes = ["UPPER(TRIM(COALESCE(GVP.CONDICAO, ''))) = 'C'"];
   const parametros = [];
+  // A listagem de estoque reproduz o INNER JOIN da consulta
+  // getChequesDisponiveis do AlumínioWeb: cheque aberto, venda, cliente e vendedor.
+  // Novas origens PostgreSQL (pedido e crédito de cliente) têm vínculos próprios.
+  // Ausência de versão não invalida um cheque histórico para consulta, mas a
+  // operação continua protegida por disponivelEncaminhamento e validação transacional.
+  if (filtros.disponiveis === true) {
+    condicoes.push("UPPER(TRIM(COALESCE(GVP.PAGO, ''))) = 'N'");
+    condicoes.push('GVP.DATA_PGTO IS NULL AND GCES.CHEQUE_ENCAMINHA_COD IS NULL');
+    condicoes.push(`(
+      (GV.CODIGO IS NOT NULL AND F2.FAVORECIDO IS NOT NULL
+        AND EXISTS (SELECT 1 FROM FAVORECIDOS FC WHERE FC.FAVORECIDO=GV.FAVORECIDO))
+      OR (GVP.VERSAO_OPERACAO IS NOT NULL AND F1.FAVORECIDO IS NOT NULL AND (
+        GVP.CLASSIFICACAO_V2='financeiro_cliente'
+        OR (GVP.CLASSIFICACAO_V2='direto' AND GVP.COD_VENDA IS NULL AND S.NUMERO IS NOT NULL AND S.SITUACAO='N')
+      ))
+    )`);
+  }
 
   const codigo = inteiroOpcional(filtros.codigo, 'codigo');
   const codVenda = inteiroOpcional(filtros.codVenda || filtros.cod_venda, 'codVenda');
@@ -253,15 +270,31 @@ async function listarCheques(filtros = {},tx=db) {
     LEFT JOIN FAVORECIDOS F3
       ON GCEN.FAVORECIDO = F3.FAVORECIDO
     WHERE ${condicoes.join('\n      AND ')}
-    ORDER BY GVP.DATA_VENCIMENTO DESC NULLS LAST, GVP.CODIGO DESC NULLS LAST
+    ORDER BY GVP.DATA_VENCIMENTO ${filtros.disponiveis === true ? 'ASC' : 'DESC'} NULLS LAST, GVP.CODIGO DESC NULLS LAST
   `;
 
   const rows = await tx.query(sql, parametros);
   return rows.map(mapCheque);
 }
 
+async function listarChequesDisponiveis(tx=db) {
+  const dados = await listarCheques({disponiveis:true},tx);
+  const codigos = new Set();
+  let centavos = 0;
+  for (const cheque of dados) {
+    if (cheque.codigo == null || codigos.has(cheque.codigo) || !Number.isFinite(cheque.valor)) {
+      throw new Error('Consulta de cheques disponíveis com código duplicado ou valor inválido.');
+    }
+    codigos.add(cheque.codigo);
+    centavos += Math.round(cheque.valor * 100);
+  }
+  return { dados, total:dados.length, valorTotal:centavos/100 };
+}
+
 module.exports = {
-  listarCheques
+  listarCheques,
+  listarChequesDisponiveis
 };
+
 
 

@@ -20,20 +20,28 @@
 <main class="page">
   <header class="header">
     <div><div class="eyebrow">Financeiro / Cheques</div><h1>Controle de cheques</h1><p class="muted">Consulta e encaminhamentos de cheques.</p></div>
-    <div class="header-actions"><button id="movimento-pendente" class="btn" type="button" hidden>Conferir operação pendente</button><button id="refresh" class="btn primary" type="button">↻ Atualizar dados</button></div>
+    <div class="header-actions"><button id="movimento-pendente" class="btn" type="button" hidden>Conferir operação pendente</button><button id="open-available" class="btn" type="button">Cheques disponíveis</button><button id="open-draft" class="btn primary" type="button">+ Preparar encaminhamento</button></div>
   </header>
   <div id="alert" class="notice hide" role="alert"></div>
-    <article class="panel"><div class="panelhead"><div><h2>Encaminhamentos encontrados</h2><p class="muted">Encaminhamentos armazenados no PostgreSQL, do mais recente para o mais antigo.</p></div><button id="open-draft" class="btn primary" type="button">+ Preparar encaminhamento</button></div>
-      <div class="tablebox"><table><thead><tr><th>Código</th><th>Data</th><th>Fornecedor</th><th>Observação / descrição</th><th class="num">Cheques</th><th class="num">Valor identificado</th><th>Ação</th></tr></thead><tbody id="forward-body"></tbody></table></div><div id="forward-count" class="footbar"></div>
+    <article class="panel"><div class="panelhead"><div><h2>Últimos encaminhamentos</h2><p class="muted">Até 30 encaminhamentos, do mais recente para o mais antigo.</p></div></div>
+      <div class="tablebox"><table><thead><tr><th>Data</th><th>Fornecedor</th><th>Observação / descrição</th><th class="num">Cheques</th><th class="num">Valor identificado</th><th>Ação</th></tr></thead><tbody id="forward-body"></tbody></table></div><div id="forward-count" class="footbar"></div>
     </article>
 </main>
 <dialog id="detail-dialog" class="dialog" aria-labelledby="detail-title"><div class="dialoghead"><div><div class="eyebrow">Detalhes do cheque</div><h2 id="detail-title">Cheque</h2></div><button class="btn sm" data-close="detail-dialog" type="button">Fechar ✕</button></div><div id="detail-content" class="dialogbody"></div><div class="dialogfooter"><button class="btn" data-close="detail-dialog" type="button">Voltar</button><a id="detail-legacy-link" class="btn primary" target="_blank" rel="noopener noreferrer" href="http://192.168.100.125:8080/AluminioWeb/financeiro/compras/cheques/index.jsp">Abrir no sistema Java</a></div></dialog>
 <dialog id="forward-dialog" class="dialog" aria-labelledby="forward-title"><div class="dialoghead"><div><div class="eyebrow">Encaminhamento</div><h2 id="forward-title">Cheques encaminhados</h2></div><button class="btn sm" data-close="forward-dialog" type="button">Fechar ✕</button></div><div id="forward-detail" class="dialogbody"></div><div class="dialogfooter"><button class="btn" data-close="forward-dialog" type="button">Fechar</button><a id="forward-legacy-link" class="btn primary" target="_blank" rel="noopener noreferrer" href="http://192.168.100.125:8080/AluminioWeb/financeiro/compras/cheques/ChequesEncaminha.jsp">Abrir no sistema Java</a></div></dialog>
+<dialog id="available-dialog" class="dialog" aria-labelledby="available-title">
+  <div class="dialoghead"><h2 id="available-title">Cheques disponíveis</h2><button class="btn sm" data-close="available-dialog" type="button">Fechar ✕</button></div>
+  <div class="dialogbody">
+    <div id="available-status" class="notice hide" role="status"></div>
+    <div class="tablebox"><table><thead><tr><th>Cheque</th><th>Titular</th><th>Cliente</th><th>Vencimento</th><th class="num">Valor</th></tr></thead><tbody id="available-body"></tbody></table></div>
+  </div>
+  <div class="dialogfooter" style="justify-content:space-between;align-items:center"><strong id="available-count" class="muted"></strong><div>Total disponível: <strong id="available-total" class="num">—</strong></div></div>
+</dialog>
 <dialog id="draft-dialog" class="dialog" aria-label="Preparar encaminhamento"><div class="dialoghead" style="justify-content:flex-end"><button class="btn sm" data-close="draft-dialog" type="button">Fechar ✕</button></div><div class="dialogbody">
   <div class="draftgrid"><div class="field"><label for="draft-date">Data</label><input id="draft-date" type="date"></div><div class="field" style="grid-column:span 2"><label for="draft-supplier">Fornecedor</label><select id="draft-supplier" disabled><option value="">Carregando fornecedores…</option></select></div><div class="field wide"><label for="draft-prestacao">Prestação de contas</label><select id="draft-prestacao" disabled><option value="">Selecione o fornecedor primeiro</option></select><p id="draft-prestacao-status" class="small muted" role="status"></p></div><div class="field wide"><label for="draft-description">Observação</label><textarea id="draft-description" maxlength="100" placeholder="Descrição do encaminhamento (até 100 caracteres)"></textarea></div></div>
   <div class="draft-summary"><div class="panelhead" style="margin-bottom:5px"><strong>Cheques selecionados</strong><strong id="draft-sum">R$ 0,00</strong></div><div class="small muted" id="draft-count">Nenhum cheque selecionado</div><div id="draft-selected" class="chips" style="margin-top:10px"></div></div>
   <div id="draft-load-status" class="notice hide" role="status"></div><div id="draft-supplier-status" class="notice hide" role="status"></div><div id="draft-save-status" class="notice hide" role="status"></div>
-  <div class="panelhead"><div><strong>Cheques disponíveis (situação N)</strong><p class="muted">Consultados separadamente ao abrir esta janela</p></div><div class="field"><label for="draft-search">Filtrar disponíveis</label><input id="draft-search" type="search" placeholder="Nome, cheque ou pedido"></div></div><div id="draft-choices" class="draft-choices"></div>
+  <div class="panelhead"><div><strong>Cheques disponíveis</strong></div><div class="field"><label for="draft-search">Filtrar disponíveis</label><input id="draft-search" type="search" placeholder="Nome, cheque ou pedido"></div></div><div id="draft-choices" class="draft-choices"></div>
 </div><div class="dialogfooter"><button id="draft-save" class="btn primary" type="button" disabled>Salvar encaminhamento</button></div></dialog>
 <dialog id="movimento-dialog" class="dialog" aria-labelledby="movimento-title"><div class="dialoghead"><h2 id="movimento-title">Operação de cheque</h2><button class="btn sm" type="button" data-close="movimento-dialog">Fechar ✕</button></div><div class="dialogbody"><div id="movimento-resumo" class="notice"></div><div id="movimento-data-field" class="field"><label for="movimento-data">Data da liquidação</label><input id="movimento-data" type="date"></div><div class="field"><label id="movimento-motivo-label" for="movimento-motivo">Motivo / observação</label><textarea id="movimento-motivo" maxlength="500"></textarea></div><div id="movimento-status" class="notice hide" role="status"></div></div><div class="dialogfooter"><button id="movimento-confirmar" class="btn primary" type="button">Confirmar</button></div></dialog>
 <script src="/js/pedido-requisicao.js"></script>
@@ -41,7 +49,7 @@
 'use strict';
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { rows: [], available: [], loaded: false, busy: false, failed: false, draftBusy: false, draftLoaded: false, draft: new Set(), suppliersReady: false, prestacoes:[], prestacoesReady:false, prestacoesToken:0, escritaHabilitada: false, suppliersBusy: false, saving: false, saveUncertain: false, groups: [], nextCursor: null, detail: null };
+  const state = { rows: [], available: [], loaded: false, busy: false, failed: false, draftBusy: false, draftLoaded: false, draft: new Set(), suppliersReady: false, prestacoes:[], prestacoesReady:false, prestacoesToken:0, escritaHabilitada: false, suppliersBusy: false, saving: false, saveUncertain: false, groups: [], availableToken:0, detail: null };
   const requisicoes=PedidoRequisicao.criar(window,'ajr.cheques.encaminhamento.pendente');
   const movimentos=PedidoRequisicao.criar(window,'ajr.cheques.movimento.pendente');
   let movimento=null,movimentoSalvando=false;
@@ -68,8 +76,8 @@
   }; }
   function renderForward(){
     const groups=state.groups;
-    $('forward-body').innerHTML=groups.length?groups.map(g=>`<tr><td class="strong">#${safe(g.id)}</td><td>${dateBR(g.date)}</td><td>${safe(g.supplier||'—')}</td><td>${safe(g.description||'—')}${g.estornadoEm?'<span class="minor" style="display:block">Estornado</span>':''}</td><td class="num">${formatNum.format(g.count)}</td><td class="num strong">${money(g.total)}</td><td><button class="mini" type="button" data-forward="${safe(g.id)}">Detalhes</button></td></tr>`).join(''):`<tr><td colspan="7" class="empty"><strong>${state.busy?'Carregando encaminhamentos…':state.failed?'Não foi possível carregar os encaminhamentos':'Nenhum encaminhamento encontrado'}</strong>${state.failed?'Use Atualizar dados para tentar novamente.':''}</td></tr>`;
-    $('forward-count').innerHTML=state.loaded?`<span>${formatNum.format(groups.length)} encaminhamento(s) carregados${state.nextCursor?' · há mais registros':''}.</span>${state.nextCursor?`<button class="btn sm" type="button" data-more-forward ${state.busy?'disabled':''}>${state.busy?'Carregando…':'Carregar mais'}</button>`:''}`:'';
+    $('forward-body').innerHTML=groups.length?groups.map(g=>`<tr><td>${dateBR(g.date)}</td><td>${safe(g.supplier||'—')}</td><td>${safe(g.description||'—')}${g.estornadoEm?'<span class="minor" style="display:block">Estornado</span>':''}</td><td class="num">${formatNum.format(g.count)}</td><td class="num strong">${money(g.total)}</td><td><button class="mini" type="button" data-forward="${safe(g.id)}">Detalhes</button></td></tr>`).join(''):`<tr><td colspan="6" class="empty"><strong>${state.busy?'Carregando encaminhamentos…':state.failed?'Não foi possível carregar os encaminhamentos':'Nenhum encaminhamento encontrado'}</strong>${state.failed?'Reabra a página para tentar novamente.':''}</td></tr>`;
+    $('forward-count').textContent=state.loaded?`${formatNum.format(groups.length)} encaminhamento(s) exibidos.`:'';
   }
   function render(){renderForward();renderDraft();}
   function detail(r){const fields=[['Código de pagamento',r.codigo],['Número do cheque',r.numeroCheque],['Valor',money(r.valor)],['Titular',r.titularCheque],['Cliente',r.cliente],['Vendedor',r.vendedor],['Pedido',r.numeroPedido],['Código da venda',r.codVenda],['Vencimento',dateBR(r.dataVencimento)],['Situação',`${r.pago||'?'} — ${statusLabel(r.pago)}`],['Data de pagamento',dateBR(r.dataPgto)],['Fornecedor',r.fornecedorEncaminhamento],['Encaminhamento',groupKey(r)||'—'],['Data encaminhamento',dateBR(r.chequeEncaminhadoData)],['Descrição',r.chequeEncaminhadoDescricao]];
@@ -101,7 +109,7 @@
     $('forward-legacy-link').href='http://192.168.100.125:8080/AluminioWeb/financeiro/compras/cheques/ChequesEscolha.jsp?vi=1&chequeEncaminhaCodigo='+encodeURIComponent(g.id);
     $('forward-dialog').showModal();loadForwardDetail(d);
   }
-  function draftRows(){const seen=new Set();return state.available.filter(r=>{const key=rowId(r);if(r.pago!=='N'||groupKey(r)||r.codigo==null||seen.has(key))return false;seen.add(key);return true;});}
+  function draftRows(){return state.available;}
   function syncDraftControls(){
     const saving=state.saving;let pendente,pendenteMovimento;try{pendente=requisicoes.obter();pendenteMovimento=movimentos.obter();}catch(e){state.saveUncertain=true;draftNotice('draft-save-status',e.message,'error');}
     const travado=saving||Boolean(pendente)||Boolean(pendenteMovimento);
@@ -124,15 +132,17 @@
     if(all.length>100)$('draft-choices').insertAdjacentHTML('beforeend',`<div class="empty small">Mostrando os primeiros 100 de ${formatNum.format(all.length)}. Use a pesquisa para localizar outros.</div>`);
     syncDraftControls();
   }
-  async function requestChecks(status){
+  async function requestChecks(){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
     try {
-      const params=new URLSearchParams({pago:status});
-      const resp=await fetch('/api/legado/cheques?'+params.toString(),{signal:controller.signal,credentials:'same-origin'});
+      const resp=await fetch('/api/legado/cheques/disponiveis',{signal:controller.signal,credentials:'same-origin',headers:{Accept:'application/json'},cache:'no-store'});
       const data=await resp.json().catch(()=>({}));
-      if(!resp.ok||data.success===false)throw new Error(data.error||data.message||'Não foi possível consultar os cheques.');
+      if(!resp.ok||data.success!==true)throw new Error(data.message||'Não foi possível consultar os cheques.');
       if(!Array.isArray(data.dados))throw new Error('Resposta inesperada da consulta de cheques.');
-      return {rows:data.dados.map(normalizeRow).filter(r=>r.codigo!=null),total:Number(data.total??data.dados.length)};
+      const rows=data.dados.map(normalizeRow),ids=new Set(rows.map(rowId));
+      const total=Number(data.total),valorTotal=Number(data.valorTotal);
+      if(rows.some(r=>r.codigo==null||r.pago!=='N'||groupKey(r)||r.dataPgto||!Number.isFinite(r.valor))||ids.size!==rows.length||total!==rows.length||!Number.isFinite(valorTotal)||Math.round(valorTotal*100)!==rows.reduce((n,r)=>n+Math.round(r.valor*100),0))throw new Error('Não foi possível conferir a quantidade e o valor dos cheques disponíveis.');
+      return {rows,total,valorTotal};
     }finally{clearTimeout(timer);}
   }
   function errorMessage(err){return err.name==='AbortError'?'A consulta ao PostgreSQL excedeu 120 segundos. Tente atualizar novamente.':err.message;}
@@ -146,20 +156,31 @@
       return data;
     }finally{clearTimeout(timer);}
   }
-  async function load(append=false){
-    if(state.busy||(append&&!state.nextCursor))return;
-    state.busy=true;state.failed=false;$('refresh').disabled=true;
-    banner(append?'Consultando mais encaminhamentos...':'Consultando os encaminhamentos no PostgreSQL...');renderForward();
+  async function load(){
+    if(state.busy)return;
+    state.busy=true;state.failed=false;
+    banner('Consultando os encaminhamentos no PostgreSQL...');renderForward();
     try{
-      const cursor=append?state.nextCursor:null;
-      const result=await requestForward(cursor?'?antes='+encodeURIComponent(cursor):'');
-      if(result.nextCursor!==null&&(typeof result.nextCursor!=='string'||!/^\d+$/.test(result.nextCursor)||(cursor&&Number(result.nextCursor)>=Number(cursor))))throw new Error('Paginação inválida dos encaminhamentos.');
-      const seen=new Set(append?state.groups.map(g=>g.id):[]);
-      const incoming=result.dados.filter(g=>{if(seen.has(g.id))return false;seen.add(g.id);return true;});
-      state.groups=append?state.groups.concat(incoming):incoming;
-      state.nextCursor=result.nextCursor;state.escritaHabilitada=result.escritaHabilitada===true;state.loaded=true;render();banner('');
+      const result=await requestForward('?limite=30');
+      const seen=new Set();
+      state.groups=result.dados.filter(g=>{if(seen.has(g.id))return false;seen.add(g.id);return true;}).slice(0,30);
+      state.escritaHabilitada=result.escritaHabilitada===true;state.loaded=true;render();banner('');
     }catch(err){state.failed=true;banner(errorMessage(err)+(state.loaded?' Os dados exibidos são da última consulta bem-sucedida.':''),'error');}
-    finally{state.busy=false;$('refresh').disabled=false;renderForward();}
+    finally{state.busy=false;renderForward();}
+  }
+  async function openAvailable(){
+    const token=++state.availableToken;
+    const status=$('available-status'),body=$('available-body');
+    body.innerHTML='<tr><td colspan="5" class="empty">Consultando cheques disponíveis…</td></tr>';
+    $('available-count').textContent='';$('available-total').textContent='—';status.className='notice hide';status.textContent='';
+    if(!$('available-dialog').open)$('available-dialog').showModal();
+    try{
+      const data=await requestChecks();
+      if(token!==state.availableToken)return;
+      body.innerHTML=data.rows.length?data.rows.map(r=>`<tr><td>${safe(r.numeroCheque||'—')}</td><td>${safe(r.titularCheque||'—')}</td><td>${safe(r.cliente||'—')}</td><td>${dateBR(r.dataVencimento)}</td><td class="num strong">${money(r.valor)}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">Nenhum cheque disponível.</td></tr>';
+      $('available-count').textContent=formatNum.format(data.total)+' cheque(s)';
+      $('available-total').textContent=money(data.valorTotal);
+    }catch(err){if(token!==state.availableToken)return;body.innerHTML='';status.textContent=errorMessage(err)+' Feche e abra a janela para tentar novamente.';status.className='notice error';}
   }
   function draftStatus(message,kind=''){const el=$('draft-load-status');el.textContent=message;el.className=message?'notice '+kind:'notice hide';}
   function draftNotice(id,message,kind=''){const el=$(id);el.textContent=message;el.className=message?'notice '+kind:'notice hide';}
@@ -231,7 +252,7 @@
   }
   async function loadAvailable(){
     if(state.draftBusy)return;state.draftBusy=true;state.draftLoaded=false;state.available=[];state.draft.clear();draftStatus('Consultando cheques disponíveis...');renderDraft();
-    try{const data=await requestChecks('N');state.available=data.rows;state.draftLoaded=true;draftStatus(data.total!==data.rows.length?'A consulta retornou apenas parte dos cheques disponíveis.':'','warn');}
+    try{const data=await requestChecks();state.available=data.rows;state.draftLoaded=true;draftStatus('');}
     catch(err){draftStatus(errorMessage(err)+' Feche e abra a janela para tentar novamente.','error');}
     finally{state.draftBusy=false;renderDraft();}
   }
@@ -303,8 +324,8 @@
     if(e.target.closest('[data-estornar]')){const g=state.detail?.group;if(g?.nativo&&!g.estornadoEm)abrirMovimento({acao:'estornar_encaminhamento',codigo:Number(g.id),encaminhamentoId:g.encaminhamentoId,quantidade:g.count,valor:g.total});return;}
     const lg=e.target.closest('[data-liquidar-grupo]'),ld=e.target.closest('[data-liquidar-disponivel]');
     if(lg||ld){const r=lg?state.detail?.rows.find(x=>String(x.codigo)===lg.dataset.liquidarGrupo):state.available.find(x=>String(x.codigo)===ld.dataset.liquidarDisponivel);if(r?.versaoOperacao&&['C','N'].includes(r.pago))abrirMovimento({acao:'liquidar_cheque',codigo:Number(r.codigo),versaoOperacao:r.versaoOperacao,situacao:r.pago,valor:r.valor});return;}
-    if(e.target.closest('[data-more-forward]')){load(true);return;}if(e.target.closest('[data-more-details]')){if(state.detail)loadForwardDetail(state.detail);return;}const detailBtn=e.target.closest('[data-detail]');if(detailBtn){const r=state.rows.find(x=>rowId(x)===detailBtn.dataset.detail);if(r)detail(r);return;}const forward=e.target.closest('[data-forward]');if(forward){const g=state.groups.find(x=>x.id===forward.dataset.forward);if(g)forwardDetail(g);return;}const close=e.target.closest('[data-close]');if(close){if(close.dataset.close==='draft-dialog'&&state.saving||close.dataset.close==='movimento-dialog'&&movimentoSalvando)return;$(close.dataset.close)?.close();return;}const unselect=e.target.closest('[data-unselect]');if(unselect){state.draft.delete(unselect.dataset.unselect);renderDraft();}});
-  $('refresh').addEventListener('click',()=>load());
+    if(e.target.closest('[data-more-details]')){if(state.detail)loadForwardDetail(state.detail);return;}const detailBtn=e.target.closest('[data-detail]');if(detailBtn){const r=state.rows.find(x=>rowId(x)===detailBtn.dataset.detail);if(r)detail(r);return;}const forward=e.target.closest('[data-forward]');if(forward){const g=state.groups.find(x=>x.id===forward.dataset.forward);if(g)forwardDetail(g);return;}const close=e.target.closest('[data-close]');if(close){if(close.dataset.close==='draft-dialog'&&state.saving||close.dataset.close==='movimento-dialog'&&movimentoSalvando)return;$(close.dataset.close)?.close();return;}const unselect=e.target.closest('[data-unselect]');if(unselect){state.draft.delete(unselect.dataset.unselect);renderDraft();}});
+  $('open-available').addEventListener('click',openAvailable);
   $('open-draft').addEventListener('click',()=>{if(state.saving)return;if(!$('draft-date').value)$('draft-date').value=today();state.saveUncertain=false;draftNotice('draft-save-status','');try{const p=requisicoes.obter();if(p)draftNotice('draft-save-status','Encaminhamento pendente: '+p.payload.cheques.length+' cheque(s), '+money(p.payload.cheques.reduce((n,x)=>n+Number(x.valorEsperado),0))+'. Reenvie a mesma requisição para conferir.','warn');}catch(e){state.saveUncertain=true;draftNotice('draft-save-status',e.message,'error');}$('draft-dialog').showModal();loadAvailable();loadSuppliers();});
   $('draft-dialog').addEventListener('cancel',e=>{if(state.saving)e.preventDefault();});
   $('draft-save').addEventListener('click',saveDraft);
@@ -315,5 +336,6 @@
 </script>
 </body>
 </html>
+
 
 

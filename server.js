@@ -197,6 +197,11 @@ app.use('/legado/semanas', semanasLegadoViewRoutes);
 app.use('/api/legado/pagamentos', pagamentosLegadoRoutes);
 app.use('/legado/pagamentos', pagamentosLegadoViewRoutes);
 app.use('/api/legado/cheques', chequesLegadoRoutes);
+app.get('/cheques/controle', require('./src/controllers/legado/cheques/cheques.view.controller').abrirControleCheques);
+app.get('/legado/cheques/controle', (req, res) => {
+  const inicio = req.originalUrl.indexOf('?');
+  return res.redirect(308, '/cheques/controle' + (inicio < 0 ? '' : req.originalUrl.slice(inicio)));
+});
 app.use('/legado/cheques', chequesLegadoViewRoutes);
 app.use('/api/legado/clientes-creditos', clientesCreditosLegadoRoutes);
 app.get('/clientes-creditos/extrato', require('./src/controllers/legado/clientes-creditos/clientes-creditos.view.controller').abrirExtrato);

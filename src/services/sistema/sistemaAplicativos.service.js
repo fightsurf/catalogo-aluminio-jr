@@ -6,7 +6,7 @@ const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SERVER_FILE = path.join(ROOT, 'server.js');
 
 const EXCLUDED_PREFIXES = ['/api', '/auth', '/login', '/ws', '/mirian', '/ofertas/', '/pedido/'];
-const EXCLUDED_EXACT = new Set(['/bot/admin', '/hub/config', '/legado/pedidos', '/legado/pedidos-insercao-v2']);
+const EXCLUDED_EXACT = new Set(['/bot/admin', '/hub/config', '/legado/pedidos', '/legado/pedidos-insercao-v2', '/legado/cheques/controle']);
 
 const OVERRIDES = {
   '/': { nome: 'Catálogo', categoria: 'Vendas', icone: 'store', descricao: 'Catálogo principal de produtos.' },
@@ -32,6 +32,7 @@ const OVERRIDES = {
   '/legado/pagamentos/distribuir': { nome: 'Distribuir Pagamentos', categoria: 'Financeiro', icone: 'split', descricao: 'Distribuição de pagamentos entre pedidos.' },
   '/legado/pagamentos/realizados': { nome: 'Pagamentos Realizados', categoria: 'Financeiro', icone: 'circle-check', descricao: 'Pesquisa de pagamentos realizados.' },
   '/legado/cheques': { nome: 'Cheques', categoria: 'Financeiro', icone: 'banknote', descricao: 'Consulta e acompanhamento de cheques.' },
+  '/cheques/controle': { nome: 'Controle de Cheques', categoria: 'Financeiro', icone: 'banknote', descricao: 'Controle de cheques e encaminhamentos.' },
   '/legado/clientes-creditos': { nome: 'Créditos de Clientes', categoria: 'Financeiro', icone: 'badge-dollar-sign', descricao: 'Créditos disponíveis e extratos dos clientes.' },
   '/compras': { nome: 'Controle de Compras', categoria: 'Financeiro', icone: 'clipboard-list', descricao: 'Registro de notas fiscais e insumos com leitura por IA.' },
   '/fiscal/nfe': { nome: 'Preparação da NF-e', categoria: 'Financeiro', icone: 'file-check', descricao: 'Conferência de XML, cadastro fiscal da empresa e vínculos dos produtos para preparar o emissor próprio.' },
@@ -175,7 +176,7 @@ async function getCatalog() {
   const { rows } = await pool.query(`SELECT rota,nome,categoria,visibilidade,favorito,ordem,atualizado_em FROM sistema_aplicativos_config`);
   const configs = new Map(rows.map(r => [normalizeRoute(r.rota), r]));
   return discovered.map(rota => {
-    const app = baseApp(rota), cfg = configs.get(rota) || (rota === '/pedidos' || rota === '/pedidos-insercao-v2' ? configs.get(`/legado${rota}`) : null);
+    const app = baseApp(rota), cfg = configs.get(rota) || (rota === '/pedidos' || rota === '/pedidos-insercao-v2' || rota === '/cheques/controle' ? configs.get(`/legado${rota}`) : null);
     if (!cfg) return app;
     const categoria = (cfg.categoria || app.categoria).trim();
     return { ...app, nome:(cfg.nome || app.nome).trim(), categoria, icone: app.icone || defaultIcon(categoria), visibilidade:cfg.visibilidade || 'principal', favorito:Boolean(cfg.favorito), ordem:cfg.ordem, personalizado:true, atualizadoEm:cfg.atualizado_em };

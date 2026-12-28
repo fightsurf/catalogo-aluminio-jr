@@ -7,7 +7,7 @@ async function waitFor(fn){
  throw Error('Estado da tela não confirmado.');
 }
 test('estorno e liquidação: tela usa versão/recibo, retoma a mesma requisição e preserva histórico',async t=>{
- const dom=new JSDOM(html,{url:'https://teste.local/legado/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
+ const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
  t.after(()=>w.close());
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  w.HTMLDialogElement.prototype.close=function(){this.open=false;};
@@ -31,7 +31,7 @@ test('estorno e liquidação: tela usa versão/recibo, retoma a mesma requisiç�
   if(url.includes('/encaminhamentos/fornecedores'))return reply({success:true,escritaHabilitada:true,dados:[{id:1,nome:'Fornecedor A'}]});
   if(url.includes('/encaminhamentos/2431'))return reply({success:true,dados:[cheque],nextOffset:null,estornado:Boolean(groups[0].estornadoEm),escritaHabilitada:!groups[0].estornadoEm});
   if(url.includes('/encaminhamentos'))return reply({success:true,escritaHabilitada:true,dados:groups,nextCursor:null});
-  if(url.includes('/cheques?pago=N'))return reply({success:true,dados:[available],total:1});
+  if(url.endsWith('/cheques/disponiveis'))return reply({success:true,dados:[available],total:1,valorTotal:10});
   throw Error('URL inesperada '+url);
  };
  w.eval(script);
@@ -56,7 +56,7 @@ test('estorno e liquidação: tela usa versão/recibo, retoma a mesma requisiç�
 
 
 test('encaminhamento exige escolha explícita, bloqueia excedente e confirma prestação',async t=>{
- const dom=new JSDOM(html,{url:'https://teste.local/legado/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
+ const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
  t.after(()=>w.close());w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  Object.defineProperty(w.crypto,'randomUUID',{value:crypto.randomUUID});
  const writes=[],available={codigo:27002,numeroCheque:'123',titularCheque:'Titular',valor:10,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()};
@@ -66,7 +66,7 @@ test('encaminhamento exige escolha explícita, bloqueia excedente e confirma pre
   if(url.endsWith('/fornecedores-postgres/1/prestacoes'))return reply({success:true,mapeado:true,dados:[{id:182,titulo:'Pequena',saldo:'5.00'},{id:183,titulo:'Aberta',saldo:'50.00'}]});
   if(url.endsWith('/encaminhamentos/fornecedores-postgres'))return reply({success:true,escritaHabilitada:true,dados:[{id:1,nome:'Fornecedor A'}]});
   if(url.includes('/encaminhamentos'))return reply({success:true,escritaHabilitada:true,dados:[],nextCursor:null});
-  if(url.includes('/cheques?pago=N'))return reply({success:true,dados:[available],total:1});
+  if(url.endsWith('/cheques/disponiveis'))return reply({success:true,dados:[available],total:1,valorTotal:10});
   throw Error('URL inesperada '+url);
  };
  w.eval(script);w.eval([...d.querySelectorAll('script')].find(x=>!x.src).textContent);
@@ -78,4 +78,116 @@ test('encaminhamento exige escolha explícita, bloqueia excedente e confirma pre
  choose('#draft-prestacao','183');assert.equal(d.querySelector('#draft-save').disabled,false);
  d.querySelector('#draft-save').click();await waitFor(()=>writes.length===1&&!d.querySelector('#draft-dialog').open);
  assert.equal(writes[0].fornecedorPostgresId,'1');assert.equal(writes[0].prestacaoId,183);assert.equal(writes[0].saldoEsperado,'50.00');assert.equal(writes[0].confirmarSemPrestacao,undefined);
+});
+
+
+test('controle lista apenas os 30 últimos encaminhamentos, sem código e sem paginação principal',async t=>{
+ const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
+ t.after(()=>w.close());w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ const chamadas=[],grupos=Array.from({length:35},(_,i)=>({id:String(1000-i),date:'2026-12-25',supplier:'Fornecedor '+i,count:1,total:10,nativo:true}));
+ w.fetch=async(url,init={})=>{
+  chamadas.push({url,method:init.method||'GET'});
+  assert.equal(init.method||'GET','GET');
+  if(url.includes('/encaminhamentos/1000'))return {ok:true,json:async()=>({success:true,dados:[{codigo:42,numeroCheque:'123',titularCheque:'Titular',valor:10,pago:'C'}],nextOffset:null,escritaHabilitada:false})};
+  const requisicao=new URL(url,'https://teste.local');
+  assert.equal(requisicao.pathname,'/api/legado/cheques/encaminhamentos');
+  assert.equal(requisicao.searchParams.get('limite'),'30');
+  return {ok:true,json:async()=>({success:true,dados:grupos.slice(0,30),nextCursor:'971',escritaHabilitada:false})};
+ };
+ w.eval(script);w.eval([...d.querySelectorAll('script')].find(x=>!x.src).textContent);
+ await waitFor(()=>d.querySelectorAll('#forward-body [data-forward]').length===30);
+ const tbody=d.querySelector('#forward-body'),table=tbody.closest('table');
+ const colunas=[...table.querySelectorAll('thead th')].map(x=>x.textContent.trim());
+ assert.ok(!colunas.some(x=>/^código$/i.test(x)),'Código não é coluna da tela principal');
+ assert.equal(tbody.rows.length,30);
+ assert.equal(tbody.querySelector('[data-forward]').dataset.forward,'1000');
+ assert.equal(tbody.querySelectorAll('[data-forward]')[29].dataset.forward,'971');
+ assert.ok([...tbody.rows].every(row=>row.cells.length===colunas.length));
+ assert.equal(d.querySelector('[data-more-forward]'),null);
+ assert.equal(d.querySelector('#refresh'),null);
+ assert.ok(d.querySelector('.header-actions #open-draft'),'Preparar encaminhamento ocupa o cabeçalho');
+ assert.ok(d.querySelector('#open-available'),'Botão Cheques disponíveis está presente');
+ assert.equal(chamadas.length,1);
+ tbody.querySelector('[data-forward]').click();
+ await waitFor(()=>d.querySelector('#forward-detail tbody')?.textContent.includes('123'));
+ assert.equal(d.querySelector('#forward-dialog').open,true);
+ assert.equal(chamadas.length,2);
+});
+
+test('Cheques disponíveis lista todos, com quantidade e saldo, sem gravar; preparação usa a mesma consulta',async t=>{
+ const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
+ t.after(()=>w.close());w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ const atuais=[
+  {codigo:27002,numeroCheque:'1001',titularCheque:'Titular disponível',cliente:'Cliente A',valor:10.01,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()},
+  {codigo:27003,numeroCheque:'1002',titularCheque:'Titular histórico',cliente:'Cliente B',valor:20.02,pago:'N',disponivelEncaminhamento:false,versaoOperacao:null},
+ ];
+ const chamadas=[];
+ w.fetch=async(url,init={})=>{
+  chamadas.push({url,method:init.method||'GET'});
+  assert.equal(init.method||'GET','GET','consulta ou abertura de modal não pode gravar');
+  const reply=data=>({ok:true,json:async()=>({success:true,...data})});
+  if(url.endsWith('/cheques/disponiveis'))return reply({dados:atuais,total:2,valorTotal:30.03});
+  if(url.endsWith('/encaminhamentos/fornecedores-postgres'))return reply({dados:[{id:1,nome:'Fornecedor A'}],escritaHabilitada:true});
+  if(url.includes('/encaminhamentos?'))return reply({dados:[],nextCursor:null,escritaHabilitada:true});
+  throw Error('URL inesperada '+url);
+ };
+ w.eval(script);w.eval([...d.querySelectorAll('script')].find(x=>!x.src).textContent);
+ await waitFor(()=>d.querySelector('#forward-body').textContent.includes('Nenhum encaminhamento'));
+ assert.equal(chamadas.filter(x=>x.url.endsWith('/cheques/disponiveis')).length,0);
+ d.querySelector('#open-available').click();
+ await waitFor(()=>d.querySelector('#available-body').textContent.includes('Titular histórico'));
+ const dialog=d.querySelector('#available-dialog'),tbody=d.querySelector('#available-body');
+ assert.equal(dialog.open,true);
+ assert.equal(tbody.rows.length,2);
+ assert.match(tbody.textContent,/Titular disponível/);
+ assert.match(d.querySelector('#available-count').textContent,/\b2\b/);
+ assert.match(d.querySelector('#available-total').textContent,/R\$\s*30,03/);
+ assert.equal(dialog.querySelector('[data-choose], [data-liquidar-disponivel], [data-estornar], [data-unselect], [type=checkbox]'),null);
+ assert.equal(chamadas.filter(x=>x.url.endsWith('/cheques/disponiveis')).length,1);
+ d.querySelector('[data-close="available-dialog"]').click();
+ assert.equal(dialog.open,false);
+ d.querySelector('#open-draft').click();
+ await waitFor(()=>d.querySelector('[data-choose="27002"]')&&!d.querySelector('#draft-supplier').disabled);
+ assert.equal(d.querySelector('#draft-dialog').open,true);
+ assert.equal(d.querySelector('[data-choose="27002"]').disabled,false);
+ const historico=d.querySelector('[data-choose="27003"]');
+ if(historico)assert.equal(historico.disabled,true,'cheque histórico sem versão não pode ser encaminhado');
+ assert.equal(d.querySelector('[data-liquidar-disponivel="27003"]'),null);
+ assert.ok(chamadas.filter(x=>x.url.endsWith('/cheques/disponiveis')).length>=1);
+ assert.equal(chamadas.filter(x=>x.method!=='GET').length,0);
+});
+
+
+test('consulta de cheques rejeita totais divergentes e não mostra saldo parcial',async t=>{
+ const dom=new JSDOM(html,{url:'https://teste.local/cheques/controle',runScripts:'outside-only'}),w=dom.window,d=w.document;
+ t.after(()=>w.close());w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ let consultas=0;
+ w.fetch=async(url,init={})=>{
+  assert.equal(init.method||'GET','GET');
+  const reply=data=>({ok:true,json:async()=>({success:true,...data})});
+  if(url.endsWith('/cheques/disponiveis')){
+   consultas++;
+   const dados=[{codigo:27002,numeroCheque:'1001',titularCheque:'Titular disponível',valor:10,pago:'N',disponivelEncaminhamento:true,versaoOperacao:crypto.randomUUID()}];
+   if(consultas===1)return reply({dados,total:2,valorTotal:10});
+   if(consultas===2)return reply({dados,total:1,valorTotal:20});
+   return reply({dados,total:1,valorTotal:10});
+  }
+  if(url.includes('/encaminhamentos?'))return reply({dados:[],nextCursor:null,escritaHabilitada:true});
+  throw Error('URL inesperada '+url);
+ };
+ w.eval(script);w.eval([...d.querySelectorAll('script')].find(x=>!x.src).textContent);
+ await waitFor(()=>d.querySelector('#forward-body').textContent.includes('Nenhum encaminhamento'));
+ for(let i=0;i<2;i++){
+  d.querySelector('#open-available').click();
+  await waitFor(()=>d.querySelector('#available-status').classList.contains('error'));
+  assert.equal(d.querySelector('#available-body').rows.length,0);
+  assert.equal(d.querySelector('#available-count').textContent,'');
+  assert.equal(d.querySelector('#available-total').textContent,'—');
+  d.querySelector('[data-close="available-dialog"]').click();
+ }
+ d.querySelector('#open-available').click();
+ await waitFor(()=>d.querySelector('#available-body').textContent.includes('Titular disponível'));
+ assert.equal(consultas,3);
+ assert.match(d.querySelector('#available-total').textContent,/R\$\s*10,00/);
+ assert.equal(d.querySelector('#available-status').classList.contains('error'),false);
 });
