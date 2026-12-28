@@ -69,8 +69,9 @@ async function salvarNaTransacao(c, p) {
   let quantidade=p.quantidade, itens=[];
   if (![codigoCarrada,saida,empresa,pdv].every(inteiro) || codigoCarrada <= 0 || (automatico !== false && automatico !== true) || (automatico ? concluido !== false : !inteiro(quantidade) || quantidade < 0) || typeof concluido !== 'boolean' || typeof versao !== 'string' || !versao || typeof numeroPedido !== 'string' || !numeroPedido || numeroPedido !== numeroPedido.trim()) fail('Identidade, versao ou volumes invalidos.');
   const {h,v}=await resolverPedidoNaTransacao(c,p);
-  if(texto(h.campo01)) fail('Pedido cancelado, entregue ou expedido.');
-  if(v.entrega!=null || texto(v.obs_entrega)) fail('Vinculo unico direto e sem entrega obrigatorio.');
+  // A expedição e os dados de entrega não tornam a quantidade imutável.
+  // A gravação altera apenas volumes e sua fase, sem tocar campo01,
+  // entrega ou observações. O resolvedor mantém a identidade/conflitos.
   const fases = (await c.query("SELECT * FROM "+F+" WHERE fase_codigo='QTDE_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) FOR UPDATE",[saida,numeroPedido])).rows;
   // A identidade deve ser inequívoca mesmo para fases históricas. Se
   // houver somente uma fase do pedido em outra carrada, restaura seu vínculo.
