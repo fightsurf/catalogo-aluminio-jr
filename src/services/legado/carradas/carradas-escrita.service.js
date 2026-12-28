@@ -111,12 +111,32 @@ async function conferirLink(c,p,v,n){
   return raw.rows.length>0;
 }
 async function exigirSemDependencias(c,p,n,a,b=a){
-  // Se a operação transportar dados de produção, deve existir regra explícita
-  // para cada fase/etiqueta. Até lá, não deixa informação órfã em outra carrada.
+  // Mantém a proteção na inclusão e retirada definitiva de um vínculo.
+  // Transferências entre duas carradas usam transferirDependencias.
   for(const t of dependencias){
     const temSaida=t!=='carradas_pedidos_fases_notificacoes';
     const r=await c.query('SELECT 1 FROM public.'+t+' WHERE codigo_carrada=ANY($1::int[]) AND (trim(numero_pedido)=$2'+(temSaida?' OR saida=$3':'')+') LIMIT 1',temSaida?[[a,b],n,p.saida_origem??p.saida_compat]:[[a,b],n]);
     if(r.rows.length)throw conflito('Pedido possui registros de produção, etiqueta, entrega ou notificação; transferência exige revisão.');
+  }
+}
+// A transferencia preserva as etapas operacionais, movendo apenas os
+// registros do pedido validado. Notificacoes sao historico de envios e
+// continuam vinculadas a carrada em que efetivamente ocorreram.
+async function transferirDependencias(c,p,n,a,b){
+  const saida=p.saida_origem??p.saida_compat;
+  for(const t of dependencias){
+    if(t==='carradas_pedidos_fases_notificacoes')continue;
+    const tabela='public.'+t;
+    const divergentes=await c.query(
+      'SELECT 1 FROM '+tabela+' WHERE codigo_carrada=ANY($1::int[]) AND (trim(numero_pedido)=$2 OR saida=$3) AND (trim(numero_pedido) IS DISTINCT FROM $2 OR (saida IS NOT NULL AND saida<>$3)) LIMIT 1',
+      [[a,b],n,saida]);
+    if(divergentes.rows.length)throw conflito('Identidade divergente nos registros do pedido; nenhuma alteração realizada.');
+    try{
+      await c.query('UPDATE '+tabela+' SET codigo_carrada=$4 WHERE codigo_carrada=$1 AND trim(numero_pedido)=$2 AND (saida IS NULL OR saida=$3)',[a,n,saida,b]);
+    }catch(error){
+      if(error.code==='23505')throw conflito('Há registros operacionais conflitantes na carrada de destino. Nenhuma alteração realizada.');
+      throw error;
+    }
   }
 }
 async function atualizarVersao(c,p){
@@ -157,7 +177,7 @@ async function mover(origem,destino,valor,opts){
     const p=await pedido(c,n);const v=await links(c,p);
     if(!v||v.codigo_carrada!==a)throw conflito('Vínculo inexistente ou não pertence à carrada de origem.');
     await conferirLink(c,p,v,n);
-    await exigirSemDependencias(c,p,n,a,b);
+    await transferirDependencias(c,p,n,a,b);
     await c.query('UPDATE '+V+' SET codigo_carrada=$1 WHERE codigo=$2',[b,v.codigo]);
     await atualizarVersao(c,p);
     return {origem:a,destino:b,numero:n};
@@ -185,7 +205,7 @@ async function alterarPorSaida(idMestre,codigoDestino,opts){
     if((v?.codigo_carrada??null)===destino)return {numero:n,carradaAnterior:dtoCarrada(anterior),carradaAtual:dtoCarrada(anterior),alterada:false};
     const atual=destino===null?null:await carrada(c,destino,{destino:true});
     if(v&&atual){
-      await exigirSemDependencias(c,p,n,v.codigo_carrada,destino);
+      await transferirDependencias(c,p,n,v.codigo_carrada,destino);
       await c.query('UPDATE '+V+' SET codigo_carrada=$1 WHERE codigo=$2',[destino,v.codigo]);
     }else if(v){
       if(p.mapa!=null)throw conflito('Retirada definitiva de vínculo histórico ainda não liberada; utilize transferência.');
