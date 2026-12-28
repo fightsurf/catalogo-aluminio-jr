@@ -1589,7 +1589,7 @@ async function gravarVolumesV2({ codigoCarrada: codigoCarradaParam, numeroPedido
   try { await carradasStatusResumoService.recalcularStatusCarrada(codigoCarrada); }
   catch(error) { console.error('[volumes-v2] Falha no resumo após gravação:',error.code||'ERRO'); }
   return {numeroPedido,quantidade:salvo.quantidade,concluido:salvo.concluido,calculadoAutomaticamente:automatico,
-    versao:salvo.versao,itens:salvo.itens||[],notificacao:aviso?.notificacao||null,audio:aviso?.audio||null};
+    versao:salvo.versao,itens:salvo.itens||[],etiquetaPrecisaReimpressao:salvo.etiquetaPrecisaReimpressao===true,notificacao:aviso?.notificacao||null,audio:aviso?.audio||null};
 }
 
 async function calcularQuantidadeVolumesPedido(params) {
