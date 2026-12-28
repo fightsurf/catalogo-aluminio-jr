@@ -15,7 +15,7 @@ async function buscarVersoesDaCarrada(c, codigoCarrada) {
     CASE WHEN m.numero_pedido IS NULL THEN 0 ELSE m.pdv_origem END AS pdv,
     h.dtmodificacao::text AS versao,v.qtde_volume,trim(h.campo01) AS data_expedicao,
     (SELECT count(*)::int FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND (f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END OR trim(f.numero_pedido)=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END))) AS fases,
-    (SELECT bool_or(f.valor_boolean) FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND f.codigo_carrada=v.codigo_carrada AND f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END AND f.numero_pedido=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END)) AS fase
+    (SELECT bool_or(f.valor_boolean) FROM ${F} f WHERE f.fase_codigo='QTDE_VOLUMES' AND (f.saida IS NULL OR f.saida=CASE WHEN m.numero_pedido IS NULL THEN h.saida_compat ELSE m.saida_origem END) AND trim(f.numero_pedido)=trim(CASE WHEN m.numero_pedido IS NULL THEN h.numero ELSE m.numero_original END)) AS fase
     FROM ${V} v JOIN ${H} h USING(numero_pedido) LEFT JOIN ${M} m USING(numero_pedido)
     WHERE v.codigo_carrada=$1 AND v.classificacao='direto'`, [codigoCarrada]);
   return r.rows;
@@ -72,18 +72,30 @@ async function salvarNaTransacao(c, p) {
   if(texto(h.campo01)) fail('Pedido cancelado, entregue ou expedido.');
   if(v.entrega!=null || texto(v.obs_entrega)) fail('Vinculo unico direto e sem entrega obrigatorio.');
   const fases = (await c.query("SELECT * FROM "+F+" WHERE fase_codigo='QTDE_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) FOR UPDATE",[saida,numeroPedido])).rows;
-  if (fases.length > 1 || fases.some(f=>f.codigo_carrada!==codigoCarrada || f.saida!==saida || f.numero_pedido!==numeroPedido)) fail('Fase de volumes ambigua ou em outra carrada.');
-  const etiquetas = (await c.query('SELECT 1 FROM '+E+' WHERE (saida=$1 OR trim(numero_pedido)=$2) AND (confirmado_boolean IS TRUE OR enviado_em IS NOT NULL) LIMIT 1',[saida,numeroPedido])).rows;
-  // A confirmação silenciosa também pode existir apenas como fase booleana.
-  const etiquetasSilenciosas = (await c.query("SELECT 1 FROM "+F+" WHERE fase_codigo='ETIQUETA_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) AND valor_boolean IS TRUE LIMIT 1",[saida,numeroPedido])).rows;
+  // A identidade deve ser inequívoca mesmo para fases históricas. Se
+  // houver somente uma fase do pedido em outra carrada, restaura seu vínculo.
+  if (fases.length > 1 || fases.some(f=>texto(f.numero_pedido)!==numeroPedido || (f.saida!=null && f.saida!==saida))) fail('Fase de volumes ambigua ou com identidade divergente.');
   const anterior = fases[0];
+  const faseAtual = anterior?.codigo_carrada===codigoCarrada && anterior.saida===saida && anterior.numero_pedido===numeroPedido;
   if (automatico) ({quantidade,itens}=await calcularNaTransacao(c,h.numero_pedido));
-  if ((etiquetas.length || etiquetasSilenciosas.length) && (h.volumes == null || v.qtde_volume == null || Number(h.volumes)!==quantidade || Number(v.qtde_volume)!==quantidade || !concluido || anterior?.valor_boolean!==true)) fail('Etiqueta enviada ou confirmada: revisao necessaria.');
-  if (h.volumes != null && v.qtde_volume != null && Number(h.volumes)===quantidade && Number(v.qtde_volume)===quantidade && anterior?.valor_boolean===concluido) return {alterado:false,versao,quantidade,concluido,confirmacaoNova:false,itens};
+  // Etiquetas e notificações permanecem intactas. Quando a quantidade ou
+  // sua confirmação muda, informe ao operador que o material anterior pode
+  // precisar de reimpressão; nunca dispare novo envio automaticamente.
+  const mudouQuantidadeOuConfirmacao=h.volumes==null || v.qtde_volume==null || Number(h.volumes)!==quantidade || Number(v.qtde_volume)!==quantidade || anterior?.valor_boolean!==concluido;
+  if (!mudouQuantidadeOuConfirmacao && faseAtual) return {alterado:false,versao,quantidade,concluido,confirmacaoNova:false,itens};
+  let etiquetaPrecisaReimpressao=false;
+  if(mudouQuantidadeOuConfirmacao){
+    const etiquetas=(await c.query('SELECT 1 FROM '+E+' WHERE (saida=$1 OR trim(numero_pedido)=$2) AND (confirmado_boolean IS TRUE OR enviado_em IS NOT NULL) LIMIT 1',[saida,numeroPedido])).rows;
+    const silenciosas=(await c.query("SELECT 1 FROM "+F+" WHERE fase_codigo='ETIQUETA_VOLUMES' AND (saida=$1 OR trim(numero_pedido)=$2) AND valor_boolean IS TRUE LIMIT 1",[saida,numeroPedido])).rows;
+    etiquetaPrecisaReimpressao=Boolean(etiquetas.length||silenciosas.length);
+  }
+  if (anterior && !faseAtual) {
+    await c.query("UPDATE "+F+" SET codigo_carrada=$1,numero_pedido=$2,saida=$3 WHERE fase_codigo='QTDE_VOLUMES' AND codigo_carrada=$4 AND numero_pedido=$5",[codigoCarrada,numeroPedido,saida,anterior.codigo_carrada,anterior.numero_pedido]);
+  }
   const atualizado = (await c.query("UPDATE "+H+" SET volumes=$2,dtmodificacao=greatest(clock_timestamp()::timestamp,dtmodificacao+interval '1 microsecond') WHERE numero_pedido=$1 RETURNING dtmodificacao::text AS versao",[h.numero_pedido,quantidade])).rows[0];
   await c.query('UPDATE '+V+' SET qtde_volume=$2 WHERE codigo=$1',[v.codigo,quantidade]);
   await c.query("INSERT INTO "+F+" (codigo_carrada,numero_pedido,saida,fase_codigo,valor_boolean) VALUES ($1,$2,$3,'QTDE_VOLUMES',$4) ON CONFLICT (codigo_carrada,numero_pedido,fase_codigo) DO UPDATE SET valor_boolean=EXCLUDED.valor_boolean,updated_at=now()",[codigoCarrada,numeroPedido,saida,concluido]);
-  return {alterado:true,versao:atualizado.versao,quantidade,concluido,confirmacaoNova:concluido && anterior?.valor_boolean!==true,itens};
+  return {alterado:true,versao:atualizado.versao,quantidade,concluido,confirmacaoNova:concluido && anterior?.valor_boolean!==true,itens,etiquetaPrecisaReimpressao};
 }
 module.exports = {salvarNaTransacao,buscarVersoesDaCarrada,resolverPedidoNaTransacao};
 
