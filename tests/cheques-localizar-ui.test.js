@@ -16,16 +16,21 @@ async function waitFor(fn){
 function makePage(){
   const calls=[];
   const dom=new JSDOM(html,{url:'https://example.org/cheques/controle/localizar',runScripts:'dangerously',beforeParse(window){
+    window.URL.createObjectURL=()=> 'blob:test-download';
+    window.URL.revokeObjectURL=()=>{};
+    window.HTMLAnchorElement.prototype.click=function(){window.downloadedFile=this.download;};
     window.fetch=async input=>{
       const url=new URL(input,window.location.href);
       calls.push(url);
+      if(url.pathname.endsWith('/clientes'))return {ok:true,json:async()=>({success:true,dados:[{favorecido:42,nome:'José Cliente',cidade:'Catolé do Rocha',uf:'PB'}]})};
+      if(url.pathname.endsWith('/pdf'))return {ok:true,headers:{get:()=> 'application/pdf'},blob:async()=>new window.Blob(['%PDF-1.4'],{type:'application/pdf'})};
       const offset=Number(url.searchParams.get('offset'));
-      return {ok:true,json:async()=>({success:true,dados:[offset===0?cheque:{...cheque,numeroCheque:'001235'}],nextOffset:offset===0?50:null})};
+      return {ok:true,json:async()=>({success:true,dados:[offset===0?cheque:{...cheque,numeroCheque:'001235'}],total:2,valorTotal:2500,nextOffset:offset===0?50:null})};
     };
   }});
   const doc=dom.window.document;
   const $=id=>doc.getElementById(id);
-  const select=kind=>{$('search-by').value=kind;$('search-by').dispatchEvent(new dom.window.Event('change'));};
+  const select=kind=>{const input=$('search-by').querySelector('input[value="'+kind+'"]');input.click();};
   const submit=()=>$('search-form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
   return {dom,$,calls,select,submit};
 }
@@ -48,15 +53,23 @@ test('single criterion, exact amount, date and interval, safe zebra grid and pag
     assert.equal(calls[0].pathname,'/api/legado/cheques/localizar');
     assert.equal(calls[0].searchParams.get('numeroCheque'),'001234');
     assert.equal(calls[0].searchParams.has('cliente'),false);
+    assert.equal($('totals').hidden,false);
+    assert.equal($('total-count').textContent,'2');
+    assert.match($('total-value').textContent,/2\.500,00/);
+    assert.match($('result-count').textContent,/1 de 2/);
+    assert.equal($('pdf-btn').disabled,false);
     assert.equal($('result-body').rows[0].cells[3].textContent,'Cliente <A>');
     assert.equal($('result-body').rows[0].cells[1].classList.contains('money'),true);
     assert.equal($('result-body').rows[0].cells[7].textContent,'Fornecedor');
     assert.equal($('result-body').rows[0].cells[6].textContent,'20/12/2026');
     assert.match(html,/tbody tr:nth-child\(even\)/);
+    assert.doesNotMatch(html,/\.tablebox\{[^}]*max-height/);
     $('more-btn').click();
     await waitFor(()=>$('result-body').rows.length===2);
     assert.equal(calls[1].searchParams.get('offset'),'50');
     assert.equal($('more').hidden,true);
+    assert.equal($('total-count').textContent,'2');
+    assert.match($('total-value').textContent,/2\.500,00/);
 
     select('valor');
     $('search-value').value='1.250,00';
@@ -67,14 +80,21 @@ test('single criterion, exact amount, date and interval, safe zebra grid and pag
 
     select('cliente');
     $('search-value').value='Jose';
+    $('search-value').dispatchEvent(new dom.window.Event('input'));
+    submit();
+    assert.match($('error').textContent,/Selecione um cliente/);
+    await waitFor(()=>$('client-suggestions').querySelector('button'));
+    assert.equal(calls[3].searchParams.get('nome'),'Jose');
+    $('client-suggestions').querySelector('button').click();
+    assert.equal($('search-value').value,'José Cliente');
     submit();
     await waitFor(()=>$('result-body').rows.length===1);
-    assert.equal(calls[3].searchParams.get('cliente'),'Jose');
+    assert.equal(calls[4].searchParams.get('clienteId'),'42');
     select('titularCheque');
     $('search-value').value='Maria';
     submit();
     await waitFor(()=>$('result-body').rows.length===1);
-    assert.equal(calls[4].searchParams.get('titularCheque'),'Maria');
+    assert.equal(calls[5].searchParams.get('titularCheque'),'Maria');
 
     select('dataEncaminhamento');
     assert.equal($('text-field').hidden,true);
@@ -82,12 +102,12 @@ test('single criterion, exact amount, date and interval, safe zebra grid and pag
     $('date-start').value='2026-12-20';
     submit();
     await waitFor(()=>$('result-body').rows.length===1);
-    assert.equal(calls[5].searchParams.get('encaminhamentoInicial'),'2026-12-20');
-    assert.equal(calls[5].searchParams.get('encaminhamentoFinal'),'2026-12-20');
+    assert.equal(calls[6].searchParams.get('encaminhamentoInicial'),'2026-12-20');
+    assert.equal(calls[6].searchParams.get('encaminhamentoFinal'),'2026-12-20');
     $('date-end').value='2026-12-24';
     submit();
     await waitFor(()=>$('result-body').rows.length===1);
-    assert.equal(calls[6].searchParams.get('encaminhamentoFinal'),'2026-12-24');
+    assert.equal(calls[7].searchParams.get('encaminhamentoFinal'),'2026-12-24');
 
     $('clear-btn').click();
     assert.equal($('tablebox').hidden,true);
@@ -95,7 +115,40 @@ test('single criterion, exact amount, date and interval, safe zebra grid and pag
     select('valor');
     $('search-value').value='abc';
     submit();
-    assert.equal(calls.length,7);
+    assert.equal(calls.length,8);
     assert.match($('error').textContent,/valor válido/);
+  }finally{dom.window.close();}
+});
+
+
+test('value range, exact boundaries and PDF for the entire applied search',async()=>{
+  const {dom,$,calls,select,submit}=makePage();
+  try{
+    select('valorEntre');
+    assert.equal($('range-fields').hidden,false);
+    assert.equal($('search-by').querySelectorAll('input:checked').length,1);
+    assert.equal($('text-field').hidden,true);
+    $('value-start').value='2.000,00';
+    $('value-end').value='1.000,00';
+    submit();
+    assert.equal(calls.length,0);
+    assert.match($('error').textContent,/valor final/);
+    $('value-start').value='1.000,00';
+    $('value-end').value='2.500,00';
+    submit();
+    await waitFor(()=>$('pdf-btn').disabled===false);
+    assert.equal(calls[0].searchParams.get('valorInicial'),'1000.00');
+    assert.equal(calls[0].searchParams.get('valorFinal'),'2500.00');
+    // PDF receives the original filters, not the grid's current offset or page limit.
+    $('value-start').value='5000';
+    $('pdf-btn').click();
+    await waitFor(()=>dom.window.downloadedFile==='cheques-localizados.pdf');
+    assert.equal(calls[1].pathname,'/api/legado/cheques/localizar/pdf');
+    assert.equal(calls[1].searchParams.get('valorInicial'),'1000.00');
+    assert.equal(calls[1].searchParams.has('offset'),false);
+    assert.equal(calls[1].searchParams.has('limite'),false);
+    $('clear-btn').click();
+    assert.equal($('totals').hidden,true);
+    assert.equal($('pdf-btn').disabled,true);
   }finally{dom.window.close();}
 });

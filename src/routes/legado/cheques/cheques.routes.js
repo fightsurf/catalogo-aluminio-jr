@@ -51,6 +51,41 @@ router.get('/localizar', requireAuth, async (req, res) => {
   }
 });
 
+// Busca incremental usa o cadastro PostgreSQL, incluindo clientes históricos.
+router.get('/localizar/clientes', requireAuth, async (req, res) => {
+  const nome = req.query?.nome;
+  if (typeof nome !== 'string' || nome.trim().length > 200 || nome.includes('\x00')) {
+    return res.status(400).json({ success: false, message: 'Informe um nome de cliente válido.' });
+  }
+  try {
+    const dados = await cadastros.listarClientesPorNome(nome.trim());
+    return res.json({ success: true, dados });
+  } catch (error) {
+    console.error('[cheques] Busca de clientes indisponível:', error.code || 'CONSULTA_FALHOU');
+    return res.status(502).json({ success: false, message: 'Não foi possível consultar os clientes no PostgreSQL.' });
+  }
+});
+
+// Mesmo filtro e mesma leitura PostgreSQL; exporta todos os resultados.
+router.get('/localizar/pdf', requireAuth, async (req, res) => {
+  try {
+    const cheques = require('../../../services/legado/postgres-leitura/cheques.service');
+    const { gerarPdfCheques } = require('../../../services/legado/cheques/chequesPdf.service');
+    const filtros = req.query || {};
+    const { dados, total, valorTotal } = await cheques.exportarCheques(filtros);
+    const pdf = gerarPdfCheques({
+      dados, filtros: { ...filtros, ...(filtros.clienteId && dados.length ? { clienteNome: dados[0].cliente } : {}) },
+      quantidade: total, valorTotal
+    });
+    res.set('Cache-Control', 'no-store');
+    return res.type('application/pdf').attachment('cheques-localizados.pdf').send(pdf);
+  } catch (error) {
+    if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
+    console.error('[cheques] PDF de localização indisponível:', error.code || 'CONSULTA_FALHOU');
+    return res.status(502).json({ success: false, message: 'Não foi possível gerar o PDF dos cheques.' });
+  }
+});
+
 // Estoque de cheques: leitura PostgreSQL, sem recorrer ao Firebird ou à ponte.
 router.get('/disponiveis', requireAuth, async (req, res) => {
   try {

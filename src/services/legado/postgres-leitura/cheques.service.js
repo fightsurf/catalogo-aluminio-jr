@@ -169,6 +169,11 @@ async function listarCheques(filtros = {},tx=db) {
     parametros.push(numeroPedido);
   }
 
+  if (filtros.localizacao === true && filtros.clienteId != null) {
+    condicoes.push('F1.FAVORECIDO = ?');
+    parametros.push(filtros.clienteId);
+  }
+
   const cliente = limparTexto(filtros.cliente || filtros.favorecido);
   if (cliente) {
     condicoes.push('STRPOS(UPPER(TRIM(COALESCE(F1.NOME, \'\'))), UPPER(?)) > 0');
@@ -226,6 +231,10 @@ async function listarCheques(filtros = {},tx=db) {
     condicoes.push('GVP.VALOR <= ?');
     parametros.push(valorMax);
   }
+  if (filtros.localizacao === true && filtros.valorInicial != null && filtros.valorFinal != null) {
+    condicoes.push('ROUND(GVP.VALOR::numeric, 2) BETWEEN CAST(? AS NUMERIC) AND CAST(? AS NUMERIC)');
+    parametros.push(filtros.valorInicial, filtros.valorFinal);
+  }
   if (filtros.localizacao === true && filtros.valorExato != null) {
     // As importações históricas podem conter ponto flutuante. Compare o
     // valor monetário em centavos, não a representação binária original.
@@ -264,7 +273,7 @@ async function listarCheques(filtros = {},tx=db) {
   }
 
   const sql = `
-    ${filtros.localizacao === true ? 'SELECT * FROM (' : ''}
+    ${filtros.localizacao === true ? 'WITH localizados AS MATERIALIZED (' : ''}
     SELECT ${filtros.localizacao === true ? 'DISTINCT ON (GVP.CODIGO)' : ''}
       GVP.CODIGO,
       ${filtros.disponiveis === true ? 'GVP.HISTORICO_ENCAMINHAVEL,' : 'false AS HISTORICO_ENCAMINHAVEL,'}
@@ -304,13 +313,29 @@ async function listarCheques(filtros = {},tx=db) {
     WHERE ${condicoes.join('\n      AND ')}
     ${filtros.localizacao === true ? `
     ORDER BY GVP.CODIGO, GCEN.DATA DESC NULLS LAST, GCES.CHEQUE_ENCAMINHA_COD DESC NULLS LAST
-    ) AS resultados
-    ORDER BY DATA_VENCIMENTO DESC NULLS LAST, CODIGO DESC NULLS LAST
-    LIMIT ? OFFSET ?` : `ORDER BY GVP.DATA_VENCIMENTO ${filtros.disponiveis === true ? 'ASC' : 'DESC'} NULLS LAST, GVP.CODIGO DESC NULLS LAST`}
+    ), resumo AS (
+      SELECT COUNT(*) AS TOTAL_RESULTADOS,
+        COALESCE(SUM(ROUND(VALOR::numeric,2)),0) AS VALOR_TOTAL_RESULTADOS
+      FROM localizados
+    ), pagina AS (
+      SELECT * FROM localizados
+      ORDER BY DATA_VENCIMENTO DESC NULLS LAST, CODIGO DESC NULLS LAST
+      ${filtros.exportacao === true ? '' : 'LIMIT ? OFFSET ?'}
+    )
+    SELECT pagina.*, resumo.TOTAL_RESULTADOS, resumo.VALOR_TOTAL_RESULTADOS
+    FROM resumo LEFT JOIN pagina ON TRUE
+    ORDER BY pagina.DATA_VENCIMENTO DESC NULLS LAST, pagina.CODIGO DESC NULLS LAST` : `ORDER BY GVP.DATA_VENCIMENTO ${filtros.disponiveis === true ? 'ASC' : 'DESC'} NULLS LAST, GVP.CODIGO DESC NULLS LAST`}
   `;
 
-  if (filtros.localizacao === true) parametros.push(filtros.limite + 1, filtros.offset);
+  if (filtros.localizacao === true && filtros.exportacao !== true) parametros.push(filtros.limite, filtros.offset);
   const rows = await tx.query(sql, parametros, {estoqueCheques:filtros.disponiveis === true});
+  if (filtros.localizacao === true) {
+    return {
+      dados: rows.filter(row => row.codigo != null).map(mapCheque),
+      total: Number(rows[0]?.total_resultados || 0),
+      valorTotal: Number(rows[0]?.valor_total_resultados || 0)
+    };
+  }
   return rows.map(mapCheque);
 }
 
@@ -319,24 +344,39 @@ function filtroInvalido(message) {
 }
 
 function filtrosLocalizacao(filtros) {
-  const campos = ['numeroCheque', 'valor', 'cliente', 'titularCheque', 'encaminhamentoInicial', 'encaminhamentoFinal', 'limite', 'offset'];
+  const campos = ['numeroCheque', 'valor', 'valorInicial', 'valorFinal', 'cliente', 'clienteId', 'titularCheque', 'encaminhamentoInicial', 'encaminhamentoFinal', 'limite', 'offset'];
   for (const campo of Object.keys(filtros)) {
     if (!campos.includes(campo) || typeof filtros[campo] !== 'string') {
       throw filtroInvalido('Filtro de localização inválido.');
     }
   }
   const valores = Object.fromEntries(campos.map(campo => [campo, limparTexto(filtros[campo])]));
-  const { numeroCheque, valor, cliente, titularCheque, encaminhamentoInicial, encaminhamentoFinal } = valores;
-  if ([numeroCheque, valor, cliente, titularCheque, encaminhamentoInicial || encaminhamentoFinal].filter(Boolean).length !== 1) {
+  const { numeroCheque, valor, valorInicial, valorFinal, cliente, clienteId, titularCheque, encaminhamentoInicial, encaminhamentoFinal } = valores;
+  if ([numeroCheque, valor, valorInicial || valorFinal, cliente, clienteId, titularCheque, encaminhamentoInicial || encaminhamentoFinal].filter(Boolean).length !== 1) {
     throw filtroInvalido('Informe apenas um critério de busca.');
   }
   const texto = { numeroCheque, cliente, titularCheque };
   if (Object.values(texto).some(v => v.length > 200 || v.includes('\x00'))) throw filtroInvalido('Texto de busca inválido.');
-  let valorExato = null;
-  if (valor) {
+  function moeda(raw) {
+    if (!raw) return null;
     // Aceita 1234.56, 1234,56 e 1.234,56, sem interpretação ambígua.
-    valorExato = /^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(valor) ? valor.replace(/\./g, '').replace(',', '.') : valor.replace(',', '.');
-    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(valorExato)) throw filtroInvalido('Informe um valor monetário válido (até duas casas decimais).');
+    const normalizado = /^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(raw) ? raw.replace(/\./g, '').replace(',', '.') : raw.replace(',', '.');
+    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(normalizado)) throw filtroInvalido('Informe um valor monetário válido (até duas casas decimais).');
+    return normalizado;
+  }
+  const valorExato = moeda(valor);
+  const valorMinimo = moeda(valorInicial);
+  const valorMaximo = moeda(valorFinal);
+  if ((valorMinimo === null) !== (valorMaximo === null)) throw filtroInvalido('Informe o valor inicial e o valor final.');
+  if (valorMinimo !== null && Number(valorMinimo) > Number(valorMaximo)) {
+    throw filtroInvalido('O valor inicial não pode ser maior que o final.');
+  }
+  let id = null;
+  if (clienteId) {
+    id = Number(clienteId);
+    if (!/^-?\d{1,10}$/.test(clienteId) || !Number.isSafeInteger(id) || id < -2147483648 || id > 2147483647) {
+      throw filtroInvalido('Selecione um cliente válido.');
+    }
   }
   let inicial = null, final = null;
   try {
@@ -354,14 +394,13 @@ function filtrosLocalizacao(filtros) {
     }
     return n;
   }
-  return { ...texto, valorExato, encaminhamentoInicial: inicial, encaminhamentoFinal: final,
+  return { ...texto, clienteId: id, valorExato, valorInicial: valorMinimo, valorFinal: valorMaximo,
+    encaminhamentoInicial: inicial, encaminhamentoFinal: final,
     localizacao: true, limite: pagina('limite', 50, 1, 100), offset: pagina('offset', 0, 0, 2147483647) };
 }
 
-async function localizarCheques(filtros = {}, tx = db) {
-  const consulta = filtrosLocalizacao(filtros);
-  const rows = await listarCheques(consulta, tx);
-  const dados = rows.slice(0, consulta.limite).map(row => ({
+function mapLocalizacao(rows) {
+  return rows.map(row => ({
     codigo: row.codigo,
     numeroCheque: row.numeroCheque,
     valor: row.valor,
@@ -373,7 +412,21 @@ async function localizarCheques(filtros = {}, tx = db) {
     chequeEncaminhadoData: row.chequeEncaminhadoData,
     situacao: ({ N: 'Disponível', C: 'Encaminhado', D: 'Devolvido', S: 'Pago' })[row.pago.toUpperCase()] || row.pago || 'Não informado'
   }));
-  return { dados, nextOffset: rows.length > consulta.limite ? consulta.offset + consulta.limite : null };
+}
+
+async function localizarCheques(filtros = {}, tx = db) {
+  const consulta = filtrosLocalizacao(filtros);
+  const { dados, total, valorTotal } = await listarCheques(consulta, tx);
+  const nextOffset = consulta.offset + dados.length < total && dados.length ? consulta.offset + dados.length : null;
+  return { dados: mapLocalizacao(dados), total, valorTotal, nextOffset };
+}
+
+// Exportação usa a mesma consulta validada, sem paginação e sem múltiplas
+// transações concorrentes, preservando o total e o snapshot dos resultados.
+async function exportarCheques(filtros = {}, tx = db) {
+  const consulta = filtrosLocalizacao(filtros);
+  const { dados, total, valorTotal } = await listarCheques({ ...consulta, exportacao: true }, tx);
+  return { dados: mapLocalizacao(dados), total, valorTotal };
 }
 
 async function listarChequesDisponiveis(tx=db) {
@@ -393,6 +446,7 @@ async function listarChequesDisponiveis(tx=db) {
 module.exports = {
   listarCheques,
   localizarCheques,
+  exportarCheques,
   listarChequesDisponiveis
 };
 

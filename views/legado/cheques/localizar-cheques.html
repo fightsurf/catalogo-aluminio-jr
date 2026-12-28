@@ -8,10 +8,11 @@
 :root{--bg:#f5f6f8;--white:#fff;--text:#17202b;--muted:#687483;--line:#e3e7ed;--dark:#182432;--soft:#f8fafc;--green:#166534;--amber:#92400e;--red:#991b1b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:var(--text)}button,input,select{font:inherit}button{cursor:pointer}a{color:#1d4ed8;text-decoration:none}h1,h2,p{margin:0}[hidden]{display:none!important}
 .page{max-width:1580px;margin:auto;padding:20px}.header{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:20px}.eyebrow{font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.06em}.header h1{font-size:27px;letter-spacing:-.025em;margin:3px 0}.btn{border:1px solid var(--line);border-radius:9px;padding:9px 13px;background:var(--white);color:var(--text);font-weight:700;min-height:39px;display:inline-flex;align-items:center;justify-content:center;gap:7px}.btn:hover{background:#f1f5f9;text-decoration:none}.btn.primary{background:var(--dark);color:#fff;border-color:var(--dark)}.btn.primary:hover{background:#334155}.btn:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}.btn:disabled{opacity:.5;cursor:not-allowed}
-.panel{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:17px;margin-bottom:16px;box-shadow:0 2px 9px #1d293909}.filterbar{display:grid;grid-template-columns:minmax(170px,230px) minmax(0,520px) auto;gap:10px;align-items:end;justify-content:start}.field{min-width:0}.field label{display:block;color:#536172;font-size:12px;font-weight:750;margin-bottom:5px}.field input,.field select{width:100%;min-width:0;border:1px solid #d7dde5;background:#fff;border-radius:9px;min-height:39px;padding:8px 10px;color:var(--text)}.date-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.panel{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:17px;margin-bottom:16px;box-shadow:0 2px 9px #1d293909}.filterbar{display:grid;grid-template-columns:minmax(0,520px) auto;gap:10px;align-items:end;justify-content:start}.field{min-width:0}.field label{display:block;color:#536172;font-size:12px;font-weight:750;margin-bottom:5px}.field input,.field select{width:100%;min-width:0;border:1px solid #d7dde5;background:#fff;border-radius:9px;min-height:39px;padding:8px 10px;color:var(--text)}.date-fields,.range-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .notice{border:1px solid #fecaca;background:#fef2f2;color:var(--red);border-radius:11px;padding:11px 13px;font-size:13px;margin-bottom:16px}.panelhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}.panelhead h2{font-size:17px}.muted{color:var(--muted)}.small{font-size:12px}
-.tablebox{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:68vh}table{width:100%;min-width:920px;border-collapse:collapse;text-align:left;font-size:13px}th,td{padding:10px 12px;border-bottom:1px solid #edf0f3;vertical-align:middle}th{position:sticky;top:0;background:var(--soft);z-index:1;color:#59677a;font-weight:750;font-size:12px;white-space:nowrap}tr:last-child td{border-bottom:0}tbody tr:nth-child(even){background:#f1f5f9}tbody tr:hover{background:#e2e8f0}.nowrap{white-space:nowrap}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.money{font-weight:800}.tag{display:inline-block;padding:3px 8px;border-radius:20px;font-size:11px;font-weight:750;white-space:nowrap;background:#edf2f7;color:#475569}.tag.N{background:#fef3c7;color:var(--amber)}.tag.C{background:#dbeafe;color:#1d4ed8}.tag.D{background:#fee2e2;color:var(--red)}.tag.S{background:#dcfce7;color:var(--green)}.empty{text-align:center;padding:34px 15px;color:var(--muted)}.footbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;color:var(--muted);font-size:12px}
-@media(max-width:760px){.page{padding:12px}.header h1{font-size:23px}.panel{padding:13px}.filterbar{grid-template-columns:minmax(0,1fr)}.filterbar>.actions{justify-content:flex-end}}@media(max-width:380px){.date-fields{grid-template-columns:minmax(0,1fr)}}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:10px}table{width:100%;min-width:920px;border-collapse:collapse;text-align:left;font-size:13px}th,td{padding:10px 12px;border-bottom:1px solid #edf0f3;vertical-align:middle}th{background:var(--soft);color:#59677a;font-weight:750;font-size:12px;white-space:nowrap}tr:last-child td{border-bottom:0}tbody tr:nth-child(even){background:#f1f5f9}tbody tr:hover{background:#e2e8f0}.nowrap{white-space:nowrap}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.money{font-weight:800}.tag{display:inline-block;padding:3px 8px;border-radius:20px;font-size:11px;font-weight:750;white-space:nowrap;background:#edf2f7;color:#475569}.tag.N{background:#fef3c7;color:var(--amber)}.tag.C{background:#dbeafe;color:#1d4ed8}.tag.D{background:#fee2e2;color:var(--red)}.tag.S{background:#dcfce7;color:var(--green)}.empty{text-align:center;padding:34px 15px;color:var(--muted)}.footbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;color:var(--muted);font-size:12px}
+.criterion-options{grid-column:1/-1;border:0;padding:0;margin:0;min-width:0;display:flex;flex-wrap:wrap;gap:8px 15px}.criterion-options legend{padding:0;margin-bottom:7px;color:#536172;font-size:12px;font-weight:750}.criterion-options label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.criterion-options input{margin:0;accent-color:var(--dark);width:16px;height:16px}.client-picker{position:relative}.suggestions{position:absolute;top:100%;left:0;right:0;z-index:5;margin:4px 0 0;padding:4px;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 6px 18px #18243220;max-height:250px;overflow:auto}.suggestion{display:block;text-align:left;width:100%;padding:8px 10px;border:0;background:#fff;border-radius:6px;color:var(--text)}.suggestion:hover,.suggestion:focus-visible{background:#e2e8f0}.suggestion small{display:block;color:var(--muted)}.client-message{padding:8px 10px;color:var(--muted);font-size:12px}.totals{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:12px 14px;background:var(--soft);border:1px solid var(--line);border-radius:9px;font-size:14px}.totals strong{font-variant-numeric:tabular-nums}.totals .grand-total{font-size:17px;color:var(--dark)}
+@media(max-width:760px){.page{padding:12px}.header h1{font-size:23px}.panel{padding:13px}.filterbar{grid-template-columns:minmax(0,1fr)}.filterbar>.actions{justify-content:flex-end}}@media(max-width:380px){.date-fields,.range-fields{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -22,19 +23,23 @@
   </header>
   <section class="panel" aria-label="Busca de cheques">
     <form id="search-form" class="filterbar">
-      <div class="field">
-        <label for="search-by">Buscar por</label>
-        <select id="search-by">
-          <option value="numeroCheque">Número do cheque</option>
-          <option value="valor">Valor</option>
-          <option value="cliente">Cliente</option>
-          <option value="titularCheque">Titular</option>
-          <option value="dataEncaminhamento">Data de encaminhamento</option>
-        </select>
-      </div>
-      <div id="text-field" class="field">
+      <fieldset id="search-by" class="criterion-options">
+        <legend>Buscar por (uma opção)</legend>
+        <label><input type="checkbox" name="criterion" value="numeroCheque" checked> Número do cheque</label>
+        <label><input type="checkbox" name="criterion" value="valor"> Valor</label>
+        <label><input type="checkbox" name="criterion" value="valorEntre"> Valor entre</label>
+        <label><input type="checkbox" name="criterion" value="cliente"> Cliente</label>
+        <label><input type="checkbox" name="criterion" value="titularCheque"> Titular</label>
+        <label><input type="checkbox" name="criterion" value="dataEncaminhamento"> Data de encaminhamento</label>
+      </fieldset>
+      <div id="text-field" class="field client-picker">
         <label id="search-label" for="search-value">Número do cheque</label>
-        <input id="search-value" type="text" maxlength="160" placeholder="Número do cheque" required>
+        <input id="search-value" type="text" maxlength="160" placeholder="Número do cheque" autocomplete="off" required>
+        <div id="client-suggestions" class="suggestions" aria-label="Clientes encontrados" hidden></div>
+      </div>
+      <div id="range-fields" class="range-fields" hidden>
+        <div class="field"><label for="value-start">Valor inicial</label><input id="value-start" type="text" inputmode="decimal" placeholder="Ex.: 1.000,00" disabled></div>
+        <div class="field"><label for="value-end">Valor final</label><input id="value-end" type="text" inputmode="decimal" placeholder="Ex.: 2.000,00" disabled></div>
       </div>
       <div id="date-fields" class="date-fields" hidden>
         <div class="field"><label for="date-start">Data de encaminhamento</label><input id="date-start" type="date" disabled></div>
@@ -45,7 +50,7 @@
   </section>
   <div id="error" class="notice" role="alert" hidden></div>
   <section class="panel" aria-labelledby="results-title">
-    <div class="panelhead"><h2 id="results-title">Cheques encontrados</h2><span id="result-count" class="muted small" role="status"></span></div>
+    <div class="panelhead"><h2 id="results-title">Cheques encontrados</h2><div class="actions"><span id="result-count" class="muted small" role="status"></span><button class="btn" id="pdf-btn" type="button" disabled>Gerar PDF</button></div></div>
     <div class="tablebox" id="tablebox" hidden>
       <table>
         <thead><tr>
@@ -56,21 +61,24 @@
     </div>
     <div id="empty" class="empty">Escolha um critério para localizar os cheques.</div>
     <div class="footbar" id="more" hidden><span>Há mais resultados para esta busca.</span><button class="btn" type="button" id="more-btn">Carregar mais</button></div>
+    <div class="totals" id="totals" aria-live="polite" hidden><span>Quantidade: <strong id="total-count">0</strong></span><span class="grand-total">Valor total: <strong id="total-value">R$ 0,00</strong></span></div>
   </section>
 </main>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+const selectedCriterion = () => $('search-by').querySelector('input:checked')?.value||'numeroCheque';
 const formatNumber = new Intl.NumberFormat('pt-BR');
 const formatMoney = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
 const criteria = {
   numeroCheque: {label:'Número do cheque', placeholder:'Número do cheque', inputmode:'text'},
   valor: {label:'Valor do cheque', placeholder:'Ex.: 1.250,00', inputmode:'decimal'},
-  cliente: {label:'Nome do cliente', placeholder:'Nome ou parte do nome', inputmode:'text'},
+  cliente: {label:'Nome do cliente', placeholder:'Digite e selecione um cliente', inputmode:'text'},
   titularCheque: {label:'Nome do titular', placeholder:'Nome ou parte do nome', inputmode:'text'}
 };
 const fallbackStatus = {N:'Disponível',C:'Encaminhado',D:'Devolvido',S:'Pago'};
-const state = {params:null,controller:null,nextOffset:null,count:0,busy:false};
+const state = {params:null,controller:null,pdfController:null,nextOffset:null,count:0,total:0,valorTotal:0,busy:false};
+const clientState = {selected:null,controller:null,timer:null};
 
 function dateBR(v) {
   const text=String(v??'').trim();
@@ -121,30 +129,41 @@ function busy(value){
   state.busy=value;
   $('search-btn').disabled=value;
   $('more-btn').disabled=value;
+  $('pdf-btn').disabled=value||state.total===0||!!state.pdfController;
   $('search-btn').textContent=value?'Buscando…':'Buscar';
   $('tablebox').setAttribute('aria-busy',String(value));
 }
 function resetResults(){
   if(state.controller)state.controller.abort();
   state.controller=null;
+  if(state.pdfController)state.pdfController.abort();
+  state.pdfController=null;
+  $('pdf-btn').textContent='Gerar PDF';
   state.params=null;
   state.nextOffset=null;
   state.count=0;
+  state.total=0;
+  state.valorTotal=0;
   busy(false);
   showError('');
   $('result-body').textContent='';
   $('result-count').textContent='';
   $('tablebox').hidden=true;
   $('more').hidden=true;
+  $('totals').hidden=true;
   $('empty').hidden=false;
   $('empty').textContent='Escolha um critério para localizar os cheques.';
 }
 function configureCriterion(){
-  const kind=$('search-by').value;
+  const kind=selectedCriterion();
   const isDate=kind==='dataEncaminhamento';
-  $('text-field').hidden=isDate;
-  $('search-value').disabled=isDate;
-  $('search-value').required=!isDate;
+  const isRange=kind==='valorEntre';
+  closeSuggestions(true);
+  $('text-field').hidden=isDate||isRange;
+  $('search-value').disabled=isDate||isRange;
+  $('search-value').required=!isDate&&!isRange;
+  $('range-fields').hidden=!isRange;
+  for(const id of ['value-start','value-end']){const input=$(id);input.disabled=!isRange;input.required=isRange;input.value='';}
   $('search-value').value='';
   $('date-fields').hidden=!isDate;
   $('date-start').disabled=!isDate;
@@ -153,7 +172,7 @@ function configureCriterion(){
   $('date-start').value='';
   $('date-end').value='';
   $('date-end').removeAttribute('min');
-  if(!isDate){
+  if(!isDate&&!isRange){
     const criterion=criteria[kind];
     $('search-label').textContent=criterion.label;
     $('search-value').placeholder=criterion.placeholder;
@@ -168,7 +187,7 @@ function normalizedMoney(value){
   throw Error('Informe um valor válido, como 1250,00.');
 }
 function buildParams(){
-  const kind=$('search-by').value;
+  const kind=selectedCriterion();
   const params=new URLSearchParams();
   if(kind==='dataEncaminhamento'){
     const start=$('date-start').value;
@@ -177,6 +196,16 @@ function buildParams(){
     if(end<start)throw Error('A data final deve ser igual ou posterior à inicial.');
     params.set('encaminhamentoInicial',start);
     params.set('encaminhamentoFinal',end);
+  }else if(kind==='valorEntre'){
+    const start=normalizedMoney($('value-start').value.trim());
+    const end=normalizedMoney($('value-end').value.trim());
+    if(!Number.isFinite(Number(start))||!Number.isFinite(Number(end)))throw Error('Informe valores válidos.');
+    if(Number(end)<Number(start))throw Error('O valor final deve ser igual ou superior ao inicial.');
+    params.set('valorInicial',start);
+    params.set('valorFinal',end);
+  }else if(kind==='cliente'){
+    if(!clientState.selected)throw Error('Selecione um cliente da lista.');
+    params.set('clienteId',String(clientState.selected.favorecido));
   }else{
     const value=$('search-value').value.trim();
     if(!value)throw Error('Preencha o campo da busca.');
@@ -202,13 +231,23 @@ async function runSearch(offset){
     const payload=await res.json().catch(()=>null);
     if(!res.ok||payload?.success!==true||!Array.isArray(payload.dados))throw Error(payload?.error||payload?.message||'Não foi possível localizar os cheques.');
     if(state.controller!==controller)return;
+    const total=Number(payload.total);
+    const valorTotal=Number(payload.valorTotal);
+    if(!Number.isSafeInteger(total)||total<0||!Number.isFinite(valorTotal))throw Error('A consulta não retornou os totais esperados.');
     appendRows(payload.dados);
+    state.total=total;
+    state.valorTotal=valorTotal;
     state.nextOffset=Number.isInteger(payload.nextOffset)&&payload.nextOffset>offset?payload.nextOffset:null;
     $('tablebox').hidden=state.count===0;
     $('empty').hidden=state.count!==0;
     $('empty').textContent='Nenhum cheque encontrado.';
     $('more').hidden=state.nextOffset===null;
-    $('result-count').textContent=formatNumber.format(state.count)+(state.nextOffset!==null?' resultado(s) exibido(s)':' cheque(s) encontrado(s)');
+    $('result-count').textContent=state.nextOffset!==null
+      ? formatNumber.format(state.count)+' de '+formatNumber.format(state.total)+' exibidos'
+      : formatNumber.format(state.total)+' cheque(s) encontrado(s)';
+    $('total-count').textContent=formatNumber.format(state.total);
+    $('total-value').textContent=money(state.valorTotal);
+    $('totals').hidden=false;
   }catch(error){
     if(state.controller!==controller||error.name==='AbortError')return;
     showError(error.message||'Não foi possível localizar os cheques.');
@@ -220,7 +259,129 @@ async function runSearch(offset){
     if(state.controller===controller){state.controller=null;busy(false);}
   }
 }
-$('search-by').addEventListener('change',configureCriterion);
+function closeSuggestions(resetSelection=false){
+  clearTimeout(clientState.timer);
+  if(clientState.controller)clientState.controller.abort();
+  clientState.controller=null;
+  $('client-suggestions').hidden=true;
+  $('client-suggestions').textContent='';
+  if(resetSelection)clientState.selected=null;
+}
+function chooseClient(client){
+  closeSuggestions();
+  clientState.selected=client;
+  $('search-value').value=String(client.nome);
+  $('search-value').focus();
+}
+function suggestionsMessage(message){
+  const list=$('client-suggestions');
+  list.textContent='';
+  const msg=document.createElement('div');
+  msg.className='client-message';
+  msg.textContent=message;
+  list.appendChild(msg);
+  list.hidden=false;
+}
+async function searchClients(term){
+  const controller=new AbortController();
+  clientState.controller=controller;
+  try{
+    const query=new URLSearchParams({nome:term});
+    const res=await fetch('/api/legado/cheques/localizar/clientes?'+query.toString(),{credentials:'same-origin',headers:{Accept:'application/json'},cache:'no-store',signal:controller.signal});
+    const payload=await res.json().catch(()=>null);
+    if(clientState.controller!==controller)return;
+    if(!res.ok||payload?.success!==true||!Array.isArray(payload.dados))throw Error('Não foi possível carregar clientes.');
+    const list=$('client-suggestions');
+    list.textContent='';
+    if(!payload.dados.length){suggestionsMessage('Nenhum cliente encontrado.');return;}
+    for(const client of payload.dados){
+      if(client.favorecido===null||client.favorecido===undefined||!client.nome)continue;
+      const option=document.createElement('button');
+      option.type='button';
+      option.className='suggestion';
+      option.textContent=client.nome;
+      const detail=document.createElement('small');
+      detail.textContent=[client.cidade,client.uf].filter(Boolean).join(' / ')+(client.favorecido!==undefined?' · Cód. '+client.favorecido:'');
+      option.appendChild(detail);
+      option.addEventListener('click',()=>chooseClient(client));
+      list.appendChild(option);
+    }
+    if(!list.children.length){suggestionsMessage('Nenhum cliente encontrado.');return;}
+    list.hidden=false;
+  }catch(error){
+    if(clientState.controller===controller&&error.name!=='AbortError')suggestionsMessage(error.message||'Erro na busca de clientes.');
+  }finally{if(clientState.controller===controller)clientState.controller=null;}
+}
+$('search-value').addEventListener('input',()=>{
+  if(selectedCriterion()!=='cliente')return;
+  closeSuggestions(true);
+  const term=$('search-value').value.trim();
+  if(!term)return;
+  suggestionsMessage('Buscando clientes…');
+  clientState.timer=setTimeout(()=>searchClients(term),180);
+});
+$('search-value').addEventListener('keydown',event=>{
+  if(selectedCriterion()!=='cliente')return;
+  if(event.key==='Escape'){closeSuggestions();return;}
+  if(event.key==='ArrowDown'&&!$('client-suggestions').hidden){
+    const first=$('client-suggestions').querySelector('button');
+    if(first){event.preventDefault();first.focus();}
+  }
+});
+$('client-suggestions').addEventListener('keydown',event=>{
+  const buttons=[...$('client-suggestions').querySelectorAll('button')];
+  const index=buttons.indexOf(document.activeElement);
+  if(event.key==='Escape'){closeSuggestions();$('search-value').focus();}
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const next=index+(event.key==='ArrowDown'?1:-1);
+    if(next<0)$('search-value').focus();
+    else buttons[Math.min(next,buttons.length-1)]?.focus();
+  }
+});
+document.addEventListener('click',event=>{
+  if(!$('text-field').contains(event.target))closeSuggestions();
+});
+async function downloadPdf(){
+  if(!state.params||!state.total||state.busy||state.pdfController)return;
+  const controller=new AbortController();
+  state.pdfController=controller;
+  $('pdf-btn').disabled=true;
+  $('pdf-btn').textContent='Gerando PDF…';
+  showError('');
+  try{
+    const res=await fetch('/api/legado/cheques/localizar/pdf?'+state.params.toString(),{credentials:'same-origin',headers:{Accept:'application/pdf'},cache:'no-store',signal:controller.signal});
+    if(!res.ok||!res.headers.get('content-type')?.includes('application/pdf')){
+      const payload=await res.json().catch(()=>null);
+      throw Error(payload?.error||payload?.message||'Não foi possível gerar o PDF.');
+    }
+    const blob=await res.blob();
+    if(state.pdfController!==controller)return;
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    a.download='cheques-localizados.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(error){
+    if(state.pdfController===controller&&error.name!=='AbortError')showError(error.message||'Não foi possível gerar o PDF.');
+  }finally{
+    if(state.pdfController===controller){
+      state.pdfController=null;
+      $('pdf-btn').textContent='Gerar PDF';
+      $('pdf-btn').disabled=state.busy||state.total===0;
+    }
+  }
+}
+$('pdf-btn').addEventListener('click',downloadPdf);
+$('search-by').addEventListener('change',event=>{
+  const selected=event.target;
+  if(!selected.matches('input[name="criterion"]'))return;
+  for(const input of $('search-by').querySelectorAll('input[name="criterion"]'))input.checked=input===selected;
+  configureCriterion();
+});
 $('date-start').addEventListener('change',()=>{$('date-end').min=$('date-start').value;});
 $('clear-btn').addEventListener('click',configureCriterion);
 $('more-btn').addEventListener('click',()=>{if(state.nextOffset!==null)runSearch(state.nextOffset);});
@@ -228,6 +389,7 @@ $('search-form').addEventListener('submit',event=>{
   event.preventDefault();
   let params;
   try{params=buildParams();}catch(error){resetResults();showError(error.message);return;}
+  closeSuggestions();
   resetResults();
   state.params=params;
   runSearch(0);
@@ -236,3 +398,4 @@ configureCriterion();
 </script>
 </body>
 </html>
+
