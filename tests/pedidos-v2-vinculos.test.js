@@ -169,7 +169,7 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
  assert.ok(outro.pedido.saidaCompat>pedido.pedido.saidaCompat);
  assert.ok(outro.pedido.itens[0].saidaItem>pedido.pedido.itens[0].saidaItem);
  await ids.preparar(); // Aceita registros nativos válidos sem renumerá-los.
- // Cada classe de dependência bloqueia uma mutação; nada é apagado.
+ // Cada classe de dependência bloqueia edição e cópia, mas não o cancelamento.
  const alvo=outro.pedido;
  const casos=[
   ["INSERT INTO public.cliente_credito_lancamentos VALUES ($1,NULL)","DELETE FROM public.cliente_credito_lancamentos WHERE origem_saida=$1",alvo.saidaCompat],
@@ -184,7 +184,9 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   await query(inserir,[ref]);
   await assert.rejects(()=>service.editar(alvo.saidaCompat,{versao:alvo.versao,volumes:4}),/dependências/);
   await assert.rejects(()=>service.copiar(alvo.saidaCompat,{versao:alvo.versao,carrada_codigo:1718}),/dependências/);
-  await assert.rejects(()=>service.cancelar(alvo.saidaCompat,{versao:alvo.versao,motivo:'TESTE'}),/dependências/);
+  const cancelamento=await service.mutarComDetalhe(alvo.saidaCompat,'cancelar',{versao:alvo.versao,motivo:'TESTE'},{testeReversao:true});
+  assert.equal(cancelamento.detalhe.situacao,'C');
+  assert.equal(cancelamento.detalhe.motivoCancelamento,'TESTE');
   await query(limpar,[ref]);
  }
  const mudanca=await service.editar(alvo.saidaCompat,{versao:alvo.versao,volumes:3});
@@ -461,10 +463,9 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
    // Nenhum pedido geral pode ser inserido só por causa da nova flag.
    res=await req('/api/legado/pedidos-insercao-v2','POST',{...insercao,requisicaoId:require('node:crypto').randomUUID()},auth);assert.equal(res.status,409);
   }finally{Object.assign(process.env,escopoAnterior);if(flagCopia===undefined)delete process.env.PEDIDOS_V2_COPIA_LEITURA;else process.env.PEDIDOS_V2_COPIA_LEITURA=flagCopia;}
-  await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=100');
+  // Mantém pagamento e registro de expedição preparatória durante o cancelamento.
   await query('INSERT INTO public.carradas_pedidos_fases VALUES ($1,$2)',['0030000',10001]);
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
-  await query('DELETE FROM public.carradas_pedidos_fases WHERE saida=10001');
   const antesCancelamento=await leitor.consultarDetalheEditavel(10001);
   await assert.rejects(()=>service.cancelar(10001,{versao:'desatualizada',motivo:'NÃO'}),/Versão desatualizada/);
   const cancelar=await service.mutarComDetalhe(10001,'cancelar',{versao:antesCancelamento.versao,motivo:'TESTE'},{testeReversao:true});
@@ -480,6 +481,8 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
    cancelado=(await res.json()).data;
   }finally{Object.assign(process.env,escopoAnterior);}
   assert.equal(cancelado.situacao,'C');assert.equal(Number((await query('SELECT count(*) AS n FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=10001')).rows[0].n),1);
+  assert.equal(Number((await query('SELECT valor FROM erp_operacional.pagamentos_v2 WHERE codigo=100')).rows[0].valor),10);
+  assert.equal(Number((await query('SELECT count(*) AS n FROM public.carradas_pedidos_fases WHERE saida=10001')).rows[0].n),1);
   assert.equal(await leitor.consultarDetalheEditavel(10001),null);
   await assert.rejects(()=>service.cancelar(10001,{versao:cancelado.versao,motivo:'REPETIR'}),/cancelado/);
  }finally{if(flagHist===undefined)delete process.env.PEDIDOS_V2_HISTORICO_EDICAO;else process.env.PEDIDOS_V2_HISTORICO_EDICAO=flagHist;}
