@@ -266,6 +266,7 @@ app.use('/mcp', mcpLogisticaRoutes);
 app.use(mcpClientesOAuthRoutes);
 app.use('/mcp/clientes', mcpClientesRoutes);
 app.use('/api/funcionarios', funcionarioRoutes);
+app.use('/api/salarios', require('./src/routes/funcionario/salarios.routes'));
 app.use('/api/fornecedores', fornecedorRoutes);
 app.use('/api/admin/migracao-fornecedores', requireAuth, require('./src/routes/fornecedor/migracao.routes'));
 app.get('/admin-fornecedores/migracao', requireAuth, (_req,res)=>res.sendFile(path.join(__dirname,'views/fornecedor/migracao.html')));
@@ -482,6 +483,11 @@ app.get('/frete', (req, res) => {
 });
 
 // 🔥 FUNCIONÁRIOS
+app.get('/salarios', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'views', 'funcionario', 'salarios.html'));
+});
+
 app.get('/admin-funcionarios', requireAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'funcionario', 'admin-funcionario.html'));
 });

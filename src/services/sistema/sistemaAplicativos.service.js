@@ -51,6 +51,7 @@ const OVERRIDES = {
   '/admin-produtos-perfis': { nome: 'Perfis de Produtos', categoria: 'Cadastros', icone: 'tags', descricao: 'Perfis comerciais e classificações de produtos.' },
   '/admin-fornecedores': { nome: 'Fornecedores', categoria: 'Cadastros', icone: 'factory', descricao: 'Cadastro de fornecedores.' },
   '/admin-funcionarios': { nome: 'Funcionários', categoria: 'Cadastros', icone: 'contact', descricao: 'Cadastro de funcionários.' },
+  '/salarios': { nome: 'Cálculo de salários', categoria: 'Financeiro', icone: 'banknote', descricao: 'Lançamentos, compras, INSS e horas por funcionário e data.' },
   '/vendas/termometro-vendas': { nome: 'Termômetro de Vendas', categoria: 'Análises', icone: 'thermometer', descricao: 'Relação entre divulgação e vendas dos produtos.' },
   '/vendas/performance-vendas': { nome: 'Performance de Vendas', categoria: 'Análises', icone: 'chart-no-axes-combined', descricao: 'Indicadores e desempenho comercial.' },
   '/vendas/performance-expedicao': { nome: 'Performance de Expedição', categoria: 'Análises', icone: 'gauge', descricao: 'Indicadores do processo de expedição.' },

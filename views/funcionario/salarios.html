@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cálculo salário</title>
+  <style>
+    fieldset { margin:0; padding:0; border:0; min-width:0; }
+    [aria-busy="true"] { cursor:progress; }
+    [aria-busy="true"] a { pointer-events:none; }
+    [role=alert] { color:#9d1111; }
+    @media (max-width:540px) {
+      select { max-width:56vw; }
+      input:not([size]) { max-width:43vw; }
+      td { overflow-wrap:anywhere; }
+    }
+  </style>
+</head>
+<body>
+<a href="/sistema">Voltar</a><br><br>
+<h1>Cálculo de salários</h1>
+<div role="alert" id="erro"></div>
+<fieldset id="tela"></fieldset>
+
+<template id="escolha">
+  <table><tr>
+    <td><label for="funcionarioSelect">1 - Escolha do Funcionário: </label></td>
+    <td>
+      <form action="/salarios">
+        <input type="hidden" name="etapa" value="etapa2">
+        <select name="funcionarioSelect" id="funcionarioSelect" required></select>
+        <input type="submit" value="INICIAR">
+      </form>
+    </td>
+  </tr></table>
+</template>
+
+<template id="datas">
+  <i><a href="/salarios">Voltar</a></i><br><br><br><br>
+  2 - Escolha a data para salário:<br>
+  <span id="listaDatas"></span>
+  <br><br><br>
+  <i><a href="#" id="abreData">Abrir nova data para salário</a></i><br>
+</template>
+
+<template id="adicionar">
+  <br><br><br>
+  <i>Informe novos pagamentos (ex: 4a parcela 13 sal 2017):</i>
+  <form name="formSalario" method="post" autocomplete="off">
+    <label><b>Descrição:</b> <input type="text" name="descricaoRegistro" maxlength="50" required></label>
+    <label><b>Valor:</b> <input type="text" name="valorRegistro" maxlength="10" required></label>
+    <input type="submit" value="Adiciona registro">
+  </form>
+</template>
+
+<template id="compras">
+  3 - Informar se o funcionário possui compras no [Sistema Controle]<br><br>
+  <form name="formNumeroPedido" autocomplete="off">
+    <label>Número do pedido: <input type="text" name="numeroPedido" inputmode="numeric" maxlength="8" pattern="[0-9]{1,8}" required></label>
+    <input type="submit" value="Localiza">
+  </form>
+  <div id="detalhePedido"></div>
+</template>
+
+<template id="desconto">
+  <form name="formSalario" method="post" autocomplete="off">
+    <label>4 - INSS: <input type="text" name="valorDesconto" maxlength="8" inputmode="decimal" required></label>
+    <input type="submit" value="Adicionar"> (Informar decimal com ponto)
+  </form>
+</template>
+
+<template id="horas">
+  <form name="formCalculaHoras" method="post" autocomplete="off">
+    5 - Cálculo das horas
+    <table>
+      <tr>
+        <td><label for="inicio">Data inicial:</label></td>
+        <td><input id="inicio" type="text" name="dataInicialInput" maxlength="10" inputmode="numeric" required> dd/MM/aaaa</td>
+      </tr>
+      <tr>
+        <td><label for="fim">Data final:</label></td>
+        <td><input id="fim" type="text" name="dataFinalInput" maxlength="10" inputmode="numeric" required> dd/MM/aaaa</td>
+      </tr>
+      <tr>
+        <td><b>Horas trabalhadas:</b></td>
+        <td>
+          <input type="text" name="horasTrabalhadasInput" aria-label="Horas trabalhadas" inputmode="numeric" size="1" maxlength="3" required> <b>:</b>
+          <input type="text" name="minutosTrabalhadosInput" aria-label="Minutos trabalhados" inputmode="numeric" size="1" maxlength="2"> hh:mm
+        </td>
+      </tr>
+      <tr>
+        <td><b>Horas extras 1:</b></td>
+        <td>
+          <input type="text" name="horasExtras1TrabalhadasInput" aria-label="Horas extras 1" inputmode="numeric" size="1" maxlength="3"> <b>:</b>
+          <input type="text" name="minutosExtras1TrabalhadosInput" aria-label="Minutos extras 1" inputmode="numeric" size="1" maxlength="2"> hh:mm
+        </td>
+      </tr>
+      <tr>
+        <td><b>Horas extras 2:</b></td>
+        <td>
+          <input type="text" name="horasExtras2TrabalhadasInput" aria-label="Horas extras 2" inputmode="numeric" size="1" maxlength="3"> <b>:</b>
+          <input type="text" name="minutosExtras2TrabalhadosInput" aria-label="Minutos extras 2" inputmode="numeric" size="1" maxlength="2"> hh:mm
+        </td>
+      </tr>
+      <tr>
+        <td><b>Horas extras 3:</b></td>
+        <td>
+          <input type="text" name="horasExtras3TrabalhadasInput" aria-label="Horas extras 3" inputmode="numeric" size="1" maxlength="3"> <b>:</b>
+          <input type="text" name="minutosExtras3TrabalhadosInput" aria-label="Minutos extras 3" inputmode="numeric" size="1" maxlength="2"> hh:mm
+        </td>
+      </tr>
+      <tr>
+        <td><label for="horaExtra">Valor hora extra (R$):</label></td>
+        <td><input type="text" name="valorHoraExtraInput" id="horaExtra" inputmode="decimal" value="0" maxlength="3" required></td>
+      </tr>
+      <tr>
+        <td><label for="multa">Valor multa por falta:</label></td>
+        <td><input type="text" name="valorMultaFaltaInput" id="multa" inputmode="decimal" value="2" maxlength="3" required></td>
+      </tr>
+    </table>
+    <input type="submit" value="Calcular">
+  </form>
+</template>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const tela = $('tela');
+const parametros = new URLSearchParams(location.search);
+const id = parametros.get('funcionarioSelect');
+const data = parametros.get('data');
+const etapa = parametros.get('subEtapa') === 'etapa2' ? 'registros' : parametros.get('etapa');
+const url = '/api/salarios/' + id;
+const moeda = new Intl.NumberFormat('pt-BR', { style:'currency', currency:'BRL' });
+const numero = new Intl.NumberFormat('pt-BR', { maximumFractionDigits:2, useGrouping:false });
+const dataBR = valor => valor ? valor.split('-').reverse().join('/') : '';
+const modelo = nome => tela.append($(nome).content.cloneNode(true));
+const espaco = (n, destino = tela) => {
+  for (let i = 0; i < n; i++) destino.append(document.createElement('br'));
+};
+function elemento(tag, texto) {
+  const el = document.createElement(tag);
+  el.append(texto ?? '');
+  return el;
+}
+function link(texto, destino) {
+  const a = elemento('a', texto);
+  a.href = destino;
+  return a;
+}
+function acao(texto, executar) {
+  const a = link(texto, '#');
+  a.onclick = evento => {
+    evento.preventDefault();
+    if (a.isConnected) processar(executar);
+  };
+  return a;
+}
+
+async function api(caminho, corpo) {
+  const resposta = await fetch(caminho, {
+    cache:'no-store',
+    headers:{ Accept:'application/json', 'Content-Type':'application/json' },
+    ...(corpo ? { method:'POST', body:JSON.stringify(corpo) } : {})
+  });
+  const resultado = await resposta.json().catch(() => null);
+  if (resposta.status === 401) throw new Error('Sessão expirada. Entre novamente no sistema.');
+  if (!resposta.ok || !resultado) throw new Error(resultado?.error || resultado?.erro || 'Recarregue a página para conferir a operação.');
+  return resultado;
+}
+
+// Uma ação por vez. Recarregar ou voltar a uma etapa sempre faz apenas consulta.
+async function processar(tarefa) {
+  if (tela.disabled) return;
+  tela.disabled = true;
+  tela.setAttribute('aria-busy', 'true');
+  $('erro').textContent = '';
+  try { await tarefa(); }
+  catch (erro) {
+    $('erro').textContent = erro.message;
+    $('erro').scrollIntoView?.({block:'nearest'});
+  } finally {
+    tela.disabled = false;
+    tela.removeAttribute('aria-busy');
+  }
+}
+function aoEnviar(form, tarefa) {
+  form.onsubmit = evento => {
+    evento.preventDefault();
+    if (form.isConnected) processar(() => tarefa(form.elements));
+  };
+}
+function endereco(passo, dia = data) {
+  const busca = new URLSearchParams();
+  if (passo === 'registros') busca.set('subEtapa', 'etapa2');
+  else busca.set('etapa', passo);
+  busca.set('funcionarioSelect', id);
+  if (passo !== 'etapa2') busca.set('data', dia);
+  return '/salarios?' + busca;
+}
+async function escolherFuncionario() {
+  const funcionarios = await api('/api/funcionarios');
+  modelo('escolha');
+  for (const f of funcionarios) $('funcionarioSelect').add(new Option(f.nome, f.funcionario));
+}
+async function listarDatas() {
+  const { datas } = await api(url);
+  tela.replaceChildren();
+  modelo('datas');
+  for (const d of datas) {
+    $('listaDatas').append(link(dataBR(d.data), endereco('registros', d.data)), document.createElement('br'));
+  }
+  $('abreData').onclick = evento => {
+    evento.preventDefault();
+    processar(async () => {
+      await api(url + '/abrir', {});
+      await listarDatas();
+    });
+  };
+}
+let folha;
+async function gravar(operacao, campos = {}) {
+  const resultado = await api(url + '/' + data, { versao:folha.versao, operacao, ...campos });
+  if (operacao === 'excluiRegistro' && etapa === 'registros' && !resultado.itens.length) {
+    location.replace(endereco('etapa2'));
+    return;
+  }
+  folha = resultado;
+  exibirEtapa(operacao === 'calculaHoras');
+}
+function inserir(item) {
+  return gravar('insereRegistro', { item });
+}
+function linha(tabela, descricao, valor) {
+  const tr = tabela.insertRow();
+  tr.insertCell().append(elemento('b', descricao + ':'));
+  tr.insertCell().textContent = valor;
+  return tr;
+}
+function registros() {
+  tela.append(elemento('i', 'Cálculo do salário para o dia: ' + data));
+  const tabela = document.createElement('table');
+  folha.itens.forEach((item, indice) => {
+    const tr = linha(tabela, item.descricao, moeda.format(item.valor));
+    if (etapa !== 'etapa6') tr.insertCell().append(acao('Excluir', () => gravar('excluiRegistro', { indice })));
+  });
+  if (folha.itens.length) {
+    const tr = tabela.insertRow();
+    tr.insertCell().append(elemento('h2', elemento('b','Total a pagar:')));
+    tr.insertCell().append(elemento('h2', elemento('b',moeda.format(folha.total))));
+  }
+  tela.append(tabela);
+}
+function decimal(campo) {
+  const texto = campo.value.trim();
+  if (!/^[+-]?\d+(?:[.,]\d{1,2})?$/.test(texto)) throw new Error('Informe um valor com até duas casas decimais.');
+  return Number(texto.replace(',','.'));
+}
+function localizarPedido() {
+  modelo('compras');
+  const form = document.forms.formNumeroPedido;
+  const detalhe = $('detalhePedido');
+  form.elements.numeroPedido.oninput = () => detalhe.replaceChildren();
+  aoEnviar(form, async campos => {
+    detalhe.replaceChildren();
+    const pedido = await api('/api/salarios/pedidos/' + encodeURIComponent(campos.numeroPedido.value));
+    const tabela = document.createElement('table');
+    linha(tabela, 'Número do pedido', pedido.numero);
+    linha(tabela, 'Nome do cliente', pedido.cliente);
+    linha(tabela, 'Data do pedido', pedido.data);
+    linha(tabela, 'Valor', moeda.format(pedido.total));
+    const adicionar = acao('Adicionar pedido', () => inserir({
+      tipo:'pedido', numero:pedido.numero, descricao:'Compra ' + pedido.numero, valor:-pedido.total
+    }));
+    espaco(1, detalhe);
+    detalhe.append(tabela, elemento('i', adicionar));
+    espaco(4, detalhe);
+  });
+}
+function dataISO(campo) {
+  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(campo.value)) throw new Error('Informe as datas no formato dd/MM/aaaa.');
+  return campo.value.split('/').reverse().join('-');
+}
+function entradaHoras() {
+  modelo('horas');
+  if (folha.horas) document.forms.formCalculaHoras.noValidate = true;
+  for (const campo of [$('inicio'), $('fim')]) campo.oninput = () => {
+    const digitos = campo.value.replace(/\D/g, '').slice(0,8);
+    campo.value = digitos.replace(/^(\d{2})(\d)/, '$1/$2').replace(/^(\d{2}\/\d{2})(\d)/, '$1/$2');
+  };
+  aoEnviar(document.forms.formCalculaHoras, campos => {
+    // Após o cálculo a JSP ainda exibe o formulário. Uma segunda submissão
+    // apenas reabre as horas salvas e permite excluí-las antes de recalcular.
+    if (folha.horas) return exibirEtapa();
+    function duracao(sufixo) {
+      const h = campos['horas' + sufixo + 'TrabalhadasInput'].value || '0';
+      const m = campos['minutos' + sufixo + 'TrabalhadosInput'].value || '0';
+      return h.padStart(2,'0') + ':' + m.padStart(2,'0');
+    }
+    return gravar('calculaHoras', { horas:{
+      inicio:dataISO(campos.dataInicialInput), fim:dataISO(campos.dataFinalInput),
+      trabalhadas:duracao(''), extras:[1,2,3].map(i => duracao('Extras' + i)),
+      valorHoraExtra:decimal(campos.valorHoraExtraInput), multiplicador:decimal(campos.valorMultaFaltaInput)
+    } });
+  });
+}
+function resultadoHoras(calculadas) {
+  const h = folha.horas;
+  const tabela = document.createElement('table');
+  const mostrarData = valor => calculadas || etapa === 'etapa6' ? dataBR(valor) : valor;
+  // A JSP usa DecimalFormat só para os três totais da prévia. As demais
+  // horas e o valor salvo aparecem com a representação decimal de Double.
+  const decimalJava = n => Number.isInteger(n) ? n.toFixed(1) : String(n);
+  const horas = (minutos, formatar = false) => {
+    // Ao reabrir, o DAO lia NUMERIC(19,2). Mantenha a mesma precisão,
+    // sem transformar, por exemplo, 8,17 h em 8,166666666666666 h.
+    const valor = minutos / 60;
+    if (!calculadas) return decimalJava(Number(valor.toFixed(2))) + ' h';
+    return (formatar ? numero.format(valor) : decimalJava(valor)) + ' h';
+  };
+  linha(tabela, 'Data inicial', mostrarData(h.inicio));
+  linha(tabela, 'Data final', mostrarData(h.fim));
+  linha(tabela, 'Total de horas a trabalhar', horas(h.previstasMin));
+  linha(tabela, 'Horas trabalhadas', horas(h.trabalhadasMin));
+  linha(tabela, 'Total de horas extras', horas(h.extrasMin, true));
+  linha(tabela, 'Total de horas', horas(h.totalMin, true));
+  linha(tabela, 'Diferença', horas(h.diferencaMin, true));
+  if (calculadas && h.diferencaMin > 0) linha(tabela, 'Hora extra a ser paga', moeda.format(h.valorExtra));
+  if (!calculadas || h.diferencaMin < 0)
+    linha(tabela, 'Valor a ser descontado', calculadas ? moeda.format(h.desconto) : decimalJava(h.desconto));
+  espaco(2);
+  tela.append(tabela);
+  if (calculadas) espaco(3);
+  else if (etapa === 'etapa5') {
+    tela.append(elemento('i', acao('Excluir e recalcular horas', () => gravar('excluiRegistroSalarioHoras'))));
+  }
+}
+let nome;
+function exibirEtapa(calculadas = false) {
+  const anterior = { registros:'etapa2', etapa3:'etapa2', etapa4:'etapa3', etapa5:'etapa4', etapa6:'etapa5' };
+  const proxima = { registros:'etapa3', etapa3:'etapa4', etapa4:'etapa5', etapa5:'etapa6' };
+  tela.replaceChildren(elemento('i', link('Voltar', endereco(anterior[etapa]))));
+  espaco(etapa === 'etapa6' ? 2 : 3);
+  if (etapa === 'etapa3') localizarPedido();
+  if (etapa === 'etapa4') {
+    modelo('desconto');
+    aoEnviar(document.forms.formSalario, campos => inserir({
+      tipo:'inss', descricao:'INSS', valor:-decimal(campos.valorDesconto)
+    }));
+  }
+  if (etapa === 'etapa5' && (!folha.horas || calculadas)) entradaHoras();
+  if (etapa === 'etapa6') {
+    tela.append(elemento('h1','Resumo do pagamento de Salário'), nome, document.createElement('br'), 'Data referência: ' + data);
+  }
+  if ((etapa === 'etapa5' || etapa === 'etapa6') && folha.horas) resultadoHoras(calculadas);
+  if (etapa !== 'registros') espaco(4);
+  registros();
+  if (etapa === 'registros') {
+    if (folha.itens.length) {
+      modelo('adicionar');
+      aoEnviar(document.forms.formSalario, campos => inserir({
+        tipo:'manual', descricao:campos.descricaoRegistro.value.trim(), valor:decimal(campos.valorRegistro)
+      }));
+    }
+    espaco(3);
+  }
+  if (proxima[etapa]) {
+    tela.append(elemento('i', link(etapa === 'etapa5' ? 'Finalizar' : 'Próximo', endereco(proxima[etapa]))));
+  }
+}
+async function iniciar() {
+  if (!etapa) return escolherFuncionario();
+  if (!/^\d+$/.test(id)) throw new Error('Funcionário inválido.');
+  if (etapa === 'etapa2') return listarDatas();
+  if (!['registros','etapa3','etapa4','etapa5','etapa6'].includes(etapa) || !/^\d{4}-\d{2}-\d{2}$/.test(data))
+    throw new Error('Etapa ou data inválida.');
+  const [detalhe, funcionario] = await Promise.all([
+    api(url + '/' + data), etapa === 'etapa6' ? api('/api/funcionarios/' + id) : null
+  ]);
+  folha = detalhe;
+  nome = funcionario?.nome;
+  exibirEtapa();
+}
+window.addEventListener('pageshow', evento => { if (evento.persisted) location.reload(); });
+processar(iniciar);
+</script>
+</body>
+</html>

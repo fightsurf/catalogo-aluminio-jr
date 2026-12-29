@@ -10,7 +10,7 @@ const TABLES = new Map(contract.tabelas.map(table => [table.nome, table]));
 const ALLOWED = new Set(['SAIDAS', 'SAIDASITENS', 'GEORGE_CARRADA', 'GEORGE_CARRADA_PEDIDOS',
   'GEORGE_VENDAS', 'GEORGE_VENDAS_PGTO', 'GEORGE_VENDAS_PGTO_OBS',
   'GEORGE_CHEQUES_ENCAMINHA', 'GEORGE_CHEQUES_ESCOLHA', 'ITENS', 'PRODUTOSPRECO', 'TABELASPRECO',
-  'FUNCIONARIOS', 'GEORGE_FUNC_SAL_REG']);
+  'FUNCIONARIOS', 'GEORGE_FUNC_SAL_REG', 'GEORGE_FUNC_SAL', 'GEORGE_FUNC_HORAS_REG']);
 const TEXT_FIELDS = ['NOME', 'RAZAO', 'CODIGO', 'FONE1', 'FONE2', 'CELULAR', 'CIDADE', 'UF', 'DESATIVADO', 'ISVENDEDOR'];
 const NUMBER_FIELDS = { TIPOFAVORECIDO: 'integer', VENDEDOR: 'integer', COMISSAO: 'numeric' };
 const quote = value => '"' + value.replace(/"/g, '""') + '"';
@@ -273,6 +273,23 @@ function tableProjection(name, schema, edits = {}) {
   if (edits.carradas && name === 'GEORGE_CARRADA') return 'george_carrada AS NOT MATERIALIZED (SELECT codigo,data,motorista,km_final,km_inicial,tipo,analisado FROM erp_operacional.carradas_operacionais)';
   if (edits.carradas && name === 'GEORGE_CARRADA_PEDIDOS') return 'george_carrada_pedidos AS NOT MATERIALIZED (SELECT codigo,numero,qtde_volume,codigo_carrada,observacao,empresa,saida,pdv,entrega,obs_entrega FROM erp_operacional.carradas_pedidos_operacionais)';
   if (!ALLOWED.has(name) || !/^fbw_[0-9a-f]{16}$/.test(schema || '')) throw unavailable('SCHEMA_LEITURA_INVALIDO');
+  if (name === 'GEORGE_FUNC_SAL_REG' && edits.salarios) {
+    // Uma revisão substitui a data inteira, inclusive se o último lançamento
+    // foi excluído. Datas sem revisão continuam vindo da cópia preservada.
+    return `george_func_sal_reg AS (
+      WITH atuais AS MATERIALIZED (
+        SELECT DISTINCT ON (funcionario, data) funcionario, data, itens
+          FROM erp_operacional.salarios_revisoes ORDER BY funcionario, data, versao DESC
+      )
+      SELECT s."CODIGO" AS codigo, s."DATA" AS data, s."FUNCIONARIO" AS funcionario,
+             convert_from(s."DESCRICAO_PGTO",'LATIN1') AS descricao_pgto, s."VALOR_PGTO" AS valor_pgto
+        FROM ${quote(schema)}."GEORGE_FUNC_SAL_REG" s
+        WHERE NOT EXISTS (SELECT 1 FROM atuais a WHERE a.funcionario=s."FUNCIONARIO" AND a.data=s."DATA")
+      UNION ALL
+      SELECT i.ordem::int, a.data, a.funcionario, i.item->>'descricao', (i.item->>'valor')::numeric
+        FROM atuais a CROSS JOIN LATERAL jsonb_array_elements(a.itens) WITH ORDINALITY AS i(item,ordem)
+    )`;
+  }
   if (name === 'FUNCIONARIOS' && edits.funcionarios) {
     return `funcionarios AS NOT MATERIALIZED (
       SELECT src."FUNCIONARIO" AS funcionario,convert_from(src."CODIGO",'LATIN1') AS codigo,
@@ -385,9 +402,10 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         edits.chavePedidoV2 = chavePedidoV2;
         edits.estoqueCheques = estoqueCheques;
       }
-      if(inspected.tables.includes('FUNCIONARIOS')) {
-        const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe");
+      if(inspected.tables.includes('FUNCIONARIOS') || inspected.tables.includes('GEORGE_FUNC_SAL_REG')) {
+        const r=await client.query("SELECT to_regclass('erp_operacional.funcionarios_edicoes') IS NOT NULL AS existe, to_regclass('erp_operacional.salarios_revisoes') IS NOT NULL AS salarios");
         edits.funcionarios=r.rows[0]?.existe===true;
+        edits.salarios=r.rows[0]?.salarios===true;
       }
       const prepared = prepare(sql, params, schema, edits);
       const result = await client.query(prepared.text, prepared.values);
@@ -406,7 +424,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
       throw unavailable();
     } finally { client?.release(); }
   }
-  return { query, queryReadOnly: query, projecaoV2Ativa };
+  return { query, queryReadOnly: query, projecaoV2Ativa, schemaPara: metadata };
 }
 
 module.exports = { ...createExecutor(), createExecutor, prepare, inspect, unavailable, CONTRACT_HASH };

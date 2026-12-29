@@ -1,6 +1,6 @@
 'use strict';
 
-// Leitura da cópia preservada; os registros salariais não são alterados.
+// A projeção usa a revisão mais recente por funcionário/data, preservando a origem.
 const db = require('./query');
 
 function limparTexto(valor) {
@@ -24,7 +24,7 @@ async function listarUltimosSalarios() {
     SELECT
       F.FUNCIONARIO,
       TRIM(COALESCE(F.NOME, '')) AS NOME,
-      U.DATA AS REFERENCIA,
+      U.DATA::text AS REFERENCIA,
       SUM(COALESCE(S.VALOR_PGTO, 0)) AS VALOR_SALARIO
     FROM FUNCIONARIOS F
     LEFT JOIN (
