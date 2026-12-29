@@ -151,6 +151,10 @@ app.use('/avn/sistema/api/treinos/mobile/web/execucoes', requireAuth, express.js
 app.use('/api/logistica/importacao-modacenter', requireAuth, express.json({ limit: '2mb' }));
 app.use('/api/logistica/transportadoras/:id/importacao-cidades', requireAuth, express.json({ limit: '256kb' }));
 app.use('/mcp/clientes', express.json({ limit: '256kb' }));
+// O mapa tem parser próprio para diagramas grandes, depois do login administrativo.
+const maquinaPool = require('./db/connection');
+const mapasAPI = require('./src/routes/maquinas/mapa-fios.routes')(maquinaPool);
+app.use('/api/maquinas', requireAuth, mapasAPI);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(authRoutes);
@@ -168,6 +172,14 @@ app.use('/api/avn/treinos-mobile', require('./src/routes/avn/avn-treino-mobile.r
 app.use('/api/avn/health', requireAuth, avnHealthRoutes);
 app.get('/avn/evolucao-corporal', requireAuth, (_req,res)=>res.sendFile(path.join(__dirname,'views/avn/evolucao-corporal.html')));
 app.get('/avn/gastos-caloricos', requireAuth, (_req,res)=>res.sendFile(path.join(__dirname,'views/avn/gastos-caloricos.html')));
+app.get('/maquinas', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'views/maquinas/index.html'));
+});
+app.get('/maquinas/:maquinaId/diagramas/:diagramaId', requireAuth, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'views/maquinas/editor.html'));
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/prestacao_contas', express.static(path.join(__dirname, 'views', 'prestacao_contas')));
 
@@ -675,6 +687,8 @@ const avnMigration = require('./src/services/avn/avn-migration.service');
 (async () => {
   try {
     await avnMigration();
+    // Uma falha na inicialização deste módulo não deve interromper os pedidos.
+    await mapasAPI.preparar().catch(err => console.error('[mapa-fios] esquema', err.code || 'ERRO'));
     // Tabelas de compras verificadas antes de publicar a API no Render.
     await require('./src/services/compras/comprasSchema.service').criarEstrutura();
     // Permite importar fornecedores somente com nome e referência Firebird.

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mapa de fios | Alumínio JR</title>
+  <link rel="stylesheet" href="/mapa-fios/editor.css">
+</head>
+<body>
+  <header inert>
+    <div class="brand">
+      <a id="back" href="/maquinas" title="Voltar às máquinas" aria-label="Máquinas">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 5l-7 7 7 7"/>
+        </svg>
+        Máquinas
+      </a>
+      <i class="sep"></i>
+      <div class="mark" title="Mapa de fios">
+        <svg width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="white" stroke-width="2.3" aria-hidden="true">
+          <path d="M5 9v10q0 3 3 3h1q3 0 3-3V9q0-3 3-3h1q3 0 3 3v10q0 3 3 3h2"/>
+          <circle cx="5" cy="6" r="2.5"/>
+          <circle cx="24" cy="22" r="2" fill="white"/>
+        </svg>
+      </div>
+      <div class="identity">
+        <span id="machine"></span>
+        <button id="name" title="Renomear diagrama">
+          <span id="title">Mapa de fios</span>
+          <span data-i="edit"></span>
+        </button>
+      </div>
+    </div>
+    <nav aria-label="Editar diagrama">
+      <div class="row">
+        <button class="plain" id="undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" data-i="undo" disabled></button>
+        <button class="plain" id="redo" title="Refazer (Ctrl+Y)" aria-label="Refazer" data-i="redo" disabled></button>
+      </div>
+      <i class="sep"></i>
+      <div class="files">
+        <button class="outline" id="files" aria-expanded="false" aria-label="Arquivo" title="Arquivo" aria-controls="fileMenu">
+          <span data-i="file"></span><span class="filetext">Arquivo</span>
+        </button>
+        <div class="floating" id="fileMenu" hidden>
+          <button id="export"><span data-i="save"></span>Salvar cópia</button>
+          <button id="import"><span data-i="folder"></span>Importar arquivo</button>
+        </div>
+      </div>
+      <button id="newBlock" class="primary"><span data-i="plus"></span>Componente</button>
+    </nav>
+  </header>
+  <main id="desk" aria-label="Diagrama elétrico" inert>
+    <div id="world"><svg id="wires" xmlns="http://www.w3.org/2000/svg"></svg></div>
+    <div id="hint" class="floating" aria-live="polite">Carregando diagrama…</div>
+    <div class="floating controls">
+      <button id="less" data-i="minus" title="Diminuir" aria-label="Diminuir"></button>
+      <button id="percent" title="Voltar a 100%">100%</button>
+      <button id="more" data-i="plus" title="Ampliar" aria-label="Ampliar"></button>
+      <span class="sep"></span>
+      <button id="fit" data-i="fit" aria-label="Enquadrar diagrama" title="Enquadrar diagrama"></button>
+    </div>
+    <button id="save" type="button" aria-live="polite"></button>
+    <div id="notice" role="status" hidden></div>
+  </main>
+  <dialog id="dialog" aria-labelledby="modalTitle"><form id="form" autocomplete="off"></form></dialog>
+  <input type="file" id="load" accept=".json,application/json" hidden>
+  <script src="/mapa-fios/route.js"></script>
+  <script src="/mapa-fios/validate.js"></script>
+  <script src="/mapa-fios/editor.js"></script>
+  <script src="/mapa-fios/sync.js"></script>
+</body>
+</html>

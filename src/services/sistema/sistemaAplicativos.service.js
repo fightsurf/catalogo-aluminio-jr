@@ -21,6 +21,7 @@ const OVERRIDES = {
   '/whatsapp/relatorios-recebidos': { nome: 'Relatórios WhatsApp Recebidos', categoria: 'WhatsApp', icone: 'inbox', descricao: 'Relatórios recebidos dos clientes pelo WhatsApp.' },
   '/whatsapp/relatorio-fotos': { nome: 'Relatório de Fotos WhatsApp', categoria: 'WhatsApp', icone: 'image', descricao: 'Consulta e organização de relatórios de fotos.' },
   '/whatsapp/enviar': { nome: 'Enviar WhatsApp', categoria: 'WhatsApp', icone: 'send', descricao: 'Envio manual de mensagens pelo WhatsApp.' },
+  '/maquinas': { nome: 'Mapa de fios', categoria: 'Produção', icone: 'cable', descricao: 'Máquinas, diagramas elétricos e ligações entre terminais.' },
   '/legado/carradas': { nome: 'Carradas', categoria: 'Produção', icone: 'truck', descricao: 'Consulta e gerenciamento de carradas.' },
   '/legado/carradas/progresso': { nome: 'Progresso da Carrada', categoria: 'Produção', icone: 'activity', descricao: 'Acompanhamento operacional dos pedidos da carrada.' },
   '/legado/semanas': { nome: 'Semanas', categoria: 'Produção', icone: 'calendar', descricao: 'Planejamento e acompanhamento semanal da produção.' },
