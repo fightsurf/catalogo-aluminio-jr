@@ -64,9 +64,9 @@ test('prévia tem data, cliente, cinco últimas movimentações e saldo completo
   assert.match(linhas[11], /^4\. 24\/11\/2026 - \*− R\$ 40,00\* - Pagamento PIX$/);
   assert.match(linhas[13], /^5\. 25\/11\/2026 - \*\+ R\$ 20,00\* - Compra balcão$/);
   assert.deepEqual([6, 8, 10, 12, 14].map(i => linhas[i]), ['', '', '', '', '']);
-  assert.equal(linhas[15], 'Total da dívida: *R$ 240,00*');
+  assert.equal(linhas[15], 'Valor em aberto: *R$ 240,00*');
   assert.doesNotMatch(previa.mensagem, /Não incluir no resumo/);
-  assert.match(previa.mensagem, /Total da dívida: \*R\$ 240,00\*$/);
+  assert.match(previa.mensagem, /Valor em aberto: \*R\$ 240,00\*$/);
   assert.equal(previa.telefone, '5583999998888');
   assert.equal(previa.quantidadeMovimentacoes, 5);
   assert.equal(estado.envios.length, 0);

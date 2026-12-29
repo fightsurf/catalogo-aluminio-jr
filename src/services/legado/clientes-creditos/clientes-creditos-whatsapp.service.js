@@ -82,7 +82,7 @@ function formatarMensagem({ nome, lancamentos, saldo, dataEnvio }) {
     '',
     saldo < -0.004
       ? `Crédito do cliente: *${moeda(Math.abs(saldo))}*`
-      : `Total da dívida: *${moeda(Math.max(saldo, 0))}*`
+      : `Valor em aberto: *${moeda(Math.max(saldo, 0))}*`
   );
   return linhas.join('\n');
 }
