@@ -168,14 +168,31 @@ async function resolverPedido(c,d){
  if(ref.rowCount!==1)throw erroDireto('Pedido inexistente ou referência ambígua. Não é possível gravar.',409);
  const r=await c.query('SELECT numero_pedido,numero,favorecido,total,situacao FROM erp_operacional.pedidos_v2 WHERE numero_pedido=$1 FOR UPDATE',[ref.rows[0].numero_pedido]);
  if(r.rowCount!==1||r.rows[0].situacao!=='N'||!Number.isSafeInteger(r.rows[0].favorecido)||r.rows[0].favorecido<=0)throw erroDireto('Pedido cancelado, inválido ou em situação não integrada.',409);
- const h=r.rows[0],m=await c.query('SELECT count(*)::int AS n FROM erp_operacional.mapa_numero_pedido WHERE numero_pedido=$1',[h.numero_pedido]);
+ // A busca por chave não deve ocultar um pagamento cuja referência de
+ // origem aponta para este pedido, mas cuja chave foi perdida ou trocada.
+ const h=r.rows[0],m=await c.query(`SELECT count(*)::int AS n, EXISTS (
+    SELECT 1 FROM ${ORIGEM}."GEORGE_VENDAS_PGTO" o
+    JOIN erp_operacional.pagamentos_v2 p ON p.codigo=o."CODIGO"
+    WHERE o."EMPRESA"=$2 AND o."SAIDA"=$3 AND o."PDV"=$4
+      AND p.numero_pedido IS DISTINCT FROM $1
+  ) AS divergente FROM erp_operacional.mapa_numero_pedido WHERE numero_pedido=$1`,
+  [h.numero_pedido,d.empresa,d.saida,d.pdv]);
  if(m.rows[0].n>1)throw erroDireto('Pedido com múltiplas referências históricas.',409);
+ if(m.rows[0].divergente)throw erroDireto('Saldo projetado diverge do financeiro PostgreSQL. Consulte antes de gravar.',409);
  return h;
 }
 const assinatura=lista=>lista.map(p=>JSON.stringify([Number(p.codigo),centavosBanco(p.valor),String(p.pago??'').trim(),String(p.condicao??'').trim()])).sort().join('|');
 async function detalheNaTransacao(c,d,numeroPedido=d.numeroPedido){
  const preparar=require('../legado/postgres-leitura/query').prepare;
- const tx={query:async(sql,params)=>{const x=preparar(sql,params,ORIGEM,{v2:true,vendedores:true});return (await c.query(x.text,x.values)).rows;}};
+ // O leitor precisa da chave interna do cabeçalho e das opções de escopo
+ // nas duas conferências de saldo, sempre na conexão da própria transação.
+ const tx={
+  projecaoV2Ativa:()=>true,
+  async query(sql,params,opcoes={}){
+   const x=preparar(sql,params,ORIGEM,{...opcoes,v2:true,vendedores:true});
+   return (await c.query(x.text,x.values)).rows;
+  }
+ };
  const detalhe=await require('../legado/postgres-leitura/pagamentos.service').buscarDetalhePedidoComPagamentos(d,tx);
  if(detalhe&&numeroPedido!=null){
   const carradas=await c.query('SELECT DISTINCT codigo_carrada FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1',[numeroPedido]);
