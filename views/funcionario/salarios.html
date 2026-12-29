@@ -199,7 +199,11 @@ function endereco(passo, dia = data) {
   return '/salarios?' + busca;
 }
 async function escolherFuncionario() {
-  const funcionarios = await api('/api/funcionarios');
+  const funcionarios = await api('/api/funcionarios?ativo=true');
+  if (!funcionarios.length) {
+    tela.textContent = 'Nenhum funcionário ativo encontrado.';
+    return;
+  }
   modelo('escolha');
   for (const f of funcionarios) $('funcionarioSelect').add(new Option(f.nome, f.funcionario));
 }

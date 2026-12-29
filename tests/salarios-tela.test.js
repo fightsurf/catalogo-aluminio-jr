@@ -10,7 +10,7 @@ const dia = '2026-12-29';
 const pausa = () => new Promise(resolve => setImmediate(resolve));
 
 test('salários • navegação e lançamentos pelas seis etapas do WAR', async t => {
-  const funcionario = { funcionario:7, nome:'Ana <b>Silva</b>' };
+  const funcionario = { funcionario:7, nome:'Ana <b>Silva</b>', ativo:true };
   const pedido = { numero:'0020201', cliente:'<img src=x>', data:dia, total:100.50 };
   const gravacoes = [];
   let folha = null;
@@ -32,7 +32,7 @@ test('salários • navegação e lançamentos pelas seis etapas do WAR', async 
         folha.versao++;
       }
       dados = folha;
-    } else if (url === '/api/funcionarios') dados = [funcionario];
+    } else if (url === '/api/funcionarios?ativo=true') dados = [funcionario];
     else if (url === '/api/funcionarios/7') dados = funcionario;
     else if (url === '/api/salarios/pedidos/' + pedido.numero) dados = pedido;
     else if (url === '/api/salarios/7') dados = { hoje:dia, datas:folha ? [folha] : [] };
@@ -56,6 +56,7 @@ test('salários • navegação e lançamentos pelas seis etapas do WAR', async 
     await conferir();
   }
   await abrir('https://test.invalid/salarios');
+  assert.equal(campo('funcionarioSelect').options.length, 1);
   assert.equal(campo('funcionarioSelect').value, '7');
   assert.equal(campo('funcionarioSelect').selectedOptions[0].text, funcionario.nome);
   await abrir('https://test.invalid/salarios?etapa=etapa2&funcionarioSelect=7');

@@ -2,7 +2,7 @@
 
 Acesse **Financeiro → Cálculo de salários** em `/sistema` ou abra `/salarios` com sessão administrativa. A interface segue `funcionarios/calculoSalario.jsp` e `SalarioServlet` do AluminioWeb.
 
-1. Selecione o funcionário, inclusive inativo, e clique em **INICIAR**.
+1. Selecione um funcionário ativo e clique em **INICIAR**. A lista usa o filtro **Ativos** do cadastro de funcionários.
 2. Escolha uma data existente ou **Abrir nova data para salário**. A referência é o dia corrente na Paraíba. O salário bruto entra mesmo quando é zero. Gratificação, salário família, insalubridade e INSS do cadastro entram como créditos se positivos. Um funcionário sem registro em `GEORGE_FUNC_SAL` pode consultar históricos, mas a abertura informa que falta o cadastro. O formulário permite incluir e excluir lançamentos.
 3. Localize o pedido por número e confira o cliente antes de adicioná-lo. O valor integral entra negativo. O pedido não é baixado nem alterado.
 4. Informe o valor do INSS a descontar. Não há cálculo de alíquota. A etapa manual tem sinal oposto ao INSS do cadastro, como no WAR.
