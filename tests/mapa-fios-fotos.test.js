@@ -98,6 +98,65 @@ test('Mapa de fios — fotos dos componentes no PostgreSQL', async t => {
     assert.deepEqual(await obter(url), imagem);
   });
 
+  await t.test('passa de uma foto para várias, preserva a ordem e permite remover uma e desfazer', async () => {
+    const path = await novo('Galeria');
+    const { fotoId: a } = await enviar(path, await foto('jpeg'), 'image/jpeg');
+    const doc = documento(a, 'Galeria');
+    const { id } = await salvar(path, 1, doc);
+    const vinculadas = async () => (await db.query(
+      'SELECT id FROM public.maquinas_diagramas_fotos WHERE diagrama_id=$1 AND desvinculada_em IS NULL ORDER BY id',
+      [id])).rows.map(row => row.id);
+    const { fotoId: b } = await enviar(path, await foto('png'), 'image/png');
+    const { fotoId: c } = await enviar(path, await foto('webp'), 'image/webp');
+    const { fotoId: d } = await api('POST', path + '/fotos?componente=c2', await foto('png'), 201, 'image/png');
+    delete doc.nodes[0].fotoId;
+    doc.nodes[0].fotoIds = [c, a, b];
+    doc.nodes[1].fotoId = d;
+    await salvar(path, 2, doc);
+    assert.equal((await salvar(path, 2, doc)).versao, 3);
+    assert.deepEqual((await obter(path)).documento, doc);
+    assert.deepEqual(await vinculadas(), [a, b, c, d].sort());
+    doc.nodes[0].fotoIds = [c, b];
+    await salvar(path, 2, doc, 409);
+    assert.deepEqual(await vinculadas(), [a, b, c, d].sort());
+    await salvar(path, 3, doc);
+    assert.deepEqual(await vinculadas(), [b, c, d].sort());
+    assert.deepEqual((await obter(path)).documento, doc);
+    doc.nodes[0].fotoIds = [c, a, b];
+    await salvar(path, 4, doc);
+    assert.deepEqual(await vinculadas(), [a, b, c, d].sort());
+    doc.nodes[0].fotoIds = [b];
+    await salvar(path, 5, doc);
+    delete doc.nodes[0].fotoIds;
+    doc.nodes[0].fotoId = b;
+    assert.deepEqual((await obter(path)).documento, doc);
+    assert.deepEqual(await vinculadas(), [b, d].sort());
+  });
+
+  await t.test('uma foto inválida, repetida ou de outro componente ou diagrama rejeita a galeria inteira', async () => {
+    const path = await novo('Vínculos da galeria');
+    const outro = await novo('Diagrama independente');
+    const bytes = await foto('png');
+    const { fotoId: a } = await enviar(path, bytes, 'image/png');
+    const { fotoId: b } = await enviar(path, bytes, 'image/png');
+    const { fotoId: alheia } = await api('POST', path + '/fotos?componente=c2', bytes, 201, 'image/png');
+    const { fotoId: externa } = await enviar(outro, bytes, 'image/png');
+    const doc = documento(a, 'Vínculos da galeria');
+    await salvar(path, 1, doc);
+    const antes = await obter(path);
+    doc.nodes[0].fotoIds = [a, b];
+    await salvar(path, 2, doc, 400);
+    delete doc.nodes[0].fotoId;
+    for (const invalida of [b, 'inválida', alheia, externa]) {
+      doc.nodes[0].fotoIds = [b, invalida];
+      await salvar(path, 2, doc, 400);
+    }
+    assert.deepEqual(await obter(path), antes);
+    assert.deepEqual((await db.query(
+      'SELECT id FROM public.maquinas_diagramas_fotos WHERE diagrama_id=$1 AND desvinculada_em IS NULL',
+      [antes.id])).rows, [{ id: a }]);
+  });
+
   await t.test('substitui PNG por WebP sem mudar os fios nem reutilizar o identificador da foto', async () => {
     const path = await novo('Potência');
     const primeira = await enviar(path, await foto('png'), 'image/png');

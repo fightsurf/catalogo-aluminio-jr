@@ -66,15 +66,30 @@
   <dialog id="photoViewer" aria-labelledby="photoCaption">
     <div class="photoBar">
       <h2 id="photoCaption"></h2>
+      <span class="small">Cole outra foto com <kbd>Ctrl</kbd> + <kbd>V</kbd></span>
       <button id="photoClose" type="button" data-i="close" aria-label="Fechar foto" title="Fechar foto" autofocus></button>
     </div>
-    <p id="photoStatus" class="small" role="status"></p>
-    <img id="photoImage" alt="" hidden>
+    <div id="photoStage">
+      <p id="photoStatus" class="small" role="status"></p>
+      <img id="photoImage" alt="" draggable="false" hidden>
+    </div>
+    <div id="photoNav" role="group" aria-label="Navegar pelas fotos" hidden>
+      <button id="photoPrev" type="button" aria-label="Foto anterior" aria-keyshortcuts="ArrowLeft" title="Foto anterior (←)">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+        <span>Anterior</span>
+      </button>
+      <span id="photoCount" aria-live="polite" aria-atomic="true"></span>
+      <button id="photoNext" type="button" aria-label="Próxima foto" aria-keyshortcuts="ArrowRight" title="Próxima foto (→)">
+        <span>Próxima</span>
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
   </dialog>
   <input type="file" id="load" accept=".json,application/json" hidden>
   <script src="/mapa-fios/route.js"></script>
   <script src="/mapa-fios/validate.js"></script>
   <script src="/mapa-fios/editor.js"></script>
+  <script src="/mapa-fios/galeria.js"></script>
   <script src="/mapa-fios/foto.js"></script>
   <script src="/mapa-fios/sync.js"></script>
 </body>

@@ -21,6 +21,18 @@
     return labels;
   }
 
+  // Um anexo mantém o formato dos diagramas já salvos. A ordem da lista é a da galeria.
+  function photoIds(node) {
+    return node?.fotoIds ?? (node?.fotoId === undefined ? [] : [node.fotoId]);
+  }
+
+  function setPhotoIds(node, ids) {
+    delete node.fotoId;
+    delete node.fotoIds;
+    if (ids.length === 1) node.fotoId = ids[0];
+    else if (ids.length > 1) node.fotoIds = ids.slice();
+  }
+
   function validateWiringMap(doc) {
     check(doc && Array.isArray(doc.nodes) && Array.isArray(doc.wires), 'Formato de diagrama inválido.');
     check(doc.nodes.length <= 200 && doc.wires.length <= 1000, 'Limite de 200 componentes e 1.000 fios por diagrama.');
@@ -35,12 +47,16 @@
       check(!byId.has(id) && !names.has(name.toLowerCase()), 'Componente repetido.');
       names.add(name.toLowerCase());
       const node = { id, name, desc, L, R, x: n.x, y: n.y };
-      if (n.fotoId !== undefined) {
-        check(typeof n.fotoId === 'string' &&
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(n.fotoId),
-        'Identificador de foto inválido.');
-        node.fotoId = n.fotoId;
+      check(n.fotoIds === undefined || (Array.isArray(n.fotoIds) && n.fotoId === undefined),
+        'Lista de fotos inválida.');
+      const photos = photoIds(n);
+      for (const ref of photos) {
+        check(typeof ref === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(ref),
+          'Identificador de foto inválido.');
       }
+      check(new Set(photos).size === photos.length, 'Foto repetida no componente.');
+      setPhotoIds(node, photos);
       byId.set(id, node);
       return node;
     });
@@ -66,6 +82,8 @@
     check(new TextEncoder().encode(JSON.stringify(clean)).length <= 1048576, 'O diagrama excede 1 MB.');
     return clean;
   }
+  validateWiringMap.photoIds = photoIds;
+  validateWiringMap.setPhotoIds = setPhotoIds;
   if (typeof module === 'object' && module.exports) module.exports = validateWiringMap;
   else root.validateWiringMap = validateWiringMap;
 })(globalThis);

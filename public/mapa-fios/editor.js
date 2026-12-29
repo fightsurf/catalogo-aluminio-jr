@@ -233,7 +233,7 @@ function draw() {
       </div>
     </div><div class="ports"></div>`;
     el.querySelector('button').onclick = () => editNode(n);
-    if (n.fotoId) el.querySelector('.deviceTools').append(componentPhotos.button(n));
+    if (window.validateWiringMap.photoIds(n).length) el.querySelector('.deviceTools').append(photoGallery.button(n));
     for (let i=0; i<Math.max(n.L.length,n.R.length); i++) {
       const row = document.createElement('div');
       row.className = 'portrow';
@@ -360,8 +360,10 @@ function remapPort(p, n, v) {
   return i<0 ? null : { ...p, s, i };
 }
 
-function editNode(n) {
+function editNode(n, pasted = []) {
   if (!n && data.nodes.length >= 200) return notice('O diagrama já possui 200 componentes.');
+  // Se um envio falhar, as fotos já recebidas continuam ligadas a este cadastro.
+  const componentId = n?.id || id();
   const terminals = s => n ? n[s].join(', ') : '';
   const body = field('Identificação','tag',n?.name||'','Ex. K1',24)
     + field('Descrição (opcional)','desc',n?.desc||'','Ex. Interface',60)
@@ -377,7 +379,7 @@ function editNode(n) {
   }, 'Excluir'));
   modal(n ? 'Editar componente' : 'Novo componente', body, () => {
     const split = k => val(k).split(/[,;]+/).map(s => s.trim()).filter(Boolean);
-    const v = { id:n?.id||id(), name:val('tag'), desc:val('desc'), L:split('left'), R:split('right'), x:n?.x||0, y:n?.y||0 };
+    const v = { id:componentId, name:val('tag'), desc:val('desc'), L:split('left'), R:split('right'), x:n?.x||0, y:n?.y||0 };
     if (!v.name) return fail('Informe a identificação.');
     if (data.nodes.some(o => o!==n && o.name.toLowerCase()===v.name.toLowerCase())) return fail('Já existe um componente com essa identificação.');
     if (!v.L.length && !v.R.length) return fail('Informe pelo menos um terminal.');
@@ -401,7 +403,7 @@ function editNode(n) {
       changed(old, !n);
     });
   }, del, n ? 'Salvar' : 'Adicionar');
-  const photo = componentPhotos.attach(n);
+  const photo = componentPhotos.attach(n, pasted);
 }
 
 $('newBlock').onclick = () => editNode(null);
@@ -546,8 +548,8 @@ document.addEventListener('click',e => { if (!e.target.closest('#files')) menu(f
 $('export').onclick = () => {
   const a = document.createElement('a');
   // O arquivo portátil não leva fotos privadas nem referências a outro diagrama.
-  const drawing = JSON.stringify(data, (key,value) => key === 'fotoId' ? undefined : value);
-  if (data.nodes.some(n => n.fotoId)) notice('A cópia JSON contém só o desenho. As fotos ficam no sistema.');
+  const drawing = JSON.stringify(data, (key,value) => key === 'fotoId' || key === 'fotoIds' ? undefined : value);
+  if (data.nodes.some(n => window.validateWiringMap.photoIds(n).length)) notice('A cópia JSON contém só o desenho. As fotos ficam no sistema.');
   a.href = URL.createObjectURL(new Blob([drawing], {type:'application/json'}));
   a.download = data.title.replace(/[^a-z0-9á-ú \-_]/gi,'_')+'.json';
   document.body.append(a);
@@ -564,10 +566,9 @@ $('load').onchange = async e => {
   if (f.size > 1024*1024) return notice('Use um arquivo de até 1 MB.');
   try {
     const diagram = read(await f.text());
-    const photos = new Map(data.nodes.filter(n => n.fotoId).map(n => [n.id, n.fotoId]));
+    const photos = new Map(data.nodes.map(n => [n.id, window.validateWiringMap.photoIds(n)]));
     for (const node of diagram.nodes) {
-      if (photos.has(node.id)) node.fotoId = photos.get(node.id);
-      else delete node.fotoId;
+      window.validateWiringMap.setPhotoIds(node, photos.get(node.id) || []);
     }
     confirmAction('Importar diagrama?',
       `“${diagram.title}” substituirá “${data.title}” nesta máquina. Somente componentes com o mesmo identificador interno manterão as fotos. A alteração será salva automaticamente. Você poderá desfazer nesta sessão.`,

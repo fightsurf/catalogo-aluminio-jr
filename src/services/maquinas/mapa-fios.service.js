@@ -137,8 +137,12 @@ function criarServico(pool) {
     catch (e) { throw new ErroMapa(400, e.message); }
     const { rows } = await pool.query(`
       WITH referencias AS (
-        SELECT (n->>'fotoId')::uuid AS id, n->>'id' AS componente_id
-        FROM jsonb_array_elements($4::jsonb->'nodes') n WHERE n ? 'fotoId'
+        SELECT foto.id::uuid AS id, n->>'id' AS componente_id
+        FROM jsonb_array_elements($4::jsonb->'nodes') n
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+          COALESCE(n->'fotoIds', jsonb_build_array(n->'fotoId'))
+        ) AS foto(id)
+        WHERE n ? 'fotoId' OR n ? 'fotoIds'
       ), validas AS (
         SELECT f.id FROM public.maquinas_diagramas_fotos f
         JOIN referencias r ON r.id=f.id AND r.componente_id=f.componente_id
