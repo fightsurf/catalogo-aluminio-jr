@@ -403,6 +403,7 @@ function mapLocalizacao(rows) {
   return rows.map(row => ({
     codigo: row.codigo,
     numeroCheque: row.numeroCheque,
+    numeroPedido: row.numeroPedido,
     valor: row.valor,
     dataVencimento: row.dataVencimento,
     cliente: row.cliente,

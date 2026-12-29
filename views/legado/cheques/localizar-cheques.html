@@ -54,7 +54,7 @@
     <div class="tablebox" id="tablebox" hidden>
       <table>
         <thead><tr>
-          <th>Nº do cheque</th><th class="num">Valor</th><th>Vencimento</th><th>Cliente</th><th>Titular</th><th>Situação</th><th>Data de encaminhamento</th><th>Fornecedor</th>
+          <th>Nº do cheque</th><th>Nº do pedido</th><th class="num">Valor</th><th>Vencimento</th><th>Cliente</th><th>Titular</th><th>Situação</th><th>Data de encaminhamento</th><th>Fornecedor</th>
         </tr></thead>
         <tbody id="result-body"></tbody>
       </table>
@@ -102,6 +102,7 @@ function appendRows(rows){
   rows.forEach(r=>{
     const tr=document.createElement('tr');
     cell(tr,r.numeroCheque,'nowrap');
+    cell(tr,r.numeroPedido,'nowrap');
     cell(tr,money(r.valor),'num money');
     cell(tr,dateBR(r.dataVencimento),'nowrap');
     cell(tr,r.cliente);

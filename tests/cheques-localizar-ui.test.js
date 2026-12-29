@@ -8,7 +8,7 @@ const {JSDOM}=require('jsdom');
 const html=fs.readFileSync(path.join(__dirname,'../views/legado/cheques/localizar-cheques.html'),'utf8');
 const control=fs.readFileSync(path.join(__dirname,'../views/legado/cheques/controle-cheques.html'),'utf8');
 
-const cheque={numeroCheque:'001234',valor:1250,dataVencimento:'2027-01-10',cliente:'Cliente <A>',titularCheque:'Titular',pago:'C',situacao:'Encaminhado',fornecedorEncaminhamento:'Fornecedor',chequeEncaminhadoData:'2026-12-20'};
+const cheque={numeroCheque:'001234',numeroPedido:'0020215',valor:1250,dataVencimento:'2027-01-10',cliente:'Cliente <A>',titularCheque:'Titular',pago:'C',situacao:'Encaminhado',fornecedorEncaminhamento:'Fornecedor',chequeEncaminhadoData:'2026-12-20'};
 async function waitFor(fn){
   for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,10));}
   throw Error('Estado da tela não confirmado.');
@@ -25,7 +25,7 @@ function makePage(){
       if(url.pathname.endsWith('/clientes'))return {ok:true,json:async()=>({success:true,dados:[{favorecido:42,nome:'José Cliente',cidade:'Catolé do Rocha',uf:'PB'}]})};
       if(url.pathname.endsWith('/pdf'))return {ok:true,headers:{get:()=> 'application/pdf'},blob:async()=>new window.Blob(['%PDF-1.4'],{type:'application/pdf'})};
       const offset=Number(url.searchParams.get('offset'));
-      return {ok:true,json:async()=>({success:true,dados:[offset===0?cheque:{...cheque,numeroCheque:'001235'}],total:2,valorTotal:2500,nextOffset:offset===0?50:null})};
+      return {ok:true,json:async()=>({success:true,dados:[offset===0?cheque:{...cheque,numeroCheque:'001235',numeroPedido:''}],total:2,valorTotal:2500,nextOffset:offset===0?50:null})};
     };
   }});
   const doc=dom.window.document;
@@ -58,14 +58,21 @@ test('single criterion, exact amount, date and interval, safe zebra grid and pag
     assert.match($('total-value').textContent,/2\.500,00/);
     assert.match($('result-count').textContent,/1 de 2/);
     assert.equal($('pdf-btn').disabled,false);
-    assert.equal($('result-body').rows[0].cells[3].textContent,'Cliente <A>');
-    assert.equal($('result-body').rows[0].cells[1].classList.contains('money'),true);
-    assert.equal($('result-body').rows[0].cells[7].textContent,'Fornecedor');
-    assert.equal($('result-body').rows[0].cells[6].textContent,'20/12/2026');
+    const headers=$('tablebox').querySelectorAll('th');
+    const cells=$('result-body').rows[0].cells;
+    assert.equal(headers.length,cells.length);
+    assert.equal(headers[1].textContent,'Nº do pedido');
+    assert.equal(cells[0].textContent,'001234');
+    assert.equal(cells[1].textContent,'0020215');
+    assert.equal(cells[2].classList.contains('money'),true);
+    assert.equal(cells[4].textContent,'Cliente <A>');
+    assert.equal(cells[7].textContent,'20/12/2026');
+    assert.equal(cells[8].textContent,'Fornecedor');
     assert.match(html,/tbody tr:nth-child\(even\)/);
     assert.doesNotMatch(html,/\.tablebox\{[^}]*max-height/);
     $('more-btn').click();
     await waitFor(()=>$('result-body').rows.length===2);
+    assert.equal($('result-body').rows[1].cells[1].textContent,'—');
     assert.equal(calls[1].searchParams.get('offset'),'50');
     assert.equal($('more').hidden,true);
     assert.equal($('total-count').textContent,'2');

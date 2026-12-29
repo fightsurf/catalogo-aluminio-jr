@@ -21,6 +21,7 @@ test('localização de cheques consulta os filtros, encaminhamento atual, págin
   const codigos = result => Array.from(result.dados, row => row.codigo);
   const numero = await localizar({ numeroCheque: 'ch%_001' });
   assert.deepEqual(codigos(numero), [901]);
+  assert.equal(numero.dados[0].numeroPedido, '0010');
   assert.equal(numero.dados[0].cliente, "José %_D'Ávila");
   assert.equal(numero.dados[0].fornecedorEncaminhamento, 'Fornecedor inativo com cheque');
   assert.ok(String(numero.dados[0].chequeEncaminhadoData).includes(fixture.today) || numero.dados[0].chequeEncaminhadoData.toISOString().startsWith(fixture.today));
@@ -68,6 +69,10 @@ test('localização de cheques consulta os filtros, encaminhamento atual, págin
   assert.equal(exported.valorTotal, 1244.56);
   assert.deepEqual([...codigos(first), ...codigos(second)].sort(), [901, 990]);
   assert.deepEqual(codigos(await localizar({ numeroCheque: "' OR 1=1 --" })), []);
+  await fixture.insert('GEORGE_VENDAS_PGTO', { CODIGO: 992, COD_VENDA: null, CONDICAO: 'C',
+    NUMERO_CHEQUE: 'SEM-PEDIDO', PAGO: 'N', VALOR: '5', DATA_VENCIMENTO: fixture.today });
+  const semPedido = await localizar({ numeroCheque: 'SEM-PEDIDO' });
+  assert.equal(semPedido.dados[0].numeroPedido, '');
   const calls = fixture.calls.length;
   for (const invalid of [{}, { cliente: 'João', valor: '10' }, { valor: '1e3' },
     { encaminhamentoInicial: '2026-02-30' }, { encaminhamentoInicial: '2026-02-02', encaminhamentoFinal: '2026-02-01' },
