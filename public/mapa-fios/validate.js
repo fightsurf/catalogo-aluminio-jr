@@ -35,6 +35,12 @@
       check(!byId.has(id) && !names.has(name.toLowerCase()), 'Componente repetido.');
       names.add(name.toLowerCase());
       const node = { id, name, desc, L, R, x: n.x, y: n.y };
+      if (n.fotoId !== undefined) {
+        check(typeof n.fotoId === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(n.fotoId),
+        'Identificador de foto inválido.');
+        node.fotoId = n.fotoId;
+      }
       byId.set(id, node);
       return node;
     });

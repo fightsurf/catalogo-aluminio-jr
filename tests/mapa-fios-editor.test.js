@@ -106,3 +106,86 @@ test('falha de conexão sinaliza pendência e repete a gravação ao reconectar'
   assert.deepEqual(calls[0],calls[1]);
   assert.equal(get('save').dataset.state,'saved');
 });
+
+function escolherFoto(w, get) {
+  const input = get('photoFile');
+  const file = new w.File(['foto-teste'], 'painel.png', {type:'image/png'});
+  Object.defineProperty(input, 'files', { value:[file], configurable:true });
+  input.dispatchEvent(new w.Event('change'));
+  return file;
+}
+
+test('anexa, vê a foto pelo cabeçalho, remove e desfaz sem reenviar o arquivo', async t => {
+  const { w, calls, get, add } = await editor(t);
+  const fotoId = 'a2644000-8282-4431-8f6c-122de89f7051';
+  const endpoint = '/api/maquinas/7/diagramas/42/fotos';
+  const clickEdit = () => w.document.querySelector('.deviceHead button[title="Editar componente"]').click();
+  const camera = () => w.document.querySelector('.deviceHead .viewPhoto');
+  add('CLP','right','Q0');
+  await tick();
+  const id = calls[0].documento.nodes[0].id;
+  assert.equal(camera(),null);
+  const normal = w.fetch;
+  const uploads = [];
+  w.fetch = async (url, options) => {
+    if (options.method !== 'POST') return normal(url, options);
+    uploads.push({url, options});
+    return Response.json({fotoId}, {status:201});
+  };
+  clickEdit();
+  const file = escolherFoto(w, get);
+  get('form').requestSubmit();
+  await tick();
+  assert.equal(uploads[0].url, endpoint+'?componente='+id);
+  assert.equal(uploads[0].options.body, file);
+  assert.equal(calls.at(-1).documento.nodes[0].fotoId, fotoId);
+  assert.equal(camera().getAttribute('aria-label'),'Ver foto de CLP');
+  camera().click();
+  assert.equal(get('photoViewer').open,true);
+  assert.equal(get('photoImage').getAttribute('src'),endpoint+'/'+fotoId);
+  get('photoImage').dispatchEvent(new w.Event('load'));
+  assert.equal(get('photoImage').hidden,false);
+  get('photoClose').click();
+  assert.equal(get('photoViewer').open,false);
+  clickEdit();
+  get('tag').value = 'CLP2';
+  get('form').requestSubmit();
+  await tick();
+  assert.equal(calls.at(-1).documento.nodes[0].fotoId, fotoId);
+  clickEdit();
+  get('photoRemove').click();
+  get('form').requestSubmit();
+  await tick();
+  assert.equal(camera(), null);
+  assert.ok(!('fotoId' in calls.at(-1).documento.nodes[0]));
+  get('undo').click();
+  await tick();
+  assert.equal(calls.at(-1).documento.nodes[0].fotoId, fotoId);
+  assert.equal(camera().getAttribute('aria-label'),'Ver foto de CLP2');
+  assert.equal(uploads.length,1);
+});
+
+test('erro e cancelamento durante o envio não alteram o desenho nem outro cadastro', async t => {
+  const { w, calls, get } = await editor(t);
+  w.fetch = async () => Response.json({ erro:'Imagem inválida.' }, { status:400 });
+  get('newBlock').click();
+  get('tag').value = 'K1';
+  get('left').value = '1';
+  escolherFoto(w, get);
+  get('form').requestSubmit();
+  await tick();
+  assert.equal(get('dialog').open,true);
+  assert.equal(get('error').textContent, 'Imagem inválida.');
+  assert.equal(get('tag').value, 'K1');
+  let finish;
+  w.fetch = () => new Promise(resolve => { finish = resolve; });
+  get('form').requestSubmit();
+  get('cancel').click();
+  get('newBlock').click();
+  get('tag').value = 'K2';
+  finish(Response.json({fotoId:'a2644000-8282-4431-8f6c-122de89f7051'},{status:201}));
+  await tick();
+  assert.equal(get('tag').value,'K2');
+  assert.equal(get('world').querySelectorAll('.device').length,0);
+  assert.equal(calls.length,0);
+});

@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id),desk=$('desk'),world=$('world'),svg=$('wires'),dlg=$('dialog'),form=$('form');
 const icons={
+ camera:'M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM16 12.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
  edit:'M14 5l5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z',
  plus:'M5 12h14M12 5v14',minus:'M5 12h14',close:'M6 6l12 12M6 18L18 6',undo:'M9 5L4 10l5 5M4 10h10a6 6 0 0 1 6 6v2',redo:'M15 5l5 5-5 5M20 10H10a6 6 0 0 0-6 6v2',
  file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h6',folder:'M3 7V4h7l3 3h8v3M2 10h20l-3 10H4z',fit:'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8',
@@ -227,9 +228,12 @@ function draw() {
     el.innerHTML = `<div class="deviceHead" title="Arraste para mover">
       ${illustration(n.name+' '+n.desc)}
       <div class="headtext"><b>${esc(n.name)}</b><small>${esc(n.desc)}</small></div>
-      <button title="Editar componente" aria-label="Editar ${esc(n.name)}">${icon('edit',16)}</button>
+      <div class="deviceTools">
+        <button title="Editar componente" aria-label="Editar ${esc(n.name)}">${icon('edit',16)}</button>
+      </div>
     </div><div class="ports"></div>`;
     el.querySelector('button').onclick = () => editNode(n);
+    if (n.fotoId) el.querySelector('.deviceTools').append(componentPhotos.button(n));
     for (let i=0; i<Math.max(n.L.length,n.R.length); i++) {
       const row = document.createElement('div');
       row.className = 'portrow';
@@ -363,7 +367,8 @@ function editNode(n) {
     + field('Descrição (opcional)','desc',n?.desc||'','Ex. Interface',60)
     + '<p class="small">Separe os terminais por vírgula. Você pode usar só um lado.</p>'
     + field('Terminais à esquerda','left',terminals('L'),'Ex. IN1, IN2, IN3',2816)
-    + field('Terminais à direita','right',terminals('R'),'Ex. OUT1, OUT2, OUT3',2816);
+    + field('Terminais à direita','right',terminals('R'),'Ex. OUT1, OUT2, OUT3',2816)
+    + componentPhotos.fields;
   const del = n && (() => confirmAction('Excluir '+n.name+'?', 'Os fios ligados a este componente também serão excluídos.', () => {
     const old = snap();
     data.nodes = data.nodes.filter(o => o!==n);
@@ -380,24 +385,23 @@ function editNode(n) {
     if ([v.L,v.R].some(a => new Set(a).size !== a.length)) return fail('Há terminais repetidos no mesmo lado.');
     if ([...v.L,...v.R].some(s => s.length > 20)) return fail('Use até 20 caracteres por terminal.');
     const old = snap();
-    if (!n) {
-      position(v);
-      data.nodes.push(v);
-      dlg.close();
-      changed(old, true);
-      return;
-    }
-    const wires = data.wires.map(w => ({ ...w, a:remapPort(w.a,n,v), b:remapPort(w.b,n,v) })).filter(w => w.a && w.b);
+    const wires = n ? data.wires.map(w => ({ ...w, a:remapPort(w.a,n,v), b:remapPort(w.b,n,v) }))
+      .filter(w => w.a && w.b) : data.wires;
     const count = data.wires.length - wires.length;
-    const update = () => {
-      Object.assign(n,v);
-      data.wires = wires;
+    if (count && !window.confirm(count+' fio(s) perderão um terminal e serão excluídos. Deseja continuar?')) return;
+    photo.commit(v, () => {
+      if (n) {
+        data.nodes[data.nodes.indexOf(n)] = v;
+        data.wires = wires;
+      } else {
+        position(v);
+        data.nodes.push(v);
+      }
       dlg.close();
-      changed(old);
-    };
-    if (count) confirmAction('Remover terminais?', count+' fio(s) perderão um terminal e serão excluídos. Você poderá desfazer.', update, 'Continuar');
-    else update();
+      changed(old, !n);
+    });
   }, del, n ? 'Salvar' : 'Adicionar');
+  const photo = componentPhotos.attach(n);
 }
 
 $('newBlock').onclick = () => editNode(null);
@@ -541,7 +545,10 @@ document.addEventListener('click',e => { if (!e.target.closest('#files')) menu(f
 
 $('export').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([snap()], {type:'application/json'}));
+  // O arquivo portátil não leva fotos privadas nem referências a outro diagrama.
+  const drawing = JSON.stringify(data, (key,value) => key === 'fotoId' ? undefined : value);
+  if (data.nodes.some(n => n.fotoId)) notice('A cópia JSON contém só o desenho. As fotos ficam no sistema.');
+  a.href = URL.createObjectURL(new Blob([drawing], {type:'application/json'}));
   a.download = data.title.replace(/[^a-z0-9á-ú \-_]/gi,'_')+'.json';
   document.body.append(a);
   a.click();
@@ -557,8 +564,13 @@ $('load').onchange = async e => {
   if (f.size > 1024*1024) return notice('Use um arquivo de até 1 MB.');
   try {
     const diagram = read(await f.text());
+    const photos = new Map(data.nodes.filter(n => n.fotoId).map(n => [n.id, n.fotoId]));
+    for (const node of diagram.nodes) {
+      if (photos.has(node.id)) node.fotoId = photos.get(node.id);
+      else delete node.fotoId;
+    }
     confirmAction('Importar diagrama?',
-      `“${diagram.title}” substituirá “${data.title}” nesta máquina. A alteração será salva automaticamente. Você poderá desfazer nesta sessão.`,
+      `“${diagram.title}” substituirá “${data.title}” nesta máquina. Somente componentes com o mesmo identificador interno manterão as fotos. A alteração será salva automaticamente. Você poderá desfazer nesta sessão.`,
       () => replace(diagram), 'Importar');
   } catch (error) {
     notice(error instanceof SyntaxError ? 'Use um arquivo JSON do Mapa de fios.' : error.message);
@@ -566,7 +578,7 @@ $('load').onchange = async e => {
 };
 
 document.addEventListener('keydown',e => {
-  if (!data || desk.inert || dlg.open || drag) return;
+  if (!data || desk.inert || dlg.open || $('photoViewer').open || drag) return;
   if (e.key==='Escape') {
     menu(false);
     cancel();

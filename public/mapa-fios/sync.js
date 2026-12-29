@@ -36,6 +36,28 @@
     } finally { clearTimeout(timer); }
   }
 
+  window.urlFotoComponente = fotoId => url + '/fotos/' + encodeURIComponent(fotoId);
+  window.enviarFotoComponente = async (componentId, file) => {
+    if (conflict) throw new Error('Resolva o conflito de edição antes de anexar a foto.');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    try {
+      const response = await fetch(url + '/fotos?componente=' + encodeURIComponent(componentId), {
+        method: 'POST', credentials: 'same-origin', body: file,
+        headers: { Accept: 'application/json', 'Content-Type': file.type },
+        signal: controller.signal
+      });
+      const result = await response.json().catch(() => null);
+      if (response.status === 401) throw new Error('Sessão expirada. Entre no sistema em outra aba e tente novamente.');
+      if (!response.ok || !result?.fotoId) throw new Error(result?.erro || 'Não foi possível anexar a foto. Tente novamente.');
+      return result.fotoId;
+    } catch (error) {
+      if (error.name === 'AbortError' || error.name === 'TypeError')
+        throw new Error('Falha no envio da foto. Verifique a conexão e tente novamente.');
+      throw error;
+    } finally { clearTimeout(timer); }
+  };
+
   function showConflict() {
     modal('Há uma versão mais recente',
       '<p class="small">Outra janela alterou este diagrama. Suas mudanças ainda estão aqui. Salve uma cópia antes de recarregar para não perdê-las.</p>' +

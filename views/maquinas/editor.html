@@ -42,7 +42,7 @@
           <span data-i="file"></span><span class="filetext">Arquivo</span>
         </button>
         <div class="floating" id="fileMenu" hidden>
-          <button id="export"><span data-i="save"></span>Salvar cópia</button>
+          <button id="export" title="Salvar uma cópia do desenho em JSON, sem as fotos"><span data-i="save"></span>Salvar cópia</button>
           <button id="import"><span data-i="folder"></span>Importar arquivo</button>
         </div>
       </div>
@@ -63,10 +63,19 @@
     <div id="notice" role="status" hidden></div>
   </main>
   <dialog id="dialog" aria-labelledby="modalTitle"><form id="form" autocomplete="off"></form></dialog>
+  <dialog id="photoViewer" aria-labelledby="photoCaption">
+    <div class="photoBar">
+      <h2 id="photoCaption"></h2>
+      <button id="photoClose" type="button" data-i="close" aria-label="Fechar foto" title="Fechar foto" autofocus></button>
+    </div>
+    <p id="photoStatus" class="small" role="status"></p>
+    <img id="photoImage" alt="" hidden>
+  </dialog>
   <input type="file" id="load" accept=".json,application/json" hidden>
   <script src="/mapa-fios/route.js"></script>
   <script src="/mapa-fios/validate.js"></script>
   <script src="/mapa-fios/editor.js"></script>
+  <script src="/mapa-fios/foto.js"></script>
   <script src="/mapa-fios/sync.js"></script>
 </body>
 </html>

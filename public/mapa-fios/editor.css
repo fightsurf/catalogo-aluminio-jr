@@ -135,3 +135,25 @@ input::placeholder { color: #768599 }
   #save { max-width: calc(100% - 177px); }
   .actions button { padding: 0 7px; }
 }
+
+/* Mantém o tamanho do cabeçalho e as posições dos terminais com ou sem foto. */
+.deviceTools { display: grid; gap: 2px; flex: none }
+.deviceHead .viewPhoto { background: #eaf1ff; color: var(--blue) }
+.deviceHead .viewPhoto:hover { background: #d7e5ff }
+.photoField,.photoActions,.photoBar { display: flex; align-items: center; gap: 12px }
+.photoActions { flex-wrap: wrap; gap: 6px }
+#photoPick { color: var(--blue); padding: 0 10px }
+#photoPreview { flex: none; width: 64px; height: 64px; object-fit: contain; background: #f6f8fc; border-radius: 9px; border: 1px solid var(--line) }
+#photoInfo { margin-top: 5px; font-size: 13px }
+#photoViewer { width: min(94vw, 1080px); padding: 0; overflow: hidden }
+#photoViewer[open] { display: flex; flex-direction: column; max-height: 94dvh }
+.photoBar { flex: none; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--line) }
+#photoCaption { font-size: 18px; max-height: 20dvh; overflow: auto }
+#photoClose { flex: none; width: 40px; border: 1px solid var(--line) }
+#photoStatus { padding: 40px 18px; text-align: center }
+#photoImage { width: 100%; min-height: 0; max-height: calc(94dvh - 70px); object-fit: contain; background: #f6f8fc }
+@media (max-width: 390px) {
+  #photoPreview { width: 48px; height: 48px }
+  .photoField { gap: 8px }
+  .photoBar { padding: 9px 12px }
+}
