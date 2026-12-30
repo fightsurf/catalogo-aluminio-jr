@@ -455,6 +455,47 @@ test('pedido nativo guarda número comercial, move carrada sem mudar o vínculo 
   await assert.rejects(()=>service.editar(10001,alterar),/Versão desatualizada/);
   const trocado=await service.mutarComDetalhe(10001,'trocar_cliente',{versao:edit.versao,favorecidoAtual:257436,novoFavorecido:257437});
   assert.equal(trocado.detalhe.cliente.favorecido,257437);assert.equal(trocado.detalhe.idMestre,10001);
+  // Expedição histórica com progresso e notificação, sem dependências financeiras.
+  await query("UPDATE erp_operacional.pedidos_v2 SET campo01='26/12/2026' WHERE numero_pedido=30000");
+  await query('INSERT INTO public.carradas_pedidos_fases(numero_pedido,saida) VALUES ($1,$2)',['0030000',10001]);
+  await query('INSERT INTO public.carradas_pedidos_fases_notificacoes VALUES ($1)',['0030000']);
+  const expedido=await leitor.consultarDetalheEditavel(10001);
+  assert.equal(expedido.dataExpedicao,'26/12/2026');
+  res=await req('/api/legado/pedidos/10001/itens');assert.equal(res.status,200);
+  const detalheExpedido=(await res.json()).data;
+  assert.equal(detalheExpedido.versao,expedido.versao);
+  assert.equal(detalheExpedido.origemPostgresV2,true);
+  const payloadExpedido={versao:expedido.versao,favorecidoAtual:257437,novoFavorecido:257436};
+  await assert.rejects(()=>service.editar(10001,{versao:expedido.versao,obs:'NÃO'}),/movimentação/);
+  await assert.rejects(()=>service.cancelar(10001,{versao:expedido.versao,motivo:'NÃO'}),/movimentação/);
+  // Mesmo expedido, pagamento e crédito continuam impedindo a troca.
+  await query('INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,valor) VALUES(100,30000,10)');
+  await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',payloadExpedido),/dependências/);
+  await query('DELETE FROM erp_operacional.pagamentos_v2 WHERE codigo=100');
+  await query('INSERT INTO public.cliente_credito_lancamentos(origem_saida,numero_pedido) VALUES ($1,$2)',[10001,'0030000']);
+  await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',payloadExpedido),/dependências/);
+  await query('DELETE FROM public.cliente_credito_lancamentos WHERE origem_saida=10001');
+  res=await req('/api/legado/pedidos/10001/cliente','PUT',payloadExpedido,auth);
+  const respostaExpedida=await res.json();
+  assert.equal(res.status,200,respostaExpedida.message);
+  const trocaExpedida=respostaExpedida.data;
+  assert.equal(trocaExpedida.cliente.favorecido,257436);
+  assert.notEqual(trocaExpedida.versao,expedido.versao);
+  assert.equal(trocaExpedida.dataExpedicao,expedido.dataExpedicao);
+  assert.deepEqual(trocaExpedida.itens,expedido.itens);
+  assert.deepEqual(trocaExpedida.carradaAtual,JSON.parse(JSON.stringify(expedido.carradaAtual)));
+  assert.equal(trocaExpedida.total,expedido.total);
+  assert.equal(trocaExpedida.volumes,expedido.volumes);
+  assert.equal(Number((await query('SELECT count(*) AS n FROM public.carradas_pedidos_fases WHERE saida=10001')).rows[0].n),1);
+  assert.equal(Number((await query("SELECT count(*) AS n FROM public.carradas_pedidos_fases_notificacoes WHERE numero_pedido='0030000'")).rows[0].n),1);
+  await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',payloadExpedido),/Versão desatualizada/);
+  // Restaura o cliente original do cenário antes dos testes de cópia/cancelamento.
+  const restaurado=await service.mutarComDetalhe(10001,'trocar_cliente',{versao:trocaExpedida.versao,favorecidoAtual:257436,novoFavorecido:257437});
+  trocado.versao=restaurado.versao;
+  await query('UPDATE erp_operacional.pedidos_v2 SET campo01=NULL WHERE numero_pedido=30000');
+  await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',{versao:trocado.versao,favorecidoAtual:257437,novoFavorecido:257436}),/dependências/);
+  await query('DELETE FROM public.carradas_pedidos_fases WHERE saida=10001');
+  await query("DELETE FROM public.carradas_pedidos_fases_notificacoes WHERE numero_pedido='0030000'");
   await query('INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,valor) VALUES(100,30000,10)');
   await assert.rejects(()=>service.editar(10001,{versao:trocado.versao,obs:'NÃO GRAVAR'}),/dependências/);
   await assert.rejects(()=>service.mutarComDetalhe(10001,'trocar_cliente',{versao:trocado.versao,favorecidoAtual:257437,novoFavorecido:257436}),/dependências/);

@@ -3279,6 +3279,10 @@
 
     function abrirModalTrocaCliente() {
       if (!modoEdicao || !pedidoCarregado || trocaClienteEmAndamento) return;
+      if (!pedidoCarregado.origemPostgresV2 || !pedidoCarregado.versao) {
+        setMensagem('A troca de cliente não está disponível para este pedido: não foi possível confirmar a versão no PostgreSQL.', true);
+        return;
+      }
       const atual = Number(pedidoCarregado.cliente?.favorecido);
       if (!Number.isInteger(atual) || atual <= 0) {
         setMensagem('Não foi possível identificar o código do cliente atual do pedido.', true);

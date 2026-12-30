@@ -286,7 +286,7 @@ const DEPENDENCIAS=[
 function validarCampos(obj,campos){
  if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!campos.includes(k)))throw new Error('Campos não suportados nesta etapa.');
 }
-async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false,permitirDependencias=false}={}){
+async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false,permitirDependencias=false,trocarClienteExpedido=false}={}){
  if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new Error('Identificador técnico inválido.');
  await c.query('SELECT pg_advisory_xact_lock(78219406)');
  let r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE saida_compat=$1 FOR UPDATE',[id]);
@@ -305,7 +305,10 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHi
  if(mapa){
   if(hist.rowCount!==1||h.tipopadrao!==1||String(h.numero??'').trim()!==String(mapa.numero_original).trim())throw new Error('Identidade histórica ambígua ou divergente.');
  }else if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
- if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||String(h.campo01??'').trim()||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
+ // Só a troca de cliente pode ignorar a data de expedição, sem alterar o histórico.
+ const expedido=Boolean(String(h.campo01??'').trim());
+ const excecaoExpedicao=trocarClienteExpedido&&expedido;
+ if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||(expedido&&!excecaoExpedicao)||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
  if(typeof versao!=='string'||!h.versao||h.versao!==versao)throw new Error('Versão desatualizada; releia o pedido.');
  const itens=(await c.query('SELECT * FROM '+I+' WHERE numero_pedido=$1 ORDER BY sequencia FOR UPDATE',[n])).rows;
  if(mapa){
@@ -329,7 +332,8 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHi
    if(!mapa||origem.rowCount!==1||o.saida!==id||o.empresa!==mapa.empresa_origem||o.pdv!==mapa.pdv_origem||Buffer.from(o.numero??[]).toString('latin1').trim()!==String(mapa.numero_original).trim())throw new Error('Vínculo histórico divergente.');
   }
  }
- const dependencias=await c.query('SELECT EXISTS('+DEPENDENCIAS.filter(([t])=>!editarValorEmbutido||t!=='erp_operacional.pedido_valor_embutido_v2').map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
+ const dependencias=await c.query('SELECT EXISTS('+DEPENDENCIAS.filter(([t])=>(!editarValorEmbutido||t!=='erp_operacional.pedido_valor_embutido_v2')&&
+  !(excecaoExpedicao&&['public.carradas_pedidos_fases','public.carradas_pedidos_fases_notificacoes'].includes(t))).map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
  if(dependencias.rows[0].bloqueado&&!permitirDependencias)throw new Error('Pedido com dependências financeiras, fiscais, comerciais ou de expedição.');
  return {h,itens,link:links[0]??null,mapa};
 }
@@ -444,7 +448,7 @@ async function editarNaTransacao(c,id,payload,{testeHistorico=false}={}){
 }
 async function trocarClienteNaTransacao(c,id,payload,{testeHistorico=false}={}){
  validarCampos(payload,['versao','favorecidoAtual','novoFavorecido']);
- const {h}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true,testeHistorico});
+ const {h}=await carregarMutavel(c,id,payload.versao,{permitirHistorico:true,testeHistorico,trocarClienteExpedido:true});
  const atual=Number(payload.favorecidoAtual),novo=Number(payload.novoFavorecido);
  if(!Number.isSafeInteger(atual)||atual!==h.favorecido)throw new Error('Cliente atual divergente. Reabra o pedido.');
  if(!Number.isSafeInteger(novo)||novo<=0||novo>2147483647||novo===atual)throw new Error('Informe outro cliente válido.');
