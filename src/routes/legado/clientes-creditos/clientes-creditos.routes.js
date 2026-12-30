@@ -1,5 +1,6 @@
 const express = require('express');
 const controller = require('../../../controllers/legado/clientes-creditos/clientes-creditos.controller');
+const chequesIaRoutes = require('./cheques-ia.routes');
 
 const { requireAuth } = require('../../../middlewares/adminAuth.middleware');
 
@@ -20,5 +21,8 @@ router.put('/:favorecido/lancamentos/:lancamentoId', requireAuth,jsonMesmoSite,c
 router.post('/:favorecido/ajustes', controller.registrarAjusteCliente);
 router.post('/:favorecido/dividas', controller.registrarDividaAvulsa);
 router.post('/:favorecido/pagamentos',requireAuth,jsonMesmoSite,controller.registrarPagamentoCliente);
+
+router.post('/:favorecido/cheques/lote',requireAuth,jsonMesmoSite,controller.registrarChequesLote);
+router.use(chequesIaRoutes);
 
 module.exports = router;

@@ -52,6 +52,16 @@ async function registrarPagamentoCliente(req, res) {
   }
 }
 
+async function registrarChequesLote(req, res) {
+  try {
+    const data = await clientesCreditosService.registrarChequesLote(req.params.favorecido, req.body || {});
+    return res.status(data.reutilizada?200:201).json({ success: true, data });
+  } catch (error) {
+    console.error('Erro ao registrar lote de cheques do cliente:', error.code || error.statusCode || 'Falha interna');
+    return res.status(error.statusCode || 500).json({ success: false, message: 'Erro ao registrar lote de cheques.', error: error.statusCode ? error.message : 'Não foi possível confirmar a gravação do lote.', gravacaoNaoEfetuada:error.pagamentoNaoGravado===true });
+  }
+}
+
 async function atualizarLancamento(req, res) {
   try {
     const data = await clientesCreditosService.atualizarLancamento(
@@ -99,5 +109,6 @@ module.exports = {
   registrarAjusteCliente,
   registrarDividaAvulsa,
   registrarPagamentoCliente,
+  registrarChequesLote,
   atualizarLancamento
 };

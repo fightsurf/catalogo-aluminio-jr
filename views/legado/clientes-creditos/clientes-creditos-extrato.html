@@ -29,6 +29,28 @@
     .movimentacoes-cabecalho .btn-whatsapp{width:34px;height:34px;min-height:34px;padding:7px;border-radius:9px}
     .credito-pendente{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px;margin-bottom:12px}
     .credito-pendente[hidden],#btnConferirCredito[hidden]{display:none!important}
+    #btnChequesIa[hidden],#revisaoChequesIa[hidden],#statusChequesIa[hidden],#avisosChequesIa[hidden]{display:none!important}
+    #btnChequesIa{color:#1d4ed8;border-color:#bfdbfe;background:#eff6ff}
+    #modalChequesIa .modal-card{width:min(1040px,100%);max-height:calc(100vh - 36px);overflow-y:auto}
+    #modalChequesIa button:disabled,#btnChequesIa:disabled{opacity:.5;cursor:not-allowed}
+    .ia-cheques-upload{border:2px dashed #cbd5e1;border-radius:12px;padding:14px;text-align:center;background:#f8fafc;margin:12px 0}
+    .ia-cheques-upload:focus-within,.ia-cheques-upload:focus{border-color:#1d4ed8;outline:none}
+    .ia-cheques-upload p{margin-bottom:8px}
+    .ia-cheques-fotos{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+    .ia-cheques-foto{width:145px;min-width:0;border:1px solid var(--line);border-radius:10px;padding:6px;display:grid;gap:4px}
+    .ia-cheques-foto img{width:100%;height:86px;object-fit:contain;background:#f9fafb;border-radius:6px}
+    .ia-cheques-foto span{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #statusChequesIa{margin:12px 0;color:#1d4ed8;overflow-wrap:anywhere}
+    #statusChequesIa.error{color:#b91c1c}
+    #avisosChequesIa{background:var(--warning);border-radius:10px;padding:10px 14px;margin:12px 0;overflow-wrap:anywhere}
+    #avisosChequesIa ul{margin:5px 0;padding-left:18px}
+    .ia-cheques-revisao{margin-top:16px}.ia-cheques-revisao h2{margin-bottom:6px}
+    .ia-cheques-table th,.ia-cheques-table td{padding:6px;vertical-align:middle}
+    .ia-cheques-table td:nth-child(4),.ia-cheques-table th:nth-child(4){display:table-cell}
+    .ia-cheques-table td:first-child{width:120px}.ia-cheques-table td:nth-child(2){width:135px}.ia-cheques-table td:nth-child(4){width:158px}
+    .ia-cheques-table input{min-width:104px}.ia-cheques-table [data-campo="titularCheque"]{min-width:160px}
+    .ia-cheques-table tr.duplicado{background:#fef2f2}
+    .ia-cheques-total{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:10px;margin-top:12px}
   </style>
 </head>
 <body>
@@ -88,6 +110,7 @@
           </div>
           <div class="actions">
             <button class="btn-primary" type="submit">Registrar pagamento</button>
+            <button id="btnChequesIa" class="btn-secondary" type="button" hidden>IA</button>
           </div>
         </div>
       </form>
@@ -102,6 +125,45 @@
         </div>
       </form>
     </section>
+    <div id="modalChequesIa" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloChequesIa">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h2 id="tituloChequesIa">Importar cheques com IA</h2>
+            <p id="clienteChequesIa" class="muted"></p>
+          </div>
+          <button id="btnFecharChequesIa" class="btn-secondary" type="button">Fechar</button>
+        </div>
+        <div id="areaColarChequesIa" class="ia-cheques-upload" tabindex="0">
+          <p><strong>Cole as fotos com Ctrl+V ou selecione os arquivos.</strong></p>
+          <p class="muted">Até 6 fotos (JPG, PNG ou WEBP, de até 8 MB cada). Uma foto pode conter vários cheques.</p>
+          <p class="muted">As fotos são enviadas à IA apenas para leitura e não são gravadas no sistema.</p>
+          <input id="arquivosChequesIa" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="Selecionar fotos de cheques" />
+        </div>
+        <div id="fotosChequesIa" class="ia-cheques-fotos"></div>
+        <button id="btnLerChequesIa" class="btn-secondary" type="button" disabled>Ler cheques com IA</button>
+        <p id="statusChequesIa" role="status" aria-live="polite" hidden></p>
+        <div id="avisosChequesIa" role="status" hidden></div>
+        <form id="formChequesIa">
+          <section id="revisaoChequesIa" class="ia-cheques-revisao" hidden>
+            <h2>Conferir cheques</h2>
+            <p class="muted">Confira todos os dados nas fotos. Corrija os campos e remova cheques incorretos antes de salvar.</p>
+            <div class="table-wrap">
+              <table class="ia-cheques-table">
+                <thead><tr><th>Valor (R$)</th><th>Número</th><th>Titular</th><th>Vencimento</th><th>Ação</th></tr></thead>
+                <tbody id="linhasChequesIa"></tbody>
+              </table>
+            </div>
+            <div class="ia-cheques-total"><span id="quantidadeChequesIa">0 cheques</span><strong id="totalChequesIa">Total: R$ 0,00</strong></div>
+            <p id="duplicidadesChequesIa" class="muted" aria-live="polite"></p>
+          </section>
+          <div class="modal-actions">
+            <button id="btnCancelarChequesIa" class="btn-secondary" type="button">Cancelar</button>
+            <button id="btnSalvarChequesIa" class="btn-primary" type="submit" disabled>Salvar todos</button>
+          </div>
+        </form>
+      </div>
+    </div>
     <div id="modalAjuste" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tituloAjuste">
       <div class="modal-card">
         <div class="modal-head">
@@ -170,6 +232,12 @@
     let gravandoCredito=false;
     let lancamentoEmEdicao = null;
     let enviandoWhatsapp = false;
+    let fotosChequesIa = [];
+    let linhasChequesIa = [];
+    let leituraChequesIa = false;
+    let fotosChequesIaAlteradas = true;
+    let avisosLeituraChequesIa = [];
+    const MAX_FOTOS_CHEQUES_IA = 6, MAX_BYTES_CHEQUES_IA = 8 * 1024 * 1024, MAX_CHEQUES_IA = 24;
 
     const el = {
       titulo: document.getElementById('titulo'),
@@ -184,6 +252,24 @@
       form: document.getElementById('formPagamento'),
       btnVista: document.getElementById('btnVista'),
       btnCheque: document.getElementById('btnCheque'),
+      btnChequesIa: document.getElementById('btnChequesIa'),
+      modalChequesIa: document.getElementById('modalChequesIa'),
+      clienteChequesIa: document.getElementById('clienteChequesIa'),
+      btnFecharChequesIa: document.getElementById('btnFecharChequesIa'),
+      btnCancelarChequesIa: document.getElementById('btnCancelarChequesIa'),
+      areaColarChequesIa: document.getElementById('areaColarChequesIa'),
+      arquivosChequesIa: document.getElementById('arquivosChequesIa'),
+      fotosChequesIa: document.getElementById('fotosChequesIa'),
+      btnLerChequesIa: document.getElementById('btnLerChequesIa'),
+      statusChequesIa: document.getElementById('statusChequesIa'),
+      avisosChequesIa: document.getElementById('avisosChequesIa'),
+      formChequesIa: document.getElementById('formChequesIa'),
+      revisaoChequesIa: document.getElementById('revisaoChequesIa'),
+      linhasChequesIa: document.getElementById('linhasChequesIa'),
+      quantidadeChequesIa: document.getElementById('quantidadeChequesIa'),
+      totalChequesIa: document.getElementById('totalChequesIa'),
+      duplicidadesChequesIa: document.getElementById('duplicidadesChequesIa'),
+      btnSalvarChequesIa: document.getElementById('btnSalvarChequesIa'),
       valor: document.getElementById('valor'),
       dataPgto: document.getElementById('dataPgto'),
       dataVencimento: document.getElementById('dataVencimento'),
@@ -287,8 +373,11 @@
     function atualizarTravasCredito(){
       let pendente=null,erro=false;
       try{pendente=requisicoes.obter();}catch(e){erro=true;msg(e.message,'error');}
-      const travado=gravandoCredito||salvandoDivida||Boolean(pendente)||erro;
+      const gravacaoBloqueada=gravandoCredito||salvandoDivida||Boolean(pendente)||erro;
+      const travado=gravacaoBloqueada||modalChequesIaAberto();
       el.form.querySelector('button[type=submit]').disabled=travado||dados?.escritaHabilitada!==true;
+      el.btnChequesIa.disabled=travado||tipo!=='C'||!favorecido||dados?.escritaHabilitada!==true;
+      atualizarControlesChequesIa(gravacaoBloqueada);
       document.getElementById('creditoPendente').hidden=!pendente;
       document.getElementById('btnConferirCredito').hidden=!pendente;
       document.getElementById('btnConferirCredito').disabled=gravandoCredito;
@@ -303,17 +392,203 @@
       if(String(contexto.favorecido)!==String(favorecido))throw Error('Há lançamento pendente de outro cliente nesta aba. Abra o extrato daquele cliente antes de reenviar.');
       gravandoCredito=true;atualizarTravasCredito();msg('Conferindo gravação no PostgreSQL...');
       try{
-        const url='/api/legado/clientes-creditos/'+encodeURIComponent(favorecido)+(contexto.id?'/lancamentos/'+encodeURIComponent(contexto.id):'/pagamentos');
+        const url='/api/legado/clientes-creditos/'+encodeURIComponent(favorecido)+(contexto.lote?'/cheques/lote':contexto.id?'/lancamentos/'+encodeURIComponent(contexto.id):'/pagamentos');
         const resposta=await request(url,{method:contexto.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-        if(resposta?.requisicaoId!==payload.requisicaoId||Number(resposta.lancamento?.favorecido)!==Number(favorecido)||Number(resposta.lancamento?.valor_credito)!==moedaExata(payload.valor)||!(Number(resposta.codigo)>0)||(contexto.id!=null&&Number(resposta.lancamento.id)!==Number(contexto.id)))throw Error('Recibo não conferiu. Use Conferir lançamento pendente.');
+        if(contexto.lote){
+          if(!validarReciboChequesIa(payload,resposta))throw Error('Recibo do lote não conferiu. Use Conferir lançamento pendente.');
+        }else if(resposta?.requisicaoId!==payload.requisicaoId||Number(resposta.lancamento?.favorecido)!==Number(favorecido)||Number(resposta.lancamento?.valor_credito)!==moedaExata(payload.valor)||!(Number(resposta.codigo)>0)||(contexto.id!=null&&Number(resposta.lancamento.id)!==Number(contexto.id)))throw Error('Recibo não conferiu. Use Conferir lançamento pendente.');
         requisicoes.concluir(payload.requisicaoId);
-        if(contexto.id)fecharEdicao();else{el.form.reset();el.dataPgto.value=hoje();setTipo('V');}
-        await carregar();msg('Pagamento confirmado no PostgreSQL.','success');
+        if(contexto.lote){
+          fecharChequesIa(true);el.form.reset();el.dataPgto.value=hoje();dados=null;
+        }else if(contexto.id)fecharEdicao();else{el.form.reset();el.dataPgto.value=hoje();setTipo('V');}
+        const atualizado=await carregar();
+        msg(contexto.lote?`${payload.cheques.length} cheque(s) confirmados no PostgreSQL.${atualizado?'':' Recarregue a página para atualizar o saldo.'}`:'Pagamento confirmado no PostgreSQL.','success');
       }catch(e){
-        if(e.naoGravado){requisicoes.concluir(payload.requisicaoId);msg(e.message,'error');}
-        else msg(e.message+' — confira o lançamento pendente antes de enviar outro.','error');
+        if(e.naoGravado){
+          requisicoes.concluir(payload.requisicaoId);
+          if(contexto.lote&&modalChequesIaAberto()){
+            if(e.status===409){dados=null;await carregar();}
+            statusChequesIa(e.message,true);
+          }else msg(e.message,'error');
+        }else{
+          if(contexto.lote)fecharChequesIa(true);
+          msg(e.message+' — confira o lançamento pendente antes de enviar outro.','error');
+        }
       }finally{gravandoCredito=false;atualizarTravasCredito();}
     }
+    function modalChequesIaAberto(){return el.modalChequesIa.classList.contains('show');}
+    function statusChequesIa(texto,erro=false){
+      el.statusChequesIa.textContent=texto||'';
+      el.statusChequesIa.classList.toggle('error',erro);
+      el.statusChequesIa.hidden=!texto;
+    }
+    function normalizarChaveCheque(v){return v.trim().replace(/\s+/g,' ').toUpperCase().normalize('NFD').replace(/\p{M}/gu,'');}
+    function dataValidaCheque(v){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||Number(v.slice(0,4))<1900)return false;
+      const d=new Date(v+'T00:00:00Z');
+      return Number.isFinite(+d)&&d.toISOString().slice(0,10)===v;
+    }
+    function validarLinhasChequesIa(){
+      let totalCentavos=0, completas=linhasChequesIa.length>0&&linhasChequesIa.length<=MAX_CHEQUES_IA;
+      const chaves=new Map(), semelhantes=new Map(), duplicadas=new Set(), suspeitas=new Set(), cheques=[];
+      linhasChequesIa.forEach((linha,i)=>{
+        let centavos=null;
+        try{centavos=Math.round(moedaExata(linha.valor)*100);totalCentavos+=centavos;}
+        catch{completas=false;}
+        const numeroCheque=linha.numeroCheque.trim(),titularCheque=linha.titularCheque.trim(),dataVencimento=linha.dataVencimento;
+        if(!numeroCheque||numeroCheque.length>10||!titularCheque||titularCheque.length>100||!dataValidaCheque(dataVencimento))completas=false;
+        cheques.push({valor:centavos===null?'':(centavos/100).toFixed(2),numeroCheque,titularCheque,dataVencimento});
+        if(numeroCheque&&titularCheque){
+          const identidade=JSON.stringify([normalizarChaveCheque(titularCheque),normalizarChaveCheque(numeroCheque).replace(/^0+(?=\d+$)/,'')]);
+          const assinatura=JSON.stringify([identidade,dataVencimento,centavos]);
+          if(centavos!==null&&dataValidaCheque(dataVencimento)){
+            if(chaves.has(assinatura)){duplicadas.add(i);duplicadas.add(chaves.get(assinatura));}
+            else chaves.set(assinatura,i);
+          }
+          if(semelhantes.has(identidade)){suspeitas.add(i);suspeitas.add(semelhantes.get(identidade));}
+          else semelhantes.set(identidade,i);
+        }
+      });
+      return {totalCentavos,cheques,completas:completas&&Number.isSafeInteger(totalCentavos),duplicadas,suspeitas};
+    }
+    function validarReciboChequesIa(payload,resposta){
+      if(!resposta||resposta.requisicaoId!==payload.requisicaoId||Number(resposta.favorecido)!==Number(favorecido)||!Array.isArray(resposta.cheques)||resposta.cheques.length!==payload.cheques.length)return false;
+      const codigos=new Set(),ids=new Set();let total=0;
+      for(let i=0;i<payload.cheques.length;i++){
+        const cheque=payload.cheques[i],r=resposta.cheques[i],l=r?.lancamento,p=r?.pagamento;
+        const codigo=Number(r?.codigo),id=Number(l?.id),centavos=Math.round(moedaExata(cheque.valor)*100);
+        if(!Number.isSafeInteger(codigo)||codigo<=0||codigos.has(codigo)||!Number.isSafeInteger(id)||id<=0||ids.has(id)||Number(l.favorecido)!==Number(favorecido)||Number(l.valor_credito)!==Number(cheque.valor))return false;
+        if(!p||Number(p.codigo)!==codigo||Number(p.cliente_id)!==Number(favorecido)||p.condicao!=='C'||p.numero_cheque!==cheque.numeroCheque||p.titular_cheque!==cheque.titularCheque||String(p.data_vencimento).slice(0,10)!==cheque.dataVencimento||Number(p.valor)!==Number(cheque.valor)||String(l.origem_id)!==String(codigo)||Number(l.valor_debito)!==0)return false;
+        codigos.add(codigo);ids.add(id);total+=centavos;
+      }
+      const saldoAntes=Math.round(Number(payload.saldoEsperado)*100);
+      return Number(resposta.valorTotal)===total/100&&Number(resposta.saldoAntes)===saldoAntes/100&&Number(resposta.saldoApos)===(saldoAntes-total)/100;
+    }
+    function atualizarControlesChequesIa(gravacaoBloqueada){
+      const bloqueada=gravacaoBloqueada||leituraChequesIa;
+      const {totalCentavos,completas,duplicadas,suspeitas}=validarLinhasChequesIa();
+      el.btnFecharChequesIa.disabled=bloqueada;
+      el.btnCancelarChequesIa.disabled=bloqueada;
+      el.arquivosChequesIa.disabled=bloqueada;
+      el.btnLerChequesIa.disabled=bloqueada||fotosChequesIa.length===0;
+      el.btnSalvarChequesIa.disabled=bloqueada||!modalChequesIaAberto()||!favorecido||dados?.escritaHabilitada!==true||fotosChequesIaAlteradas||!completas||duplicadas.size>0;
+      el.quantidadeChequesIa.textContent=`${linhasChequesIa.length} cheque(s)`;
+      el.totalChequesIa.textContent=`Total: ${moeda(totalCentavos/100)}`;
+      el.duplicidadesChequesIa.textContent=duplicadas.size?'Há cheques repetidos. Corrija ou remova os registros duplicados.':suspeitas.size?'Há cheques com o mesmo titular e número. Confira se são folhas diferentes.':!completas&&linhasChequesIa.length?'Preencha todos os campos com dados válidos para salvar.':'';
+      Array.from(el.linhasChequesIa.children).forEach((tr,i)=>tr.classList.toggle('duplicado',duplicadas.has(i)));
+      el.linhasChequesIa.querySelectorAll('input,button').forEach(c=>c.disabled=bloqueada);
+      el.fotosChequesIa.querySelectorAll('button').forEach(c=>c.disabled=bloqueada);
+    }
+    function removerFotoChequesIa(i){
+      if(leituraChequesIa||gravandoCredito)return;
+      if(linhasChequesIa.length&&!window.confirm('Ao remover a foto, será necessário fazer uma nova leitura, descartando a revisão atual. Continuar?'))return;
+      const [foto]=fotosChequesIa.splice(i,1);if(foto?.url)URL.revokeObjectURL(foto.url);
+      marcarFotosChequesIaAlteradas();renderFotosChequesIa();statusChequesIa(fotosChequesIa.length?'Fotos alteradas. Faça uma nova leitura.':'Nenhuma foto selecionada.');atualizarTravasCredito();
+    }
+    function marcarFotosChequesIaAlteradas(){
+      fotosChequesIaAlteradas=true;
+      linhasChequesIa=[];avisosLeituraChequesIa=[];
+      renderLinhasChequesIa();mostrarAvisosChequesIa();
+    }
+    function renderFotosChequesIa(){
+      el.fotosChequesIa.replaceChildren();
+      fotosChequesIa.forEach((foto,i)=>{
+        const card=document.createElement('div');card.className='ia-cheques-foto';
+        if(foto.url){const img=document.createElement('img');img.src=foto.url;img.alt=`Foto ${i+1} de cheque`;card.append(img);}
+        const legenda=document.createElement('span');legenda.textContent=foto.arquivo.name||`Foto ${i+1}`;legenda.title=legenda.textContent;
+        const botao=document.createElement('button');botao.type='button';botao.className='btn-secondary btn-small';botao.textContent='Remover foto';botao.setAttribute('aria-label',`Remover foto ${i+1}`);botao.addEventListener('click',()=>removerFotoChequesIa(i));
+        card.append(legenda,botao);el.fotosChequesIa.append(card);
+      });
+    }
+    function adicionarFotosChequesIa(arquivos){
+      if(!modalChequesIaAberto()||leituraChequesIa||gravandoCredito||requisicoes.obter())return;
+      const erros=[];let adicionadas=0,confirmouAlteracao=!linhasChequesIa.length;
+      for(const arquivo of arquivos){
+        if(!['image/jpeg','image/png','image/webp'].includes(arquivo.type)){erros.push('Use somente fotos JPG, PNG ou WEBP.');continue;}
+        if(!arquivo.size||arquivo.size>MAX_BYTES_CHEQUES_IA){erros.push('Cada foto deve ter até 8 MB e não pode estar vazia.');continue;}
+        if(fotosChequesIa.length>=MAX_FOTOS_CHEQUES_IA){erros.push('Limite de 6 fotos por leitura.');break;}
+        if(!confirmouAlteracao){
+          if(!window.confirm('Ao adicionar fotos, será necessário fazer uma nova leitura, descartando a revisão atual. Continuar?'))return;
+          confirmouAlteracao=true;
+        }
+        fotosChequesIa.push({arquivo,url:typeof URL.createObjectURL==='function'?URL.createObjectURL(arquivo):null});adicionadas++;
+      }
+      if(adicionadas){marcarFotosChequesIaAlteradas();renderFotosChequesIa();}
+      statusChequesIa([...new Set(erros)].join(' ')||`${fotosChequesIa.length} foto(s) pronta(s) para leitura.`,erros.length>0);
+      atualizarTravasCredito();
+    }
+    function mostrarAvisosChequesIa(){
+      el.avisosChequesIa.replaceChildren();el.avisosChequesIa.hidden=!avisosLeituraChequesIa.length;
+      if(!avisosLeituraChequesIa.length)return;
+      const titulo=document.createElement('strong');titulo.textContent='Atenção durante a leitura';
+      const ul=document.createElement('ul');avisosLeituraChequesIa.forEach(aviso=>{const li=document.createElement('li');li.textContent=aviso;ul.append(li);});
+      el.avisosChequesIa.append(titulo,ul);
+    }
+    function renderLinhasChequesIa(){
+      el.revisaoChequesIa.hidden=fotosChequesIaAlteradas;
+      el.linhasChequesIa.replaceChildren();
+      linhasChequesIa.forEach((linha,i)=>{
+        const tr=document.createElement('tr');
+        for(const [campo,label,tipoCampo,maxlength] of [['valor','Valor','text',15],['numeroCheque','Número','text',10],['titularCheque','Titular','text',100],['dataVencimento','Vencimento','date',null]]){
+          const td=document.createElement('td'),input=document.createElement('input');
+          input.type=tipoCampo;input.dataset.campo=campo;input.value=linha[campo];input.required=true;
+          if(maxlength)input.maxLength=maxlength;
+          if(campo==='valor'){input.inputMode='decimal';input.placeholder='0,00';}
+          input.setAttribute('aria-label',`${label} do cheque ${i+1}`);
+          input.addEventListener('input',()=>{linha[campo]=input.value;atualizarTravasCredito();});
+          td.append(input);tr.append(td);
+        }
+        const td=document.createElement('td'),b=document.createElement('button');b.type='button';b.className='btn-secondary btn-small';b.textContent='Remover';b.setAttribute('aria-label',`Remover cheque ${i+1}`);
+        b.addEventListener('click',()=>{if(gravandoCredito||leituraChequesIa)return;linhasChequesIa.splice(i,1);renderLinhasChequesIa();atualizarTravasCredito();});td.append(b);tr.append(td);
+        el.linhasChequesIa.append(tr);
+      });
+    }
+    function abrirChequesIa(){
+      if(el.btnChequesIa.disabled||tipo!=='C'||!favorecido||!dados||requisicoes.obter())return;
+      el.clienteChequesIa.textContent=`Cliente: ${dados.clienteNome||dados.cliente_nome||favorecido}`;
+      statusChequesIa('');el.modalChequesIa.classList.add('show');
+      atualizarTravasCredito();el.areaColarChequesIa.focus();
+    }
+    function fecharChequesIa(forcar=false){
+      if(!forcar&&(gravandoCredito||leituraChequesIa))return;
+      const estavaAberto=modalChequesIaAberto();
+      fotosChequesIa.forEach(f=>{if(f.url)URL.revokeObjectURL(f.url);});fotosChequesIa=[];
+      marcarFotosChequesIaAlteradas();renderFotosChequesIa();el.arquivosChequesIa.value='';statusChequesIa('');
+      el.modalChequesIa.classList.remove('show');
+      atualizarTravasCredito();if(estavaAberto&&!el.btnChequesIa.disabled)el.btnChequesIa.focus();
+    }
+    async function lerChequesIa(){
+      if(el.btnLerChequesIa.disabled||!modalChequesIaAberto()||requisicoes.obter())return;
+      if(linhasChequesIa.length&&!window.confirm('A nova leitura substituirá os campos da revisão atual. Continuar?'))return;
+      leituraChequesIa=true;atualizarTravasCredito();statusChequesIa('Lendo todas as fotos. Aguarde...');
+      try{
+        const imagens=new FormData();fotosChequesIa.forEach(({arquivo})=>imagens.append('images',arquivo));
+        const resposta=await request(`/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/cheques/ia`,{method:'POST',headers:{'X-Cheques-IA':'1'},body:imagens});
+        if(!resposta||!Array.isArray(resposta.cheques)||resposta.cheques.length>MAX_CHEQUES_IA)throw Error('Resposta da IA inválida. Tente novamente.');
+        const campos=['valor','numeroCheque','titularCheque','dataVencimento'];
+        if(resposta.cheques.some(linha=>!linha||campos.some(c=>linha[c]!==null&&typeof linha[c]!=='string')))throw Error('Resposta da IA inválida. Tente novamente.');
+        linhasChequesIa=resposta.cheques.map(linha=>Object.fromEntries(campos.map(c=>[c,linha[c]??''])));
+        avisosLeituraChequesIa=Array.isArray(resposta.avisos)?resposta.avisos.filter(a=>typeof a==='string'):[];
+        fotosChequesIaAlteradas=false;renderLinhasChequesIa();mostrarAvisosChequesIa();
+        statusChequesIa(linhasChequesIa.length?`${linhasChequesIa.length} cheque(s) identificado(s). Confira os dados.`:'Nenhum cheque identificado. Confira as fotos ou envie outras imagens.',!linhasChequesIa.length);
+      }catch(error){statusChequesIa(error.message||'Não foi possível ler as fotos.',true);}
+      finally{leituraChequesIa=false;atualizarTravasCredito();}
+    }
+    async function salvarChequesIa(evento){
+      evento.preventDefault();
+      try{
+        if(el.btnSalvarChequesIa.disabled||!modalChequesIaAberto()||leituraChequesIa||gravandoCredito||salvandoDivida||requisicoes.obter()||dados?.escritaHabilitada!==true)return;
+        const revisao=validarLinhasChequesIa();
+        if(!revisao.completas||revisao.duplicadas.size||fotosChequesIaAlteradas)return;
+        const saldo=Number(dados.resumo?.saldo);if(!Number.isFinite(saldo))throw Error('Saldo indisponível. Recarregue o extrato.');
+        const excedente=revisao.totalCentavos>Math.max(Math.round(saldo*100),0);
+        if(excedente&&!window.confirm('Valor total dos cheques superior à dívida do cliente. Confirmar crédito excedente?'))return;
+        const payload={saldoEsperado:saldo.toFixed(2),autorizarExcedente:excedente,cheques:revisao.cheques};
+        statusChequesIa('Salvando todos os cheques e atualizando o saldo...');
+        await enviarCredito(requisicoes.iniciar(payload,{favorecido,id:null,lote:true}));
+      }catch(e){statusChequesIa(e.message||'Falha ao registrar os cheques.',true);atualizarTravasCredito();}
+    }
+
     function setTipo(novoTipo) {
       if (tipo !== novoTipo) {
         el.observacao.value = '';
@@ -336,6 +611,8 @@
       el.dataPgto.required = tipo === 'V';
       el.dataVencimento.required = tipo === 'C';
       el.titularCheque.required=tipo==='C';
+      el.btnChequesIa.hidden=tipo!=='C';
+      atualizarTravasCredito();
     }
 
     async function enviarWhatsappExtrato() {
@@ -415,7 +692,7 @@
         return;
       }
 
-      if(lancamento.editavel===false||(lancamento.tipo==='PAGAMENTO_CLIENTE'&&(!lancamento.versao_operacao||dados.escritaHabilitada!==true))||requisicoes.obter()){msg('Lançamento histórico, bloqueado ou pendente de confirmação.','error');return;}
+      if(modalChequesIaAberto()||lancamento.editavel===false||(lancamento.tipo==='PAGAMENTO_CLIENTE'&&(!lancamento.versao_operacao||dados.escritaHabilitada!==true))||requisicoes.obter()){msg('Lançamento histórico, bloqueado ou pendente de confirmação.','error');return;}
       lancamentoEmEdicao = lancamento;
       const valor = Number(lancamento.valorDebito || lancamento.valor_debito || lancamento.valorCredito || lancamento.valor_credito || 0);
       el.tipoEdicao.textContent = `${tipoLabel(lancamento.tipo)}${lancamento.numero_pedido ? ` · Pedido ${lancamento.numero_pedido}` : ''}`;
@@ -502,15 +779,17 @@
         dados = await request(`/api/legado/clientes-creditos/${encodeURIComponent(favorecido)}/extrato`);
         render();
         msg('');
+        return true;
       } catch (error) {
         msg(error.message || 'Falha ao carregar extrato.', 'error');
+        return false;
       }
     }
 
     async function salvar(evento) {
       evento.preventDefault();
       try {
-        if(tipo==='D'||salvandoDivida||gravandoCredito||requisicoes.obter()||dados?.escritaHabilitada!==true)return;
+        if(modalChequesIaAberto()||tipo==='D'||salvandoDivida||gravandoCredito||requisicoes.obter()||dados?.escritaHabilitada!==true)return;
         const valor=moedaExata(el.valor.value),saldo=Number(dados.resumo.saldo);
         const excedente=valor>Math.max(saldo,0);
         if(excedente&&!window.confirm('Valor superior à dívida do cliente. Confirmar crédito excedente?'))return;
@@ -523,7 +802,7 @@
 
     async function salvarDivida(evento) {
       evento.preventDefault();
-      if (tipo !== 'D' || salvandoDivida || gravandoCredito || !favorecido || !dados) return;
+      if (modalChequesIaAberto() || tipo !== 'D' || salvandoDivida || gravandoCredito || !favorecido || !dados) return;
       try {
         if (requisicoes.obter()) {
           msg('Confira o lançamento pendente antes de registrar uma dívida.', 'error');
@@ -636,6 +915,29 @@
     });
     el.btnVista.addEventListener('click', () => setTipo('V'));
     el.btnCheque.addEventListener('click', () => setTipo('C'));
+    el.btnChequesIa.addEventListener('click',abrirChequesIa);
+    el.btnFecharChequesIa.addEventListener('click',()=>fecharChequesIa());
+    el.btnCancelarChequesIa.addEventListener('click',()=>fecharChequesIa());
+    el.arquivosChequesIa.addEventListener('change',()=>{adicionarFotosChequesIa(Array.from(el.arquivosChequesIa.files));el.arquivosChequesIa.value='';});
+    document.addEventListener('paste',evento=>{
+      if(!modalChequesIaAberto())return;
+      const clipboard=evento.clipboardData;
+      const imagens=Array.from(clipboard?.items||[]).filter(i=>i.kind==='file'&&i.type.startsWith('image/')).map(i=>i.getAsFile()).filter(Boolean);
+      if(!imagens.length)imagens.push(...Array.from(clipboard?.files||[]).filter(f=>f.type.startsWith('image/')));
+      if(imagens.length){evento.preventDefault();adicionarFotosChequesIa(imagens);}
+    });
+    el.btnLerChequesIa.addEventListener('click',lerChequesIa);
+    el.formChequesIa.addEventListener('submit',salvarChequesIa);
+    el.modalChequesIa.addEventListener('keydown',evento=>{
+      if(evento.key==='Escape'){evento.preventDefault();fecharChequesIa();}
+      if(evento.key==='Tab'){
+        const focos=Array.from(el.modalChequesIa.querySelectorAll('button,input,[tabindex="0"]')).filter(e=>!e.disabled&&!e.closest('[hidden]'));
+        if(!focos.length){evento.preventDefault();return;}
+        const primeiro=focos[0],ultimo=focos[focos.length-1];
+        if(evento.shiftKey&&document.activeElement===primeiro){evento.preventDefault();ultimo.focus();}
+        else if(!evento.shiftKey&&document.activeElement===ultimo){evento.preventDefault();primeiro.focus();}
+      }
+    });
     el.form.addEventListener('submit', salvar);
     document.getElementById('btnConferirCredito').addEventListener('click',async()=>{try{const r=requisicoes.obter();if(r)await enviarCredito(r);}catch(e){msg(e.message,'error');}});
     atualizarTravasCredito();

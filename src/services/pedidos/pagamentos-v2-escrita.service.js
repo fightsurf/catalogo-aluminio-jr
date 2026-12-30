@@ -42,9 +42,9 @@ async function prepararSequencia(){
     codigo integer, numero_pedido integer, recibo jsonb NOT NULL, criado_em timestamptz NOT NULL DEFAULT NOW()
   )`);
   const check=await c.query("SELECT pg_get_constraintdef(oid) AS definicao FROM pg_constraint WHERE conrelid='erp_operacional.pagamentos_v2_operacoes'::regclass AND conname='pagamentos_v2_operacoes_acao_check'");
-  if(check.rowCount!==1||!check.rows[0].definicao.includes('liquidar_cheque')||!check.rows[0].definicao.includes('estornar_encaminhamento')||!check.rows[0].definicao.includes('credito_cliente_incluir')||!check.rows[0].definicao.includes('credito_cliente_editar')){
+  if(check.rowCount!==1||!check.rows[0].definicao.includes('liquidar_cheque')||!check.rows[0].definicao.includes('estornar_encaminhamento')||!check.rows[0].definicao.includes('credito_cliente_incluir')||!check.rows[0].definicao.includes('credito_cliente_editar')||!check.rows[0].definicao.includes('credito_cliente_cheques_lote')){
    await c.query('ALTER TABLE '+OPERACOES+' DROP CONSTRAINT IF EXISTS pagamentos_v2_operacoes_acao_check');
-   await c.query("ALTER TABLE "+OPERACOES+" ADD CONSTRAINT pagamentos_v2_operacoes_acao_check CHECK(acao IN ('incluir','editar','excluir','distribuir','baixa_credito','estornar_encaminhamento','liquidar_cheque','credito_cliente_incluir','credito_cliente_editar'))");
+   await c.query("ALTER TABLE "+OPERACOES+" ADD CONSTRAINT pagamentos_v2_operacoes_acao_check CHECK(acao IN ('incluir','editar','excluir','distribuir','baixa_credito','estornar_encaminhamento','liquidar_cheque','credito_cliente_incluir','credito_cliente_editar','credito_cliente_cheques_lote'))");
   }
   await c.query("CREATE UNIQUE INDEX IF NOT EXISTS uq_cliente_credito_pagamento_origem ON public.cliente_credito_lancamentos(origem_id) WHERE tipo='PAGAMENTO_CLIENTE' AND origem_tipo='GEORGE_VENDAS_PGTO'");
   await prepararEncaminhamentos(c);
@@ -1323,6 +1323,79 @@ async function operarCreditoClienteNaTransacao(c,favorecido,lancamento,payload){
 async function operarCreditoCliente(favorecido,lancamento,p,opcoes={}){
  return (await transacao(c=>operarCreditoClienteNaTransacao(c,favorecido,lancamento,p),opcoes)).pagamento;
 }
+// Lote confirmado: mantém um recibo próprio e os recibos individuais usados
+// para editar, encaminhar e liquidar cada cheque no fluxo financeiro existente.
+const ACAO_LOTE_CHEQUES='credito_cliente_cheques_lote';
+const MAX_CHEQUES_LOTE=24;
+const chaveChequeLote=v=>String(v).trim().replace(/\s+/g,' ').toUpperCase().normalize('NFD').replace(/\p{M}/gu,'');
+const chaveNumeroChequeLote=v=>chaveChequeLote(v).replace(/^0+(?=\d+$)/,'');
+function normalizarLoteChequesCliente(favorecido,p){
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['requisicaoId','saldoEsperado','autorizarExcedente','cheques'].includes(k))||!uuid.test(p.requisicaoId||'')||!Array.isArray(p.cheques)||!p.cheques.length||p.cheques.length>MAX_CHEQUES_LOTE)throw erroDireto('Informe de 1 a '+MAX_CHEQUES_LOTE+' cheques e o identificador do lote.');
+ const id=p.requisicaoId.toLowerCase();
+ const d={favorecido:inteiroExato(favorecido,'cliente',{positivo:true}),saldoEsperado:centavosSaldo(p.saldoEsperado),autorizarExcedente:p.autorizarExcedente===true,cheques:[]};
+ const chaves=new Set();
+ let total=0;
+ for(const [i,cheque] of p.cheques.entries()){
+  if(!cheque||typeof cheque!=='object'||Array.isArray(cheque)||Object.keys(cheque).some(k=>!['valor','numeroCheque','titularCheque','dataVencimento','observacao'].includes(k))||typeof cheque.numeroCheque!=='string'||!cheque.numeroCheque.trim()||typeof cheque.titularCheque!=='string'||(cheque.observacao!=null&&typeof cheque.observacao!=='string'))throw erroDireto('Cheque '+(i+1)+': informe número, titular, valor e vencimento.');
+  let dados;
+  try{dados=normalizarCreditoCliente(d.favorecido,null,{...cheque,condicao:'C',requisicaoId:id,saldoEsperado:p.saldoEsperado,autorizarExcedente:d.autorizarExcedente}).d;}
+  catch(e){throw erroDireto('Cheque '+(i+1)+': '+e.message);}
+  const item={centavos:dados.centavos,numeroCheque:dados.numeroCheque,titularCheque:dados.titularCheque,dataVencimento:dados.dataVencimento,observacao:dados.observacao};
+  const chave=JSON.stringify([chaveNumeroChequeLote(item.numeroCheque),chaveChequeLote(item.titularCheque),item.dataVencimento,item.centavos]);
+  if(chaves.has(chave))throw erroDireto('Cheque '+(i+1)+' duplicado no lote. Revise antes de salvar.',409);
+  chaves.add(chave);total+=item.centavos;d.cheques.push(item);
+ }
+ if(!Number.isSafeInteger(total)||Math.abs(d.saldoEsperado-total)>99999999999999)throw erroDireto('Valor total ou saldo resultante fora do limite.');
+ const hash=crypto.createHash('sha256').update(JSON.stringify(['credito-cliente-cheques-lote-v1',d])).digest('hex');
+ return {d,id,hash,total};
+}
+function idChequeDoLote(id,i){
+ // Chaves estáveis, distintas da chave principal e compatíveis com UUID.
+ const b=crypto.createHash('sha256').update('credito-cliente-cheque-item-v1:'+id+':'+i).digest().subarray(0,16);
+ b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+ const h=b.toString('hex');
+ return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');
+}
+async function verificarDuplicadosChequesLote(c,cheques){
+ // Não identifica cheques apenas pelo número: titulares e contas podem
+ // ter numerações iguais. Bloqueia identificação coincidente nos 4 campos.
+ const itens=cheques.map((x,i)=>({pos:i+1,numero:chaveNumeroChequeLote(x.numeroCheque),titular:chaveChequeLote(x.titularCheque),vencimento:x.dataVencimento,valor:(x.centavos/100).toFixed(2)}));
+ const sqlChave=col=>`upper(btrim(regexp_replace(translate(coalesce(${col},''),'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç','AAAAAEEEEIIIIOOOOOUUUUCaaaaaeeeeiiiiooooouuuuc'),'[[:space:]]+',' ','g')))`;
+ const n=sqlChave('p.numero_cheque'),numeroSQL=`CASE WHEN ${n} ~ '^[0-9]+$' THEN COALESCE(NULLIF(ltrim(${n},'0'),''),'0') ELSE ${n} END`;
+ const r=await c.query(`SELECT q.pos,p.codigo FROM jsonb_to_recordset($1::jsonb) AS q(pos int,numero text,titular text,vencimento date,valor numeric)
+  JOIN erp_operacional.pagamentos_v2 p ON p.condicao='C' AND p.data_vencimento::date=q.vencimento AND p.valor=q.valor
+   AND ${numeroSQL}=q.numero AND ${sqlChave('p.titular_cheque')}=q.titular
+  ORDER BY q.pos,p.codigo LIMIT 1`,[JSON.stringify(itens)]);
+ if(r.rowCount)throw erroDireto('Cheque '+r.rows[0].pos+' já consta nos pagamentos (código '+r.rows[0].codigo+'). Revise o lote.',409);
+}
+async function operarChequesLoteNaTransacao(c,favorecido,payload){
+ const {d,id,hash,total}=normalizarLoteChequesCliente(favorecido,payload);
+ const anterior=await reciboMovimento(c,id,hash);
+ if(anterior)return anterior;
+ await bloquearDependenciasCheque(c);
+ const saldoAntes=await saldoCreditoCliente(c,d.favorecido);
+ if(saldoAntes!==d.saldoEsperado)throw erroDireto('Saldo do cliente mudou. Releia o extrato.',409);
+ if(total>Math.max(saldoAntes,0)&&!d.autorizarExcedente)throw erroDireto('Valor total supera a dívida atual. Confirme o excedente de crédito.',409);
+ await verificarDuplicadosChequesLote(c,d.cheques);
+ const cheques=[];
+ let saldoRestante=saldoAntes;
+ for(const [i,item] of d.cheques.entries()){
+  const requisicaoId=idChequeDoLote(id,i);
+  if(requisicaoId===id)throw Error('Identificadores do lote divergentes.');
+  const r=await operarCreditoClienteNaTransacao(c,d.favorecido,null,{condicao:'C',requisicaoId,saldoEsperado:(saldoRestante/100).toFixed(2),autorizarExcedente:d.autorizarExcedente,valor:(item.centavos/100).toFixed(2),numeroCheque:item.numeroCheque,titularCheque:item.titularCheque,dataVencimento:item.dataVencimento,observacao:item.observacao});
+  if(r.reutilizada)throw erroDireto('Identificador do cheque já utilizado em outra operação.',409,'REQUISICAO_CONFLITANTE');
+  saldoRestante-=item.centavos;
+  cheques.push({codigo:r.codigo,lancamento:r.lancamento,pagamento:r.pagamento});
+ }
+ const saldoApos=await saldoCreditoCliente(c,d.favorecido);
+ if(saldoApos!==saldoAntes-total||saldoApos!==saldoRestante||new Set(cheques.map(x=>x.codigo)).size!==cheques.length)throw Error('Saldo ou recibos do lote não conferiram.');
+ const recibo={acao:ACAO_LOTE_CHEQUES,codigo:null,numeroPedido:null,requisicaoId:id,favorecido:d.favorecido,valorTotal:total/100,saldoAntes:saldoAntes/100,saldoApos:saldoApos/100,cheques};
+ await guardarRecibo(c,id,hash,recibo);
+ return {...recibo,reutilizada:false};
+}
+async function operarChequesLote(favorecido,p,opcoes={}){
+ return (await transacao(c=>operarChequesLoteNaTransacao(c,favorecido,p),opcoes)).pagamento;
+}
 async function testarCreditoCliente(favorecido){
  const assert=require('node:assert/strict');
  const r=await transacao(async c=>{
@@ -1449,4 +1522,4 @@ async function testarCiclo(numeroPedido){
  assert.equal(Number(ausentes.rows[0].quantidade),0);
  return {...resultado.pagamento,codigoAposRollback:proximo.pagamento.codigo,reversao:true,sequenciaSemReuso:true};
 }
-module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque,encaminharCheques,testarEncaminhamentoCheque,estornarEncaminhamento,consultarEncaminhamentoHistoricoEstornavel,consultarItensEstornados,liquidarCheque,testarMovimentosCheque,listarPrestacoesEncaminhamento,listarFornecedoresPostgresCheque,operarCreditoCliente,testarCreditoCliente};
+module.exports={inserir,alterar,testarCiclo,prepararSequencia,operarDireto,testarFluxoDireto,baixarCredito,testarBaixaCredito,distribuirDireto,testarDistribuicao,testarPrestacao,estornarDistribuicao,buscarDistribuicoesPorCodigos,testarCheque,encaminharCheques,testarEncaminhamentoCheque,estornarEncaminhamento,consultarEncaminhamentoHistoricoEstornavel,consultarItensEstornados,liquidarCheque,testarMovimentosCheque,listarPrestacoesEncaminhamento,listarFornecedoresPostgresCheque,operarCreditoCliente,testarCreditoCliente,operarChequesLote};

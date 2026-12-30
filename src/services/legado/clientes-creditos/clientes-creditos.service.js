@@ -880,6 +880,13 @@ class ClientesCreditosService {
     return this._mapLancamento(result.rows[0]);
   }
 
+  async registrarChequesLote(favorecido, data = {}) {
+    await this._ensureSchema();
+    if(!escritaHabilitada())throw Object.assign(this._erro('Gravação de pagamentos desabilitada durante a migração.',409),{pagamentoNaoGravado:true});
+    const r=await require('../../pedidos/pagamentos-v2-escrita.service').operarChequesLote(favorecido,data);
+    return {...r,cheques:r.cheques.map(cheque=>({...cheque,lancamento:this._mapLancamento(cheque.lancamento)}))};
+  }
+
   async registrarPagamentoCliente(favorecido, data = {}) {
     await this._ensureSchema();
     if(!escritaHabilitada())throw this._erro('Gravação de pagamentos desabilitada durante a migração.',409);
