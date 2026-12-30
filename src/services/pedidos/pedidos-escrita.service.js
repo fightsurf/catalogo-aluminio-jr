@@ -286,7 +286,7 @@ const DEPENDENCIAS=[
 function validarCampos(obj,campos){
  if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!campos.includes(k)))throw new Error('Campos não suportados nesta etapa.');
 }
-async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false,permitirDependencias=false,trocarClienteExpedido=false}={}){
+async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHistorico=false,testeHistorico=false,permitirDependencias=false,trocarClienteExpedido=false,editarExpedido=false}={}){
  if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw new Error('Identificador técnico inválido.');
  await c.query('SELECT pg_advisory_xact_lock(78219406)');
  let r=await c.query('SELECT *,dtmodificacao::text AS versao FROM '+H+' WHERE saida_compat=$1 FOR UPDATE',[id]);
@@ -305,10 +305,12 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHi
  if(mapa){
   if(hist.rowCount!==1||h.tipopadrao!==1||String(h.numero??'').trim()!==String(mapa.numero_original).trim())throw new Error('Identidade histórica ambígua ou divergente.');
  }else if(hist.rowCount)throw new Error('Pedido histórico: mutação não integrada.');
- // Só a troca de cliente pode ignorar a data de expedição, sem alterar o histórico.
+ // A edição de um pedido expedido preserva seus movimentos anteriores e
+ // não reaproveita essa exceção para cancelamento, partição ou cópia.
  const expedido=Boolean(String(h.campo01??'').trim());
- const excecaoExpedicao=trocarClienteExpedido&&expedido;
- if(h.situacao!=='N'||h.datacancelamento!=null||h.dataentregue!=null||h.dataentrega!=null||(expedido&&!excecaoExpedicao)||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)throw new Error('Pedido cancelado, entregue ou com movimentação.');
+ const edicaoExpedida=editarExpedido&&expedido;
+ const excecaoExpedicao=(trocarClienteExpedido||editarExpedido)&&expedido;
+ if(h.situacao!=='N'||h.datacancelamento!=null||(!edicaoExpedida&&(h.dataentregue!=null||h.dataentrega!=null||(expedido&&!excecaoExpedicao)||String(h.nf_cupom??'').trim()||String(h.numremessa??'').trim()||Number(h.totalpgtos??0)!==0)))throw new Error('Pedido cancelado, entregue ou com movimentação.');
  if(typeof versao!=='string'||!h.versao||h.versao!==versao)throw new Error('Versão desatualizada; releia o pedido.');
  const itens=(await c.query('SELECT * FROM '+I+' WHERE numero_pedido=$1 ORDER BY sequencia FOR UPDATE',[n])).rows;
  if(mapa){
@@ -320,11 +322,11 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHi
    i.id_edicao=original?.saidaitem_origem??i.saidaitem_compat;
   }
  }else for(const i of itens)i.id_edicao=i.saidaitem_compat;
- if(!itens.length||new Set(itens.map(i=>i.id_edicao)).size!==itens.length||itens.some(i=>i.situacao!=='N'||!i.id_edicao||['qtdfaturada','qtddevolvido','qtdacertado','qtdmontagem','producao','funcproducao'].some(k=>Number(i[k]??0)!==0)))throw new Error('Itens com movimentação ou sem identificação.');
+ if(!itens.length||new Set(itens.map(i=>i.id_edicao)).size!==itens.length||itens.some(i=>i.situacao!=='N'||!i.id_edicao||(!edicaoExpedida&&['qtdfaturada','qtddevolvido','qtdacertado','qtdmontagem','producao','funcproducao'].some(k=>Number(i[k]??0)!==0))))throw new Error('Itens com movimentação ou sem identificação.');
  await c.query('SELECT pg_advisory_xact_lock(78219403)');
  await c.query('LOCK TABLE erp_operacional.carradas_pedidos_v2,'+DEPENDENCIAS.map(x=>x[0]).join(',')+' IN SHARE ROW EXCLUSIVE MODE');
  const links=(await c.query('SELECT * FROM erp_operacional.carradas_pedidos_v2 WHERE numero_pedido=$1 FOR UPDATE',[n])).rows;
- if(links.length>1||links.some(l=>l.classificacao!=='direto'||l.entrega!=null||String(l.obs_entrega??'').trim()||String(l.observacao??'').trim()))throw new Error('Vínculo de carrada em revisão ou com informação de entrega.');
+ if(links.length>1||links.some(l=>l.classificacao!=='direto'||(!edicaoExpedida&&(l.entrega!=null||String(l.obs_entrega??'').trim()||String(l.observacao??'').trim()))))throw new Error('Vínculo de carrada em revisão ou com informação de entrega.');
  if(links.length){
   const origem=await c.query('SELECT "SAIDA" AS saida,"EMPRESA" AS empresa,"PDV" AS pdv,"NUMERO" AS numero FROM fbw_9d6c6c740c584d28."GEORGE_CARRADA_PEDIDOS" WHERE "CODIGO"=$1',[links[0].codigo]);
   if(origem.rowCount){
@@ -332,8 +334,9 @@ async function carregarMutavel(c,id,versao,{editarValorEmbutido=false,permitirHi
    if(!mapa||origem.rowCount!==1||o.saida!==id||o.empresa!==mapa.empresa_origem||o.pdv!==mapa.pdv_origem||Buffer.from(o.numero??[]).toString('latin1').trim()!==String(mapa.numero_original).trim())throw new Error('Vínculo histórico divergente.');
   }
  }
- const dependencias=await c.query('SELECT EXISTS('+DEPENDENCIAS.filter(([t])=>(!editarValorEmbutido||t!=='erp_operacional.pedido_valor_embutido_v2')&&
-  !(excecaoExpedicao&&['public.carradas_pedidos_fases','public.carradas_pedidos_fases_notificacoes'].includes(t))).map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
+ const dependencias=await c.query('SELECT EXISTS(SELECT 1 WHERE $1::integer IS NULL UNION ALL '+DEPENDENCIAS.filter(([t])=>(!editarValorEmbutido||t!=='erp_operacional.pedido_valor_embutido_v2')&&
+  !(excecaoExpedicao&&['public.carradas_pedidos_fases','public.carradas_pedidos_fases_notificacoes'].includes(t))&&
+   (!edicaoExpedida||['erp_operacional.pedido_valor_embutido_v2','public.pedido_valor_embutido_operacoes'].includes(t))).map(([t,f])=>'SELECT 1 FROM '+t+' WHERE '+f).join(' UNION ALL ')+') AS bloqueado',[n,id,String(h.numero).trim(),String(n)]);
  if(dependencias.rows[0].bloqueado&&!permitirDependencias)throw new Error('Pedido com dependências financeiras, fiscais, comerciais ou de expedição.');
  return {h,itens,link:links[0]??null,mapa};
 }
@@ -358,7 +361,7 @@ async function normalizarLinha(c,i){
 async function editarNaTransacao(c,id,payload,{testeHistorico=false}={}){
  validarCampos(payload,['versao','obs','volumes','itens','data','vendedor','carrada_codigo','valorEmbutido']);
  const editarValorEmbutido=Object.hasOwn(payload,'valorEmbutido');
- const {h,itens,link,mapa}=await carregarMutavel(c,id,payload.versao,{editarValorEmbutido,permitirHistorico:true,testeHistorico});
+ const {h,itens,link,mapa}=await carregarMutavel(c,id,payload.versao,{editarValorEmbutido,permitirHistorico:true,testeHistorico,editarExpedido:true});
  const valorService=require('../legado/pedido/valor-embutido.service');
  const anteriorValor=editarValorEmbutido?(await c.query('SELECT valor_embutido FROM erp_operacional.pedido_valor_embutido_v2 WHERE numero_pedido=$1 FOR UPDATE',[h.numero_pedido])).rows[0]?.valor_embutido:null;
  if(anteriorValor!=null)valorService.normalizarValorEmbutido(anteriorValor,itens);
@@ -747,6 +750,16 @@ async function testarCicloOperacional(payload){
   const aposVolumes=await c.query('SELECT campo01 FROM '+H+' WHERE saida_compat=$1',[d.idMestre]);
   assert.equal(aposVolumes.rows[0].campo01,exp.dataExpedicao);
   const leitor=require('./pedidos-v2-leitura.service');
+  const antesEdicao=await leitor.consultarDetalheNativoNaTransacao(c,d.idMestre);
+  const linhaExpedida=antesEdicao.itens[0];
+  const edicaoExpedida=await mutacaoDetalheNaTransacao(c,d.idMestre,'editar',{
+   versao:antesEdicao.versao,obs:'EDIÇÃO REVERSÍVEL APÓS EXPEDIÇÃO',itens:[{saidaItem:linhaExpedida.saidaItem,item:linhaExpedida.item,descricao:linhaExpedida.descricao,quantidade:linhaExpedida.quantidade+1,preco:linhaExpedida.preco+1}]
+  });
+  assert.equal(edicaoExpedida.detalhe.dataExpedicao,exp.dataExpedicao);
+  assert.equal(edicaoExpedida.detalhe.itens[0].quantidade,linhaExpedida.quantidade+1);
+  assert.equal(edicaoExpedida.detalhe.itens[0].preco,linhaExpedida.preco+1);
+  assert.equal(edicaoExpedida.detalhe.carradaAtual.codigo,antesEdicao.carradaAtual.codigo);
+  await assert.rejects(()=>editarNaTransacao(c,d.idMestre,{versao:antesEdicao.versao,obs:'VERSÃO ANTIGA'}),/Versão desatualizada/);
   const origem=await leitor.consultarOrigemCopiaNaTransacao(c,d.idMestre);
   assert.ok(origem?.versaoCopia);
   const pedidoCopia={versao:origem.versaoCopia,carrada_codigo:payload.carrada_codigo,data:payload.data,requisicaoId:require('node:crypto').randomUUID()};
