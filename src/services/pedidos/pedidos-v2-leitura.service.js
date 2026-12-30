@@ -90,7 +90,7 @@ async function montarDetalhe(c,id,n,mapa,{permitirCancelado=false}={}){
  const dados=await consultarNaTransacao(c,n);
  if(!dados)return null;
  const h=dados.pedido;
- if(mapa&&(h.saida_compat!=null||h.tipopadrao!==1||!(h.situacao==='N'&&h.datacancelamento==null||permitirCancelado&&h.situacao==='C'&&h.datacancelamento!=null)||h.dataentregue!=null||!h.versao||String(h.numero??'').trim()!==String(mapa.numero_original).trim()))return null;
+ if(mapa&&(h.saida_compat!=null||h.tipopadrao!==1||!(h.situacao==='N'&&h.datacancelamento==null||permitirCancelado&&h.situacao==='C'&&h.datacancelamento!=null)||(h.dataentregue!=null&&!String(h.campo01??'').trim())||!h.versao||String(h.numero??'').trim()!==String(mapa.numero_original).trim()))return null;
  const cliente=await c.query('SELECT id,nome,cidade,uf,telefone_principal FROM public.clientes WHERE id=$1',[h.favorecido]);
  const vendedor=await c.query('SELECT id,nome FROM public.vendedores WHERE id=$1',[h.vendedor]);
  if(cliente.rowCount!==1||vendedor.rowCount!==1){if(mapa)return null;throw new Error('Cadastro do pedido nativo não identificado.');}
