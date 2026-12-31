@@ -122,7 +122,88 @@
     }
 
     .tabela-wrap {
-      overflow-x: auto;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .tabela-wrap > table {
+      table-layout: fixed;
+      min-width: 0;
+    }
+
+    .tabela-wrap th,
+    .tabela-wrap td {
+      padding: 8px 5px;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    .tabela-wrap th:nth-child(1) { width: 4%; }
+    .tabela-wrap th:nth-child(2) { width: 10%; }
+    .tabela-wrap th:nth-child(3) { width: 9%; }
+    .tabela-wrap th:nth-child(4) { width: 10%; }
+    .tabela-wrap th:nth-child(5) { width: 9%; }
+    .tabela-wrap th:nth-child(6) { width: 11%; }
+    .tabela-wrap th:nth-child(7) { width: 11%; }
+    .tabela-wrap th:nth-child(8) { width: 11%; }
+    .tabela-wrap th:nth-child(9) { width: 10%; }
+    .tabela-wrap th:nth-child(10) { width: 15%; }
+
+    .tabela-wrap .cabecalho-ordenavel { padding: 0; }
+    .tabela-wrap .btn-ordenar-coluna {
+      padding: 8px 5px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .tabela-wrap .sort-indicador { min-width: 0; margin-left: 2px; }
+    .tabela-wrap .col-selecao,
+    .tabela-wrap .celula-selecao { padding: 4px 2px; }
+    .tabela-wrap .total-cell,
+    .tabela-wrap .saldo-cell,
+    .tabela-wrap .linha-total-geral td:last-child { white-space: normal; }
+    .tabela-wrap .pedido-cancelado-info { margin: 3px 0 0; padding: 2px 3px; max-width: 100%; }
+    .tabela-wrap .acoes-linha { min-width: 0; gap: 4px; }
+    .tabela-wrap .btn-linha {
+      padding: 5px 6px;
+      font-size: 11px;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    /* Em telas estreitas, cada pedido ocupa duas colunas de leitura,
+       preservando todos os campos e os controles de ordenação. */
+    @media (max-width: 760px) {
+      .tabela-wrap > table,
+      .tabela-wrap thead,
+      .tabela-wrap tbody,
+      .tabela-wrap tfoot { display: block; }
+      .tabela-wrap thead tr,
+      .tabela-wrap tbody tr[data-index],
+      .tabela-wrap tfoot tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .tabela-wrap thead th:nth-child(n) { width: auto; }
+      .tabela-wrap tbody tr[data-index] { border-bottom: 1px solid #cbd5e1; padding: 6px 0; }
+      .tabela-wrap tbody tr[data-index] > td { min-width: 0; border: 0; }
+      .tabela-wrap tbody tr[data-index] > td:nth-child(1) { text-align: left; }
+      .tabela-wrap tbody tr[data-index] > td:nth-child(10) { grid-column: 1 / -1; }
+      .tabela-wrap tbody tr[data-index] > td:nth-child(n+2):nth-child(-n+9)::before {
+        content: attr(data-label);
+        display: block;
+        color: #6b7280;
+        font-size: 11px;
+        font-weight: normal;
+        margin-bottom: 2px;
+      }
+      .tabela-wrap tfoot td[colspan] { grid-column: 1 / -1; }
+      .tabela-wrap tfoot td:empty { display: none; }
+      .tabela-wrap tfoot td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 11px;
+        margin-bottom: 2px;
+      }
     }
 
     table {
@@ -919,7 +1000,7 @@
         url.searchParams.set('empresa', filtros.empresa);
         url.searchParams.set('saida', filtros.saida);
         url.searchParams.set('pdv', filtros.pdv);
-        window.location.href = url.toString();
+        window.open(url.toString(), '_blank', 'noopener,noreferrer');
       } catch (error) {
         mostrarStatus('erro', error.message);
       }
@@ -1271,9 +1352,9 @@
         <tr class="linha-total-geral">
           <td></td>
           <td colspan="4">Total geral</td>
-          <td>${formatarMoeda(totais.totalPedidos)}</td>
-          <td>${formatarMoeda(totais.totalPago)}</td>
-          <td>${formatarMoeda(totais.saldoRestante)}</td>
+          <td data-label="Total do pedido">${formatarMoeda(totais.totalPedidos)}</td>
+          <td data-label="Valor pago">${formatarMoeda(totais.totalPago)}</td>
+          <td data-label="Restante a pagar">${formatarMoeda(totais.saldoRestante)}</td>
           <td colspan="2"></td>
         </tr>
       `;
@@ -1309,19 +1390,19 @@
               ${!pedidoCancelado(pedido) && chavesSelecionadas.has(obterChavePedido(pedido)) ? 'checked' : ''}
             />
           </td>
-          <td>
+          <td data-label="Número">
             <a href="#" class="pedido-link" data-index="${index}">
               ${escapeHtml(obterNumeroPedido(pedido))}
             </a>
             ${pedidoCancelado(pedido) ? '<span class="pedido-cancelado-info">CANCELADO</span>' : ''}
           </td>
-          <td>${escapeHtml(formatarData(pedido.data))}</td>
-          <td>${escapeHtml(formatarData(pedido.dataExpedicao))}</td>
-          <td>${escapeHtml(formatarCarrada(pedido))}</td>
-          <td class="total-cell">${escapeHtml(formatarMoeda(pedido.total))}</td>
-          <td class="total-cell">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'totalPago')))}</td>
-          <td class="saldo-cell ${classeSaldo(pedido)}">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'saldoRestante')))}</td>
-          <td>${escapeHtml(pedido.VendedorNome || '')}</td>
+          <td data-label="Data">${escapeHtml(formatarData(pedido.data))}</td>
+          <td data-label="Data de expedição">${escapeHtml(formatarData(pedido.dataExpedicao))}</td>
+          <td data-label="Carrada">${escapeHtml(formatarCarrada(pedido))}</td>
+          <td data-label="Total do pedido" class="total-cell">${escapeHtml(formatarMoeda(pedido.total))}</td>
+          <td data-label="Valor pago" class="total-cell">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'totalPago')))}</td>
+          <td data-label="Restante a pagar" class="saldo-cell ${classeSaldo(pedido)}">${escapeHtml(formatarMoeda(valorFinanceiroPedido(pedido, 'saldoRestante')))}</td>
+          <td data-label="Vendedor">${escapeHtml(pedido.VendedorNome || '')}</td>
           <td>
             <div class="acoes-linha">
               <button type="button" class="btn-linha" data-acao="pagamentos" data-index="${index}">Pagamentos</button>
