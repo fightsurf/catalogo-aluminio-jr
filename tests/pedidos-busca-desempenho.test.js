@@ -172,6 +172,40 @@ test('cabeçalhos V2 limitam os cadastros sem alterar mapeamento de identidades'
   `);
   assert.deepEqual(Array.from(await service.consultarPorNumeroExato('0020215'),r=>r.saida).sort(),[210,221]);
 
+  // A venda 500 tem um pagamento por saída (900) e outro via venda (901).
+  // Simula o resíduo decimal da importação sem alterar o valor pago.
+  await f.pg.exec(`
+    CREATE TABLE erp_operacional.pagamentos_v2 (
+      codigo int PRIMARY KEY, numero_pedido int, cliente_id int, classificacao text,
+      valor numeric, condicao text, data_vencimento date, pago text, data_pgto date,
+      titular_cheque text, observacao text, numero_cheque text
+    );
+    CREATE TABLE erp_operacional.auditoria_vinculos_financeiros_v2 (codigo int PRIMARY KEY, revisao_cliente text);
+    INSERT INTO erp_operacional.pedidos_v2(numero_pedido,numero,saida_compat,tipopadrao,situacao,favorecido,vendedor,total,data)
+      VALUES (30,'0010',10,1,'N',101,201,100,'${f.today}');
+    INSERT INTO erp_operacional.pagamentos_v2(codigo,numero_pedido,cliente_id,classificacao,valor)
+      VALUES (900,30,101,'direto',40), (901,30,101,'via_venda',60);
+    UPDATE "${f.SCHEMA}"."GEORGE_VENDAS" SET "TOTAL"=100.000195 WHERE "CODIGO"=500;
+  `);
+  const financeiro = f.loadService('pagamentos');
+  async function conferirSaldo(esperado) {
+    const lista = await financeiro.listarPedidosPorCliente(101);
+    const pedido = lista.find(p => p.saida === 10);
+    assert.equal(pedido.saldoRestante, esperado);
+    assert.equal(Object.hasOwn(pedido, 'chavePedidoV2'), false);
+  }
+  await conferirSaldo(60);
+  await f.pg.exec("INSERT INTO erp_operacional.auditoria_vinculos_financeiros_v2 VALUES (901,'cliente_coincidente')");
+  await conferirSaldo(0);
+  await f.pg.exec('UPDATE erp_operacional.pagamentos_v2 SET cliente_id=102 WHERE codigo=901');
+  await conferirSaldo(60);
+  await f.pg.exec('UPDATE erp_operacional.pagamentos_v2 SET cliente_id=101,numero_pedido=11 WHERE codigo=901');
+  await conferirSaldo(60);
+  await f.pg.exec(`
+    UPDATE erp_operacional.pagamentos_v2 SET numero_pedido=30 WHERE codigo=901;
+    UPDATE "${f.SCHEMA}"."GEORGE_VENDAS" SET "TOTAL"=100.01 WHERE "CODIGO"=500;
+  `);
+  await conferirSaldo(60);
 });
 
 test('serviço da tela evita a segunda busca de cabeçalho e preserva fallback', async () => {

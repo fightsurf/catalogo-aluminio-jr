@@ -207,7 +207,13 @@ function tableProjection(name, schema, edits = {}) {
   // Projeção v2 opcional, preservando IDs históricos até migração das referências externas.
   if (edits.v2 && name === 'GEORGE_VENDAS_PGTO') {
     // COD_VENDA é mantido somente para consumidores históricos durante a transição.
-    const chavePedido = edits.carradasV2 === 'indicadores' ? 'v.numero_pedido,' : '';
+    let chavePedido = edits.carradasV2 === 'indicadores' ? 'v.numero_pedido,' : '';
+    if (edits.vendaAuditada) {
+      chavePedido += `CASE WHEN v.classificacao = 'via_venda' AND EXISTS (
+        SELECT 1 FROM erp_operacional.auditoria_vinculos_financeiros_v2 a
+        WHERE a.codigo = v.codigo AND a.revisao_cliente = 'cliente_coincidente'
+      ) THEN v.cliente_id END AS cliente_venda_confirmado,`;
+    }
     let historicoCheque = '';
     if (edits.estoqueCheques) {
       const historico = require('../../pedidos/cheques-historicos.sql');
@@ -375,7 +381,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, porFavorecidoPedido = false, chavePedidoV2 = false, leituraCompacta = false, estoqueCheques = false } = {}) {
+  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, porFavorecidoPedido = false, chavePedidoV2 = false, leituraCompacta = false, estoqueCheques = false, vendaAuditada = false } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
@@ -406,6 +412,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         edits.porNumeroExato = porNumeroExato;
         edits.porFavorecidoPedido = porFavorecidoPedido;
         edits.chavePedidoV2 = chavePedidoV2;
+        edits.vendaAuditada = vendaAuditada;
         edits.estoqueCheques = estoqueCheques;
       }
       if(inspected.tables.includes('FUNCIONARIOS') || inspected.tables.includes('GEORGE_FUNC_SAL_REG')) {

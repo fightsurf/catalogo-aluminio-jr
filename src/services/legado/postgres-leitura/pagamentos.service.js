@@ -276,9 +276,11 @@ async function listarPagamentosRealizados(filtros = {}) {
 
 async function listarPedidosPorCliente(favorecido) {
   const favorecidoId = normalizarInteiroPositivo(favorecido, 'favorecido');
+  const v2 = database.projecaoV2Ativa?.() === true;
 
   const sql = `
     SELECT
+      ${v2 ? 'S.CHAVE_PEDIDO_V2,' : ''}
       S.EMPRESA,
       S.SAIDA,
       S.PDV,
@@ -305,10 +307,11 @@ async function listarPedidosPorCliente(favorecido) {
   `;
 
   const rows = await database.query(sql, [favorecidoId, EMPRESA_PADRAO, PDV_PADRAO], {
-    porFavorecidoPedido: true, leituraCompacta: true
+    porFavorecidoPedido: true, chavePedidoV2: v2, leituraCompacta: true
   });
-  const pedidos = rows.map(mapPedido);
-  return enriquecerPedidosComResumo(pedidos);
+  const pedidos = rows.map(row => ({ ...mapPedido(row), chavePedidoV2: row.chave_pedido_v2 }));
+  const resumidos = await enriquecerPedidosComResumo(pedidos, database, { conferirVenda: v2 });
+  return resumidos.map(({ chavePedidoV2, ...pedido }) => pedido);
 }
 
 async function listarPedidosPorData(data) {
@@ -449,11 +452,14 @@ async function buscarCabecalhosPagamento({ numero, empresa = EMPRESA_PADRAO, sai
 // Consulta o conjunto de pagamentos uma vez para toda a lista. Os dois ramos
 // são disjuntos: chaves completas usam a referência direta; uma chave parcial
 // usa o pareamento histórico. Isso permite hash joins sem índices de negócio.
-async function listarPagamentosEmLote(pedidos, tx = database) {
+async function listarPagamentosEmLote(pedidos, tx = database, { conferirVenda = false } = {}) {
   if (!pedidos.length) return [];
   // Quando a carrada já identificou a chave operacional, o índice localiza os
   // pagamentos diretos. A validação da origem e o ramo histórico permanecem.
   const porChaveV2 = tx.projecaoV2Ativa?.() && pedidos.every(p => Number.isInteger(p.chavePedidoV2));
+  // Alguns totais importados têm resíduos de ponto flutuante. Só aceite
+  // equivalência em centavos com vínculo auditado para este pedido e cliente.
+  const vendaAuditada = porChaveV2 && conferirVenda;
   // Sem chave V2, o plano precisa comparar empresa, saída e PDV juntos.
   // Materialize somente as referências, sem excluir pagamentos históricos.
   const agruparOrigens = !porChaveV2 && pedidos.length > 1;
@@ -490,9 +496,12 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
         ON gv.NUMERO = r.NUMERO AND gv.DATA = r.DATA
        AND COALESCE(gv.FAVORECIDO, -9) = r.FAVORECIDO
        AND COALESCE(gv.VENDEDOR, -9) = r.VENDEDOR
-       AND ABS(COALESCE(gv.TOTAL, 0) - r.TOTAL) < ?
       JOIN GEORGE_VENDAS_PGTO gvp ON gvp.COD_VENDA = gv.CODIGO
-      WHERE gvp.EMPRESA IS NULL OR gvp.SAIDA IS NULL OR gvp.PDV IS NULL
+      WHERE (gvp.EMPRESA IS NULL OR gvp.SAIDA IS NULL OR gvp.PDV IS NULL)
+        AND (ABS(COALESCE(gv.TOTAL, 0) - r.TOTAL) < ?
+          ${vendaAuditada ? `OR (gvp.NUMERO_PEDIDO = r.CHAVE_V2
+            AND gvp.CLIENTE_VENDA_CONFIRMADO = r.FAVORECIDO
+            AND ROUND(gv.TOTAL::numeric, 2) = ROUND(r.TOTAL, 2))` : ''})
     )
     SELECT r.INDICE AS PEDIDO_INDICE,
       GVP.CODIGO, GVP.COD_VENDA, GVP.EMPRESA, GVP.SAIDA, GVP.PDV,
@@ -506,6 +515,7 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
   `;
   const rows = await tx.query(sql, [JSON.stringify(referencias), EPSILON_TOTAL], {
     carradasV2: porChaveV2 ? 'indicadores' : null,
+    vendaAuditada,
     leituraCompacta: porChaveV2 || agruparOrigens
   });
   const porPedido = pedidos.map(() => []);
@@ -538,9 +548,9 @@ function montarResumo(pedido, pagamentos) {
   };
 }
 
-async function enriquecerPedidosComResumo(pedidos, tx = database) {
+async function enriquecerPedidosComResumo(pedidos, tx = database, opcoes) {
   if (!Array.isArray(pedidos) || !pedidos.length) return [];
-  const pagamentos = await listarPagamentosEmLote(pedidos, tx);
+  const pagamentos = await listarPagamentosEmLote(pedidos, tx, opcoes);
   return pedidos.map((pedido, indice) => ({
     ...pedido,
     ...montarResumo(pedido, pagamentos[indice])
