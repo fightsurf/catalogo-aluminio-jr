@@ -77,6 +77,8 @@ async function listarPedidosPorCliente(favorecido, { incluirCancelados = false }
   const filtroSituacao = incluirCancelados
     ? "And s.situacao In ('N', 'C')"
     : "And s.situacao = 'N'";
+  // Resolva a chave completa uma vez. Juntar só por empresa e PDV antes
+  // de resolver a saída multiplicava quase todos os pagamentos por pedido.
   const sql = `
     WITH pedidos_cliente AS MATERIALIZED (
       SELECT s.EMPRESA, s.SAIDA, s.PDV, s.NUMERO, s.SITUACAO,
@@ -86,12 +88,15 @@ async function listarPedidosPorCliente(favorecido, { incluirCancelados = false }
     ), pedidos_consulta AS MATERIALIZED (
       SELECT s.* FROM pedidos_cliente s
       WHERE s.TIPOPADRAO = 1 ${filtroSituacao}
+    ), origens_pagamentos AS MATERIALIZED (
+      SELECT CODIGO, EMPRESA, SAIDA, PDV FROM GEORGE_VENDAS_PGTO
     ), pagamentos_diretos AS (
       SELECT s.EMPRESA, s.SAIDA, s.PDV,
         ${v2 ? "CASE WHEN COALESCE(to_jsonb(gvp)->>'classificacao_v2', '') NOT IN ('direto','via_venda') THEN NULL ELSE gvp.VALOR END" : 'gvp.VALOR'} AS VALOR
       FROM pedidos_consulta s
-      JOIN GEORGE_VENDAS_PGTO gvp
-        ON gvp.EMPRESA = s.EMPRESA AND gvp.SAIDA = s.SAIDA AND gvp.PDV = s.PDV
+      JOIN origens_pagamentos op
+        ON op.EMPRESA = s.EMPRESA AND op.SAIDA = s.SAIDA AND op.PDV = s.PDV
+      JOIN GEORGE_VENDAS_PGTO gvp ON gvp.CODIGO = op.CODIGO
     ), candidatos_historicos AS (
       SELECT s.EMPRESA, s.SAIDA, s.PDV, gv.CODIGO,
         COUNT(*) OVER (PARTITION BY gv.CODIGO) AS QUANTIDADE_CANDIDATOS
@@ -155,7 +160,9 @@ async function listarPedidosPorCliente(favorecido, { incluirCancelados = false }
     Order By gc.Data Desc NULLS LAST, s.Data Desc NULLS LAST, s.Saida Desc NULLS LAST
   `;
 
-  const rows = await database.query(sql, [favorecido]);
+  const rows = await database.query(sql, [favorecido], {
+    porFavorecidoPedido: true, leituraCompacta: true
+  });
   const pedidos = Array.isArray(rows) ? rows.map(normalizarPedido) : [];
   if (!v2) return pedidos;
   const conferidos = await require('./pedidos-cliente-financeiro-v2.service').conferir(pedidos);

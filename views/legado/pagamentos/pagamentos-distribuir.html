@@ -394,8 +394,8 @@
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
       });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || data.success===false) {
-        const erro=new Error(data.error || data.message || data.erro || 'Falha na operação.');
+      if (!resp.ok || data.success === false || data.sucesso === false) {
+        const erro=new Error(data.error || data.message || data.erro || data.mensagem || 'Falha na operação.');
         erro.pagamentoNaoGravado=data.pagamentoNaoGravado===true;erro.codigoErro=data.codigoErro;throw erro;
       }
       return data;
@@ -532,14 +532,21 @@
       } catch (e) { status(e.message, 'error'); }
     }
 
+    let consultaCliente = 0;
     async function selecionarCliente(cliente) {
       const favorecido = Number(cliente?.favorecido);
-      if (!Number.isInteger(favorecido) || favorecido <= 0) return status('Cliente inválido.', 'error');
+      if (!Number.isSafeInteger(favorecido) || favorecido <= 0) return status('Cliente inválido.', 'error');
 
+      const consulta = ++consultaCliente;
       mostrarEnvios(null);
-      estado.cliente = { ...cliente, favorecido };
+      estado.cliente = null;
+      estado.pedidos = [];
       estado.selecionados.clear();
       estado.ordem = [];
+      el('clienteSelecionado').className = 'cliente-box';
+      el('painelPedidos').style.display = 'none';
+      el('painelPagamento').style.display = 'none';
+      el('btnConfirmar').disabled = true;
       estado.adicionarPrestacao = false;
       estado.prestacaoSelecionadaId = '';
       const checkboxPrestacao = el('adicionarPrestacao');
@@ -552,7 +559,17 @@
 
       try {
         const r = await api(`/api/legado/pagamentos/pedidos/por-cliente/${favorecido}`);
-        const todos = Array.isArray(r.data) ? r.data : [];
+        if (consulta !== consultaCliente) return;
+        if (!Array.isArray(r.data)) throw new Error('Não foi possível consultar os pedidos deste cliente.');
+        const todos = r.data;
+        if (todos.some(p => Number(p.favorecido ?? p.cliente?.favorecido) !== favorecido ||
+            (p.cliente?.favorecido != null && Number(p.cliente.favorecido) !== favorecido))) {
+          throw new Error('Os pedidos recebidos não correspondem ao cliente selecionado.');
+        }
+        // O cabeçalho vem junto com os pedidos, inclusive os já quitados.
+        const cadastro = todos[0]?.cliente;
+        estado.cliente = { ...cliente, favorecido, nome: cadastro?.nome || cliente.nome,
+          cidade: cadastro?.cidade || cliente.cidade, uf: cadastro?.uf || cliente.uf };
         estado.pedidos = todos
           .filter(p => Number(p.saldoRestante || 0) > 0.009 && !p.baixadoParaCredito)
           .sort((a, b) => {
@@ -568,7 +585,9 @@
         el('painelPedidos').style.display = 'block';
         el('painelPagamento').style.display = 'block';
         if (!estado.pedidos.length) status('Este cliente não possui pedidos com saldo em aberto.', 'success');
-      } catch (e) { status(e.message, 'error'); }
+      } catch (e) {
+        if (consulta === consultaCliente) status(e.message, 'error');
+      }
     }
 
     function renderCliente() {
@@ -729,12 +748,7 @@
         status('Cliente inválido na URL.', 'error');
         return;
       }
-      try {
-        status('Carregando cliente...', 'info');
-        const r = await api('/api/legado/pedidos-cliente/' + encodeURIComponent(favorecido));
-        if (!r.cliente) throw new Error('Cliente não encontrado.');
-        await selecionarCliente({ ...r.cliente, favorecido });
-      } catch (e) { status(e.message, 'error'); }
+      await selecionarCliente({ favorecido });
     }
 
     document.querySelectorAll('.obs-btn').forEach(botao => {

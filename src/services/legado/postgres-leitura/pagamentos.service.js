@@ -304,7 +304,9 @@ async function listarPedidosPorCliente(favorecido) {
     ORDER BY S.DATA DESC NULLS LAST, S.SAIDA DESC NULLS LAST
   `;
 
-  const rows = await database.query(sql, [favorecidoId, EMPRESA_PADRAO, PDV_PADRAO]);
+  const rows = await database.query(sql, [favorecidoId, EMPRESA_PADRAO, PDV_PADRAO], {
+    porFavorecidoPedido: true, leituraCompacta: true
+  });
   const pedidos = rows.map(mapPedido);
   return enriquecerPedidosComResumo(pedidos);
 }
@@ -452,6 +454,9 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
   // Quando a carrada já identificou a chave operacional, o índice localiza os
   // pagamentos diretos. A validação da origem e o ramo histórico permanecem.
   const porChaveV2 = tx.projecaoV2Ativa?.() && pedidos.every(p => Number.isInteger(p.chavePedidoV2));
+  // Sem chave V2, o plano precisa comparar empresa, saída e PDV juntos.
+  // Materialize somente as referências, sem excluir pagamentos históricos.
+  const agruparOrigens = !porChaveV2 && pedidos.length > 1;
   const referencias = pedidos.map((pedido, indice) => ({
     indice,
     chave_v2: porChaveV2 ? pedido.chavePedidoV2 : undefined,
@@ -470,10 +475,12 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
         indice integer, chave_v2 integer, empresa integer, saida integer, pdv integer,
         numero text, data date, favorecido integer, vendedor integer, total numeric
       )
-    ), correspondencias AS (
+    ), ${agruparOrigens ? `origens_pagamentos AS MATERIALIZED (
+      SELECT CODIGO, EMPRESA, SAIDA, PDV FROM GEORGE_VENDAS_PGTO
+    ),` : ''} correspondencias AS (
       SELECT r.INDICE, gvp.CODIGO
       FROM referencias r
-      JOIN GEORGE_VENDAS_PGTO gvp
+      JOIN ${agruparOrigens ? 'origens_pagamentos' : 'GEORGE_VENDAS_PGTO'} gvp
         ON ${porChaveV2 ? 'gvp.NUMERO_PEDIDO = r.CHAVE_V2 AND' : ''}
            gvp.EMPRESA = r.EMPRESA AND gvp.SAIDA = r.SAIDA AND gvp.PDV = r.PDV
       UNION ALL
@@ -499,7 +506,7 @@ async function listarPagamentosEmLote(pedidos, tx = database) {
   `;
   const rows = await tx.query(sql, [JSON.stringify(referencias), EPSILON_TOTAL], {
     carradasV2: porChaveV2 ? 'indicadores' : null,
-    leituraCompacta: porChaveV2
+    leituraCompacta: porChaveV2 || agruparOrigens
   });
   const porPedido = pedidos.map(() => []);
   for (const row of rows) {

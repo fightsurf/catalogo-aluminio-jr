@@ -48,6 +48,22 @@ test('pesquisa financeira usa a chave V2 sem expor nem alterar o contrato', asyn
 
 test('escopo individual rejeita parâmetros de outros filtros', () => {
   assert.throws(() => prepare('SELECT T.SAIDA FROM SAIDAS T WHERE T.NUMERO = ?', ['0020215'], schema, { v2: true, porSaidaPedido: true }), /consultar os dados/);
+  assert.throws(() => prepare('SELECT S.SAIDA FROM SAIDAS S WHERE S.SAIDA = ?', [10], schema, { v2: true, porFavorecidoPedido: true }), /consultar os dados/);
+});
+
+test('distribuição por cliente preserva pagamentos diretos e históricos sem misturar clientes', async t => {
+  const { createFixture } = require('./helpers/favorecidosPg.fixture');
+  const f = await createFixture();
+  const anterior = process.env.PEDIDOS_V2_PROJECAO;
+  process.env.PEDIDOS_V2_PROJECAO = '0';
+  t.after(async () => {
+    if (anterior === undefined) delete process.env.PEDIDOS_V2_PROJECAO;
+    else process.env.PEDIDOS_V2_PROJECAO = anterior;
+    await f.close();
+  });
+  const pedidos = await f.loadService('pagamentos').listarPedidosPorCliente(101);
+  assert.deepEqual(Array.from(pedidos, p => [p.saida, p.totalPago, p.saldoRestante]), [[11, 50, 0], [10, 50, 50]]);
+  assert.equal(f.calls.filter(c => c.sql.includes('origens_pagamentos AS MATERIALIZED')).length, 1);
 });
 
 test('busca exata reaproveita o resumo somente para identidade e situação elegíveis', async () => {
@@ -122,6 +138,11 @@ test('cabeçalhos V2 limitam os cadastros sem alterar mapeamento de identidades'
       (10,'0020215',-1,210,0),(11,'0020216',-1,211,0),(13,'0020218',-1,213,0),(14,'0020219',-1,214,0),(15,'0020220',-1,215,0);
   `);
   const base = 'SELECT T.SAIDA,T.NUMERO,F.NOME,F.RAZAO,F.CIDADE,V.NOME AS V_NOME FROM SAIDAS T LEFT JOIN FAVORECIDOS F ON F.FAVORECIDO=T.FAVORECIDO LEFT JOIN FAVORECIDOS V ON V.FAVORECIDO=T.VENDEDOR';
+  for (const id of [1001,101,1002,301,9999,102,8888]) {
+    const sql = base.replace(/\bT\b/g, 'S') + ' WHERE S.FAVORECIDO = ? ORDER BY S.SAIDA';
+    const filtrados = await f.executor.query(sql, [id], { porFavorecidoPedido: true, leituraCompacta: true });
+    assert.deepEqual(filtrados, await f.executor.query(sql, [id]));
+  }
   for (const numero of ['002021%', '0020215%', '0020220%', '999999%']) {
     const sql = base + " WHERE UPPER(T.NUMERO) LIKE ? ESCAPE '' ORDER BY T.SAIDA";
     assert.deepEqual(await f.executor.query(sql,[numero],{porNumeroPedido:true,leituraCompacta:true}), await f.executor.query(sql,[numero]));

@@ -236,7 +236,8 @@ function tableProjection(name, schema, edits = {}) {
     });
     // O filtro externo por SAIDA continua sendo aplicado. Antes dele,
     // localize as chaves operacionais possíveis sem varrer todos os itens.
-    const escopo = edits.porSaidaPedido ? ` WHERE v.numero_pedido IN (
+    const escopo = header && edits.porFavorecidoPedido ? ' WHERE v.favorecido = $1'
+      : edits.porSaidaPedido ? ` WHERE v.numero_pedido IN (
       SELECT numero_pedido FROM erp_operacional.mapa_numero_pedido WHERE saida_origem=$1
       UNION SELECT numero_pedido FROM erp_operacional.pedidos_v2 WHERE saida_compat=$1
     )` : header && edits.porNumeroExato ? ` WHERE v.numero_pedido IN (
@@ -340,7 +341,11 @@ function prepare(sql, params, schema, edits = {}) {
   if (edits.porNumeroExato && (params.length !== 1 || typeof params[0] !== 'string' || !params[0].trim() || params[0] !== params[0].trim() || !/\bTRIM\(T\.NUMERO\)\s*=\s*\$1\b/i.test(inspected.sql))) {
     throw unavailable('SQL_PARAMETROS_INVALIDOS');
   }
-  const escopoFavorecidosPedido = Boolean(edits.v2 && (edits.porSaidaPedido || edits.porNumeroPedido || edits.porNumeroExato) && inspected.tables.includes('SAIDAS') && inspected.tables.includes('FAVORECIDOS'));
+  if (edits.porFavorecidoPedido && (!Number.isSafeInteger(params[0]) || params[0] <= 0 ||
+      !/\bWHERE\s+S\.FAVORECIDO\s*=\s*\$1\b/i.test(inspected.sql))) {
+    throw unavailable('SQL_PARAMETROS_INVALIDOS');
+  }
+  const escopoFavorecidosPedido = Boolean(edits.v2 && (edits.porSaidaPedido || edits.porNumeroPedido || edits.porNumeroExato || edits.porFavorecidoPedido) && inspected.tables.includes('SAIDAS') && inspected.tables.includes('FAVORECIDOS'));
   const options = { ...edits, escopoFavorecidosPedido };
   const tabelas = escopoFavorecidosPedido ? ['SAIDAS', ...inspected.tables.filter(name => name !== 'SAIDAS')] : inspected.tables;
   const ctes = tabelas.map(name => name === 'FAVORECIDOS'
@@ -370,7 +375,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
     }
     return cached.target_schema;
   }
-  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, chavePedidoV2 = false, leituraCompacta = false, estoqueCheques = false } = {}) {
+  async function query(sql, params = [], { carradasV2 = null, porSaidaPedido = false, porNumeroPedido = false, porNumeroExato = false, porFavorecidoPedido = false, chavePedidoV2 = false, leituraCompacta = false, estoqueCheques = false } = {}) {
     const inspected = inspect(sql, params);
     let client;
     try {
@@ -399,6 +404,7 @@ function createExecutor({ pool, metadataTTL = 5000 } = {}) {
         edits.porSaidaPedido = porSaidaPedido;
         edits.porNumeroPedido = porNumeroPedido;
         edits.porNumeroExato = porNumeroExato;
+        edits.porFavorecidoPedido = porFavorecidoPedido;
         edits.chavePedidoV2 = chavePedidoV2;
         edits.estoqueCheques = estoqueCheques;
       }
