@@ -283,7 +283,8 @@ async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantid
   const overlay = await criarOverlayPng({ precoMedio, valorTotal, quantidadeItens, tipoVideo });
   const saida = path.join(os.tmpdir(), `status-video-final-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.mp4`);
 
-  try {
+  let largura = LARGURA, altura = ALTURA, fps = FPS_SAIDA;
+  async function converter() {
     await executarFfmpeg([
       '-y',
       // Limita também o decoder do vídeo de entrada a uma thread.
@@ -293,9 +294,9 @@ async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantid
       '-filter_threads', '1',
       '-filter_complex_threads', '1',
       '-filter_complex',
-      `[0:v]fps=${FPS_SAIDA},scale=${LARGURA}:${ALTURA}:force_original_aspect_ratio=decrease:flags=fast_bilinear,` +
-      `pad=${LARGURA}:${ALTURA}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[base];` +
-      `[base][1:v]overlay=0:0:eof_action=repeat:repeatlast=1[outv]`,
+      `[0:v]fps=${fps},scale=${largura}:${altura}:force_original_aspect_ratio=decrease:flags=fast_bilinear,` +
+      `pad=${largura}:${altura}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[base];` +
+      `[1:v]scale=${largura}:${altura}:flags=fast_bilinear[marca];[base][marca]overlay=0:0:eof_action=repeat:repeatlast=1[outv]`,
       '-map', '[outv]',
       '-map', '0:a?',
       '-map_metadata', '-1',
@@ -323,6 +324,17 @@ async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantid
       '-shortest',
       saida,
     ]);
+  }
+  try {
+    try { await converter(); }
+    catch (erro) {
+      if (erro.code !== 'FFMPEG_MEMORY_GUARD') throw erro;
+      await fs.unlink(saida).catch(() => {});
+      largura = 360; altura = 640; fps = 20;
+      console.warn('[status-videos] Nova tentativa econômica: 360x640, 20 fps');
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      await converter();
+    }
   } catch (erro) {
     await fs.unlink(saida).catch(() => {});
     throw erro;
@@ -335,9 +347,9 @@ async function gerarVideoFinal({ caminhoEntrada, precoMedio, valorTotal, quantid
     duracao_segundos: Number(duracaoSaida.toFixed(2)),
     duracao_original_segundos: Number(duracao.toFixed(2)),
     cortado_automaticamente: cortadoAutomaticamente,
-    largura: LARGURA,
-    altura: ALTURA,
-    fps: FPS_SAIDA,
+    largura,
+    altura,
+    fps,
   };
 }
 
