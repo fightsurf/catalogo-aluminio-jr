@@ -58,6 +58,7 @@
     return ajustes;
   }
   function limpar() {
+    modal.dispatchEvent(new CustomEvent('pedido-nfe-reset'));
     rascunho = null; linhas = []; tbody.replaceChildren(); form.hidden = true; continuar.disabled = true;
     $('pedidoNfeCliente').textContent = '—'; $('pedidoNfeDocumento').textContent = '—';
     $('pedidoNfeOriginal').textContent = '—'; $('pedidoNfeTotal').textContent = '—';
@@ -69,6 +70,7 @@
     controller?.abort(); const ctrl = new AbortController(); controller = ctrl; const atual = ++sequencia;
     limpar(); $('pedidoNfeNumero').textContent = String(pedido.numero); avisar('Carregando pedido e cadastro fiscal…');
     if (!modal.open) modal.showModal();
+    modal.dispatchEvent(new CustomEvent('pedido-nfe-carregado',{detail:{id:String(pedido.idMestre),numero:String(pedido.numero)}}));
     try {
       const resp = await fetch(api+'/'+encodeURIComponent(pedido.idMestre)+'?numero='+encodeURIComponent(pedido.numero), {
         credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:ctrl.signal

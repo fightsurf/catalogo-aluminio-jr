@@ -38,7 +38,7 @@ function pendencias(config, vinculos) {
   else out.push({ codigo: 'PERFIS_PENDENTES', mensagem: `${vinculos.length} vínculo(s) com perfil observado pendente de revisão tributária.` });
   const indisponiveis = vinculos.filter(item => !item.produtoDisponivel).length;
   if (indisponiveis) out.push({ codigo: 'PRODUTO_INDISPONIVEL', mensagem: `${indisponiveis} vínculo(s) apontam para produto excluído ou inativo. Selecione um produto ativo antes de continuar.` });
-  out.push({ codigo: 'EMISSAO_EM_DESENVOLVIMENTO', mensagem: 'O ensaio local e o teste de autorização na SEFAZ estão na prévia por pedido. A emissão em produção continua bloqueada.' });
+  out.push({ codigo: 'EMISSAO_EM_DESENVOLVIMENTO', mensagem: 'O ensaio local e o teste de autorização na SEFAZ estão na prévia por pedido. A emissão real usa configuração fiscal separada na consulta de pedidos.' });
   return out;
 }
 

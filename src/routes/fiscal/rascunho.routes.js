@@ -6,7 +6,11 @@ const { criarServico, aplicarAjustes } = require('../../services/fiscal/fiscalRa
 
 const { gerarXml } = require('../../services/fiscal/fiscalXmlHomologacao.service');
 const { criarServico: criarCertificado, CertificadoError } = require('../../services/fiscal/fiscalCertificado.service');
-let padrao, certificadoPadrao, autorizacaoPadrao;
+let padrao, certificadoPadrao, autorizacaoPadrao, producaoPadrao;
+function obterProducao(){
+  if(!producaoPadrao) producaoPadrao=require('../../services/fiscal/fiscalNfeProducao.service').criarServico({pool:require('../../../db/connection'),rascunho:obterPadrao(),certificado:obterCertificado()});
+  return producaoPadrao;
+}
 function obterAutorizacao() {
   if (!autorizacaoPadrao) autorizacaoPadrao = require('../../services/fiscal/fiscalAutorizacaoHomologacao.service').criarServico({
     pool:require('../../../db/connection'),rascunho:obterPadrao(),certificado:obterCertificado()
@@ -41,7 +45,7 @@ function responderErro(res, e) {
   }
   return res.status(500).json({ ok: false, erro: 'Não foi possível preparar a prévia fiscal.', codigo: 'FALHA_INTERNA' });
 }
-function criarRouter({ service, certificado, autorizacao, cooldownMs = 5000 } = {}) {
+function criarRouter({ service, certificado, autorizacao, producao, cooldownMs = 5000 } = {}) {
   const router = express.Router();
   const svc = () => service || obterPadrao();
   // Montado somente depois de requireAuth no server.js.
@@ -118,6 +122,37 @@ function criarRouter({ service, certificado, autorizacao, cooldownMs = 5000 } = 
       if(acao==='consultar'&&!Object.keys(req.body).length)return res.json({ok:true,resultado:await aut().consultar(chave,req.adminUser)});
       if(acao==='descartar'&&Object.keys(req.body).length===1&&req.body.confirmacao==='DESCARTAR_HOMOLOGACAO')return res.json({ok:true,resultado:await aut().descartar(chave,req.adminUser)});
       return res.status(400).json({ok:false,erro:'Ação de homologação inválida.'});
+    }catch(e){return responderErro(res,e);}
+  });
+  // Produção utiliza rotas e registros próprios. Nunca aceita XML, números ou credenciais do navegador.
+  const prod=()=>producao||obterProducao();
+  router.get('/pedidos/:id/producao',async(req,res)=>{
+    try{return res.json({ok:true,...await prod().status(req.params.id,req.query.numero,req.adminUser)});}catch(e){return responderErro(res,e);}
+  });
+  router.post('/pedidos/:id/producao/previa',protegerAut,async(req,res)=>{
+    try{return res.json({ok:true,resultado:await prod().previa(req.params.id,req.query.numero,req.body,req.adminUser)});}catch(e){return responderErro(res,e);}
+  });
+  router.post('/pedidos/:id/producao/preparar',protegerAut,async(req,res)=>{
+    try{
+      if(Object.keys(req.body).length!==3||req.body.confirmacao!=='PREPARAR_NFE_REAL'||typeof req.body.revisao!=='string'||!req.body.entrada) return res.status(400).json({ok:false,erro:'Confirme a prévia da NF-e real.'});
+      return res.json({ok:true,resultado:await prod().preparar(req.params.id,req.query.numero,req.body.entrada,req.body.revisao,req.adminUser)});
+    }catch(e){return responderErro(res,e);}
+  });
+  router.post('/producao/:chave/:acao',protegerAut,async(req,res)=>{
+    try{
+      const {acao,chave}=req.params;
+      if(acao==='transmitir'&&Object.keys(req.body).length===1&&req.body.confirmacao==='TRANSMITIR_NFE_REAL')return res.json({ok:true,resultado:await prod().transmitir(chave,req.adminUser)});
+      if(acao==='consultar'&&!Object.keys(req.body).length)return res.json({ok:true,resultado:await prod().consultar(chave,req.adminUser)});
+      if(acao==='descartar'&&Object.keys(req.body).length===1&&req.body.confirmacao==='DESCARTAR_NFE_REAL')return res.json({ok:true,resultado:await prod().descartar(chave,req.adminUser)});
+      return res.status(400).json({ok:false,erro:'Ação de produção inválida.'});
+    }catch(e){return responderErro(res,e);}
+  });
+  router.get('/producao/:chave/documento/:tipo',async(req,res)=>{
+    try{
+      const {chave,tipo}=req.params;
+      if(!['xml','danfe'].includes(tipo))return res.status(400).json({ok:false,erro:'Documento inválido.'});
+      const buf=await prod().documento(chave,tipo,req.adminUser);
+      return res.type(tipo==='xml'?'application/xml':'application/pdf').attachment(chave+(tipo==='xml'?'.xml':'-danfe.pdf')).send(buf);
     }catch(e){return responderErro(res,e);}
   });
   return router;

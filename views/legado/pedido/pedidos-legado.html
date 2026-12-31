@@ -618,7 +618,7 @@
 
   <dialog id="modalPedidoNfe" aria-labelledby="pedidoNfeTitulo">
     <div class="modal-cabecalho">
-      <div><h3 id="pedidoNfeTitulo">Gerar NF-e · pedido <span id="pedidoNfeNumero"></span></h3><small>Homologação — sem emissão automática</small></div>
+      <div><h3 id="pedidoNfeTitulo">Gerar NF-e · pedido <span id="pedidoNfeNumero"></span></h3><small>Conferência fiscal · emissão real somente após confirmação</small></div>
       <button id="pedidoNfeFechar" class="btn-fechar-modal" type="button" aria-label="Fechar">×</button>
     </div>
     <div class="nfe-cliente">
@@ -635,9 +635,30 @@
       </div>
       <div class="particao-acoes">
         <button id="pedidoNfeCancelar" class="btn btn-secondary" type="button">Cancelar</button>
-        <button id="pedidoNfeContinuar" class="btn btn-primary" type="submit" disabled>Continuar para conferência fiscal</button>
+        <button id="pedidoNfeContinuar" class="btn btn-primary" type="submit" disabled>Continuar em homologação</button>
       </div>
     </form>
+    <section id="pedidoNfeProducao" hidden aria-labelledby="nfeProdTitulo">
+      <h3 id="nfeProdTitulo">NF-e real · produção</h3>
+      <p id="nfeProdStatus" role="status"></p>
+      <div id="nfeProdHistorico"></div>
+      <form id="nfeProdForm" hidden>
+        <p>Emita o pedido comercial integral com os perfis fiscais aprovados. Alterações da prévia de teste acima não são usadas.</p>
+        <div class="nfe-cliente">
+          <label>Pagamento à vista<select name="pagamento" required><option value="">Selecione</option><option value="01">Dinheiro</option><option value="20">Pix chave/estático</option></select></label>
+          <label>Presença do comprador<select name="presenca" required><option value="">Selecione</option><option value="1">Presencial</option><option value="2">Internet</option><option value="3">Teleatendimento</option><option value="9">Outros</option></select></label>
+          <label>Frete<select name="frete" required><option value="">Selecione</option><option value="1">Contratado pelo cliente</option><option value="4">Transporte próprio do cliente</option></select></label>
+          <label>Quantidade de volumes<input name="volumes" type="number" min="1" max="999999999999999" step="1" required></label>
+          <label>Espécie dos volumes<input name="especie" maxlength="60" required></label>
+          <label>Peso bruto (kg)<input name="pesoBruto" inputmode="decimal" required></label>
+          <label>Peso líquido (kg)<input name="pesoLiquido" inputmode="decimal" required></label>
+        </div>
+        <label><input name="semNotaAnterior" type="checkbox" required> Confirmei que esta venda ainda não possui NF-e, inclusive no Sebrae.</label>
+        <div class="particao-acoes"><button class="btn btn-primary" id="nfeProdPrevia" type="submit">Conferir NF-e real</button></div>
+      </form>
+      <div id="nfeProdResumo" hidden></div>
+      <div id="nfeProdAcoes" class="particao-acoes"></div>
+    </section>
   </dialog>
 
   <div id="modalImportacaoEdicao" class="modal-overlay oculto" role="dialog" aria-modal="true" aria-labelledby="tituloImportacaoEdicao">
@@ -4070,6 +4091,7 @@
     });
   </script>
   <script src="/js/pedido-nfe.js"></script>
+  <script src="/js/pedido-nfe-producao.js"></script>
   <script src="/js/pedido-resumo-ia.js"></script>
 </body>
 </html>

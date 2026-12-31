@@ -13,8 +13,10 @@ const SERVICOS = Object.freeze({
   autorizar: Object.freeze({ url: 'https://nfe-homologacao.svrs.rs.gov.br/ws/NfeAutorizacao/NFeAutorizacao4.asmx', wsdl: NS+'/wsdl/NFeAutorizacao4', metodo:'nfeAutorizacaoLote', servico:'NFeAutorizacao', retorno:'retEnviNFe' }),
   consultar: Object.freeze({ url: 'https://nfe-homologacao.svrs.rs.gov.br/ws/NfeConsulta/NfeConsulta4.asmx', wsdl: NS+'/wsdl/NFeConsultaProtocolo4', metodo:'nfeConsultaNF', servico:'NFeConsultaProtocolo', retorno:'retConsSitNFe' }),
 });
+const SERVICOS_PRODUCAO = Object.freeze(Object.fromEntries(Object.entries(SERVICOS).map(([k,v])=>[k,Object.freeze({...v,url:v.url.replace('nfe-homologacao.svrs.rs.gov.br','nfe.svrs.rs.gov.br')})])));
+function servicos(ambiente) { if(ambiente==='2')return SERVICOS; if(ambiente==='1')return SERVICOS_PRODUCAO; falha(); }
 const LIMITE = 512 * 1024;
-function falha() { throw new Error('XML de homologação inválido ou resposta inconclusiva.'); }
+function falha() { throw new Error('XML fiscal inválido ou resposta inconclusiva.'); }
 
 // Árvore XML estrita, limitada, sem entidades externas ou DTD.
 function arvore(xml) {
@@ -51,18 +53,20 @@ function chaveValida(chave,cnpj) {
   let soma=0;for(let i=0;i<43;i++)soma+=Number(chave[42-i])*(2+i%8);
   return Number(chave[43])===(soma%11<2?0:11-soma%11);
 }
-function dadosNfe(xml,cnpj,chave,certPem) {
+function dadosNfe(xml,cnpj,chave,certPem,ambiente='2') {
+  servicos(ambiente);
   if(!chaveValida(chave,cnpj))falha();
   const raiz=arvore(xml);
   if(raiz.local!=='NFe'||raiz.uri!==NS||raiz.filhos.length!==2)falha();
   const inf=unico(raiz,'infNFe'),ide=unico(inf,'ide'),emit=unico(inf,'emit'),dest=unico(inf,'dest');
-  const infAdic=unico(inf,'infAdic');
-  if(atributo(inf,'Id')!=='NFe'+chave||atributo(inf,'versao')!=='4.00'||texto(ide,'tpAmb')!=='2'||
+  const infAdic=unico(inf,'infAdic',NS,true);
+  if(atributo(inf,'Id')!=='NFe'+chave||atributo(inf,'versao')!=='4.00'||texto(ide,'tpAmb')!==ambiente||
     texto(ide,'cUF')!=='25'||texto(ide,'mod')!=='55'||texto(emit,'CNPJ')!==cnpj||texto(ide,'tpEmis')!=='1'||
     String(Number(texto(ide,'serie')))!==String(Number(chave.slice(22,25)))||
     String(Number(texto(ide,'nNF')))!==String(Number(chave.slice(25,34)))||
-    texto(dest,'xNome')!=='NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'||
-    texto(infAdic,'infCpl')!=='ENSAIO DE AUTORIZACAO EM HOMOLOGACAO - SEM VALOR FISCAL - TRIBUTOS NAO APROVADOS')falha();
+    (ambiente==='2' && (texto(dest,'xNome')!=='NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'||
+    !infAdic || texto(infAdic,'infCpl')!=='ENSAIO DE AUTORIZACAO EM HOMOLOGACAO - SEM VALOR FISCAL - TRIBUTOS NAO APROVADOS')) ||
+    (ambiente==='1' && (/SEM VALOR FISCAL|TRIBUTOS NAO APROVADOS|MERCADORIA TESTE/.test(xml) || !texto(dest,'xNome'))))falha();
   const sig=unico(raiz,'Signature',DS),info=unico(sig,'SignedInfo',DS),ref=unico(info,'Reference',DS);
   const digest=texto(ref,'DigestValue',DS);
   if(atributo(ref,'URI')!=='#NFe'+chave||!/^[A-Za-z0-9+/]{27}=$/.test(digest)||!verificar(xml,certPem))falha();
@@ -73,24 +77,26 @@ function resumoNfe(xml) {
   return {documento:texto(dest,'CNPJ',NS,true)||texto(dest,'CPF'),municipio:texto(ender,'xMun'),uf:texto(ender,'UF'),
     itens:inf.filhos.filter(n=>n.local==='det'&&n.uri===NS).length,total:texto(unico(unico(inf,'total'),'ICMSTot'),'vNF')};
 }
-function montarRequisicao({tipo,cnpj,chave,xml,certPem,lote}) {
-  if(!Object.hasOwn(SERVICOS,tipo)||!chaveValida(chave,cnpj))falha();
-  const s=SERVICOS[tipo];
-  if(getSefazUrl('PB','homologacao',s.servico)!==s.url)falha();
+function montarRequisicao({tipo,cnpj,chave,xml,certPem,lote,ambiente='2'}) {
+  const serv=servicos(ambiente);
+  if(!Object.hasOwn(serv,tipo)||!chaveValida(chave,cnpj))falha();
+  const s=serv[tipo];
+  if(getSefazUrl('PB',ambiente==='1'?'producao':'homologacao',s.servico)!==s.url)falha();
   let interno;
   if(tipo==='autorizar'){
     if(!/^\d{1,15}$/.test(lote))falha();
-    dadosNfe(xml,cnpj,chave,certPem);
+    dadosNfe(xml,cnpj,chave,certPem,ambiente);
     interno='<enviNFe xmlns="'+NS+'" versao="4.00"><idLote>'+lote+'</idLote><indSinc>1</indSinc>'+xml.replace(/^<\?xml[^?]*\?>/,'')+'</enviNFe>';
   }else{
     if(xml!==undefined)falha();
-    interno='<consSitNFe xmlns="'+NS+'" versao="4.00"><tpAmb>2</tpAmb><xServ>CONSULTAR</xServ><chNFe>'+chave+'</chNFe></consSitNFe>';
+    interno='<consSitNFe xmlns="'+NS+'" versao="4.00"><tpAmb>'+ambiente+'</tpAmb><xServ>CONSULTAR</xServ><chNFe>'+chave+'</chNFe></consSitNFe>';
   }
   return {interno,url:s.url,acao:s.wsdl+'/'+s.metodo,corpo:'<soap:Envelope xmlns:soap="'+SOAP+'"><soap:Body><nfeDadosMsg xmlns="'+s.wsdl+'">'+interno+'</nfeDadosMsg></soap:Body></soap:Envelope>'};
 }
-function interpretarResposta(xml,tipo,chave,digest) {
-  if(!Object.hasOwn(SERVICOS,tipo))falha();
-  const spec=SERVICOS[tipo],root=arvore(xml);
+function interpretarResposta(xml,tipo,chave,digest,ambiente='2') {
+  const serv=servicos(ambiente);
+  if(!Object.hasOwn(serv,tipo))falha();
+  const spec=serv[tipo],root=arvore(xml);
   if(root.local!=='Envelope'||root.uri!==SOAP)falha();
   const body=unico(root,'Body',SOAP);
   if(body.filhos.length!==1)falha();
@@ -100,7 +106,7 @@ function interpretarResposta(xml,tipo,chave,digest) {
   if(wrapper.local===spec.retorno&&wrapper.uri===NS)ret=wrapper;
   else if(wrapper.local==='nfeResultMsg'&&wrapper.uri===spec.wsdl&&wrapper.filhos.length===1)ret=unico(wrapper,spec.retorno);
   else falha();
-  if(atributo(ret,'versao')!=='4.00'||texto(ret,'tpAmb')!=='2')falha();
+  if(atributo(ret,'versao')!=='4.00'||texto(ret,'tpAmb')!==ambiente)falha();
   const cStatLote=texto(ret,'cStat'),motivoLote=texto(ret,'xMotivo');
   if(!/^\d{3}$/.test(cStatLote)||!motivoLote||motivoLote.length>255)falha();
   const prot=unico(ret,'protNFe',NS,true);
@@ -110,7 +116,7 @@ function interpretarResposta(xml,tipo,chave,digest) {
   }
   if(atributo(prot,'versao')!=='4.00')falha();
   const inf=unico(prot,'infProt');
-  if(texto(inf,'tpAmb')!=='2'||texto(inf,'chNFe')!==chave)falha();
+  if(texto(inf,'tpAmb')!==ambiente||texto(inf,'chNFe')!==chave)falha();
   const cStat=texto(inf,'cStat'),motivo=texto(inf,'xMotivo');
   if(!/^\d{3}$/.test(cStat)||!motivo||motivo.length>255)falha();
   if(['100','150'].includes(cStat)){
@@ -124,12 +130,12 @@ function interpretarResposta(xml,tipo,chave,digest) {
     cStat,cStatLote,motivo,protocolo:null,recebidoEm:null};
 }
 // TLS autenticado e fixo. Nenhuma URL, ação SOAP ou XML arbitrário vem da web.
-async function enviarRequisicao({tipo,cnpj,chave,xml,certPem,lote,pfx,password}, request=https.request) {
-  const req=montarRequisicao({tipo,cnpj,chave,xml,certPem,lote});
+async function enviarRequisicao({tipo,cnpj,chave,xml,certPem,lote,pfx,password,ambiente='2'}, request=https.request) {
+  const req=montarRequisicao({tipo,cnpj,chave,xml,certPem,lote,ambiente});
   if(tipo==='autorizar')await require('./fiscalXmlHomologacao.service').validarXsd(req.interno,'enviNFe_v4.00.xsd');
   return new Promise((resolve,reject)=>{
     let terminou=false,timer,conexao;
-    function finish(e,value){if(terminou)return;terminou=true;clearTimeout(timer);if(e)reject(new Error('Não foi possível confirmar a resposta da SEFAZ de homologação.'));else resolve(value);}
+    function finish(e,value){if(terminou)return;terminou=true;clearTimeout(timer);if(e)reject(new Error('Não foi possível confirmar a resposta da SEFAZ.'));else resolve(value);}
     try {
       conexao=request(req.url,{method:'POST',pfx,passphrase:password,ca:cadeiaSefaz(),rejectUnauthorized:true,allowPartialTrustChain:false,minVersion:'TLSv1.2',agent:false,
         headers:{'Content-Type':'application/soap+xml; charset=UTF-8; action="'+req.acao+'"',SOAPAction:req.acao,'Content-Length':Buffer.byteLength(req.corpo)}},res=>{
@@ -144,4 +150,4 @@ async function enviarRequisicao({tipo,cnpj,chave,xml,certPem,lote,pfx,password},
     }catch{finish(true);conexao?.destroy();}
   });
 }
-module.exports={SERVICOS,chaveValida,dadosNfe,resumoNfe,montarRequisicao,interpretarResposta,enviarRequisicao};
+module.exports={SERVICOS,SERVICOS_PRODUCAO,chaveValida,dadosNfe,resumoNfe,montarRequisicao,interpretarResposta,enviarRequisicao};

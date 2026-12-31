@@ -316,13 +316,15 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
         validoDe: inicio.toISOString(), validoAte: vencimento.toISOString(), diasParaVencer: Math.floor((vencimento - instante) / DIA),
         validadoEm: instante.toISOString(), cadeiaRevogacaoVerificada: false, sefaz: null };
       if (assinar) {
+        const ambiente=assinar.ambiente || '2';
+        if (!['1','2'].includes(ambiente)) throw erro('XML_BLOQUEADO','Ambiente inválido.');
         // Entrada exclusivamente do gerador local. Nunca assina XML enviado pelo navegador.
         if (assinar.cnpj !== emitente.cnpj ||
             !/^<\?xml version="1\.0" encoding="UTF-8"\?><NFe xmlns="http:\/\/www\.portalfiscal\.inf\.br\/nfe"><infNFe versao="4\.00" Id="NFe\d{44}">/.test(assinar.xml) ||
-            !/<ide>[\s\S]*?<mod>55<\/mod>[\s\S]*?<tpAmb>2<\/tpAmb>[\s\S]*?<\/ide>/.test(assinar.xml) ||
+            !new RegExp('<ide>[\\s\\S]*?<mod>55</mod>[\\s\\S]*?<tpAmb>'+ambiente+'</tpAmb>[\\s\\S]*?</ide>').test(assinar.xml) ||
             !assinar.xml.includes('<emit><CNPJ>' + cnpj + '</CNPJ>') ||
             /<Signature\b|<protNFe\b|<!DOCTYPE|<!ENTITY/.test(assinar.xml)) {
-          throw erro('XML_BLOQUEADO', 'Somente XML local de homologação do emitente pode ser assinado.');
+          throw erro('XML_BLOQUEADO', 'Somente XML local do emitente e do ambiente solicitado pode ser assinado.');
         }
         try {
           const assinatura = require('./fiscalXmlAssinatura');
@@ -334,8 +336,8 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
       if (operacaoNfe) {
         // Exclusivo ao serviço de autorização local, nunca recebe XML do navegador.
         const sefaz = require('./fiscalSefazAutorizacao');
-        if (operacaoNfe.cnpj !== cnpj || !sefaz.chaveValida(operacaoNfe.chave,cnpj)) throw erro('XML_BLOQUEADO','Chave de homologação inválida.');
-        const req = { tipo:operacaoNfe.tipo,cnpj,chave:operacaoNfe.chave,lote:operacaoNfe.lote,xml:operacaoNfe.xml,certPem:cert.toString() };
+        if (operacaoNfe.cnpj !== cnpj || !sefaz.chaveValida(operacaoNfe.chave,cnpj)) throw erro('XML_BLOQUEADO','Chave fiscal inválida.');
+        const req = { ambiente:operacaoNfe.ambiente || '2',tipo:operacaoNfe.tipo,cnpj,chave:operacaoNfe.chave,lote:operacaoNfe.lote,xml:operacaoNfe.xml,certPem:cert.toString() };
         sefaz.montarRequisicao(req);
         return await enviarNfe({ ...req,pfx,password:senha });
       }
@@ -356,6 +358,8 @@ function criarServico({ obterEmitente, arquivo = ARQUIVO, obterSenha = () => pro
     } finally { pfx?.fill(0); }
   }
   return { configuracao, validar: () => executar(), consultarSefaz: () => executar(true), assinarXmlHomologacao: (xml, cnpj) => executar(false, { xml, cnpj }),
-    enviarNfeHomologacao: operacao => executar(false,null,operacao) };
+    enviarNfeHomologacao: operacao => executar(false,null,{...operacao,ambiente:'2'}),
+    assinarXmlProducao: (xml,cnpj) => executar(false,{xml,cnpj,ambiente:'1'}),
+    enviarNfeProducao: operacao => executar(false,null,{...operacao,ambiente:'1'}) };
 }
 module.exports = { criarServico, CertificadoError, cnpjDoCertificado, enviarStatus, ARQUIVO, SENHA, URL_HOMOLOGACAO };

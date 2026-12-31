@@ -77,3 +77,45 @@ test('transferência prepara a prévia ajustada por POST autenticado e não gera
     assert.equal(w.sessionStorage.getItem('aluminio-jr:nfe-pedido-v1'),null);
   }finally{dom.window.close();}
 });
+
+test('modal produção exibe bloqueio sem autorização e não transmite antes de duas confirmações',async()=>{
+  const dom=new JSDOM(html,{url:'https://example.invalid/pedidos',runScripts:'outside-only',virtualConsole:new VirtualConsole()});
+  try{
+    const w=dom.window,$=id=>w.document.getElementById(id),calls=[];
+    const dia=$('modalPedidoNfe');dia.showModal=()=>dia.setAttribute('open','');dia.close=()=>dia.removeAttribute('open');
+    let disponivel=false,estado=null,confirmar=false;
+    const chave='25'+'1'.repeat(42);
+    const d={revisao:'x',serie:2,cliente:'EMPRESA FISCAL',documento:'12345678000195',ie:'123',uf:'MA',emitente:'EMITENTE',total:'3600.00',
+      endereco:{logradouro:'RUA',numero:'1',bairro:'CENTRO',municipio:'Estreito',cep:'65935000'},referenciaContabil:'PERFIL TESTE',itens:[{descricao:'PANELA',ncm:'76151000',cfop:'6101',origem:0,csosn:'102',ipi:'99',cEnqIpi:'999',pis:'49',cofins:'49',unidade:'UN',quantidade:'120.0000',preco:'30.0000000000',subtotal:'3600.00',tributos:180}]};
+    const reg=()=>({chave,ambiente:'1',serie:2,numero:506,estado,protocolo:estado==='autorizado'?'225260000000001':null});
+    w.confirm=()=>confirmar;
+    w.fetch=async(url,opts)=>{
+      calls.push({url,opts});let out;
+      if(!url.includes('/producao'))out={rascunho:fixture()};
+      else if(url.includes('/previa?'))out={resultado:d};
+      else if(url.includes('/preparar?')){estado='preparado';out={resultado:reg()};}
+      else if(url.endsWith('/transmitir')){estado='autorizado';out={resultado:reg()};}
+      else out={disponivel,motivo:'Perfil fiscal pendente',tentativas:estado?[reg()]:[]};
+      return {ok:true,json:async()=>({ok:true,...out})};
+    };
+    w.eval(modalJs);w.eval(read('public/js/pedido-nfe-producao.js'));
+    await w.PedidoNfe.abrir({idMestre:123,numero:'0001'});await tick();
+    assert.equal($('nfeProdForm').hidden,true);assert.match($('nfeProdStatus').textContent,/pendente/);
+    disponivel=true;await w.PedidoNfe.abrir({idMestre:123,numero:'0001'});await tick();
+    const form=$('nfeProdForm');assert.equal(form.hidden,false);
+    for(const [key,value] of Object.entries({pagamento:'20',presenca:'2',frete:'1',volumes:'4',especie:'CAIXAS',pesoBruto:'25,500',pesoLiquido:'24,500'}))form.elements[key].value=value;
+    form.elements.semNotaAnterior.checked=true;
+    form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
+    assert.equal($('nfeProdResumo').hidden,false);
+    assert.match($('nfeProdResumo').textContent,/RUA.*Estreito.*MA/);
+    $('nfeProdAcoes').querySelector('button').click();await tick();assert.equal(estado,null);
+    confirmar=true;$('nfeProdAcoes').querySelector('button').click();await tick();
+    assert.equal(estado,'preparado');assert.equal(calls.filter(c=>c.url.endsWith('/transmitir')).length,0);
+    const trans=[...$('nfeProdHistorico').querySelectorAll('button')].find(b=>b.textContent==='Transmitir NF-e real');
+    confirmar=false;trans.click();await tick();assert.equal(estado,'preparado');
+    confirmar=true;trans.click();await tick();assert.equal(estado,'autorizado');
+    assert.equal($('nfeProdHistorico').querySelectorAll('a').length,2);
+    assert.match($('nfeProdHistorico').textContent,/Autorizada pela SEFAZ/);
+    assert.equal(calls.filter(c=>c.url.endsWith('/transmitir')).length,1);
+  }finally{dom.window.close();}
+});

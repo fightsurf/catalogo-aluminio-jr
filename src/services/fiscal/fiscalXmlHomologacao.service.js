@@ -15,6 +15,7 @@ const {ncmValido} = require('../produto/produtoNcm.service');
 const SCHEMA = 'PL_010i_v1.02';
 // O invólucro enviNFe é do pacote da biblioteca e referencia o leiaute oficial verificado.
 const HASHES = {
+  'procNFe_v4.00.xsd': 'd61d15303f8ccf77e6e5d77a8153255a6906e0d00385dc5000db19ed3bfa96e0',
   'enviNFe_v4.00.xsd': '2abfc6198ece784e7a6a4bd1093002d1513d3dbecd4b51d9a207d4ae81ffc2ef',
   'nfe_v4.00.xsd': 'adce3646c13ceb54922ec3142fc1dc45bd4fb839ac35ad583e86c733c07d27df',
   'leiauteNFe_v4.00.xsd': '920eaf722fb4bf1dc807ae23629cc6dca2829a5db46661f635392a1e32cd44ea',
@@ -138,7 +139,7 @@ async function validarXsd(xml, raiz = 'nfe_v4.00.xsd') {
       schemas = files;
     }
     if (/<!DOCTYPE|<!ENTITY/.test(xml)) throw new Error('DTD proibido');
-    if (!['nfe_v4.00.xsd','enviNFe_v4.00.xsd'].includes(raiz)) throw new Error('Raiz inválida');
+    if (!['nfe_v4.00.xsd','enviNFe_v4.00.xsd','procNFe_v4.00.xsd'].includes(raiz)) throw new Error('Raiz inválida');
     const r = await validateXML({ xml: [{ fileName:'nfe.xml', contents:xml }], schema: [schemas.find(s=>s.fileName===raiz)], preload: schemas.filter(s=>s.fileName!==raiz), maxMemoryPages: 512 });
     if (!r.valid) falhar('O XML não passou no XSD oficial de homologação. Confira os dados do ensaio.', 'XML_XSD_INVALIDO');
   } catch (e) {

@@ -325,3 +325,89 @@ test('rotas de autorização exigem sessão, confirmação e origem; não aceita
     assert.equal(calls.length,2);assert.equal(calls[1][1],chave);assert.equal(calls[1][2],'TRANSMITIR_HOMOLOGACAO');
   }finally{if(server)await new Promise(r=>server.close(r));for(const k of keys)old[k]===undefined?delete process.env[k]:process.env[k]=old[k];}
 });
+
+const nfeProd=require('../src/services/fiscal/fiscalNfeProducao.service');
+function configProducao(){
+  return {cnpj:CNPJ,serie:2,numeroInicial:506,vigenciaInicio:'2026-12-01',vigenciaFim:'2027-02-28',
+    referenciaContabil:'PERFIL FICTICIO EXCLUSIVO PARA TESTE',informacoesComplementares:'INFORMACAO CONTABIL FICTICIA',serieExclusiva:true,perfis:[{
+      codigoExterno:'T001',ufDestino:'MA',ncm:'76151000',cfop:'6101',origem:'0',unidade:'UN',csosn:'102',cstIpi:'99',
+      cEnqIpi:'999',cstPis:'49',cstCofins:'49',gtin:'SEM GTIN',semST:true,semCredito:true,semIbsCbs:true,tributosPercentual:'5.0000'
+    }]};
+}
+const agoraProd=()=>new Date('2026-12-31T12:00:00-03:00');
+function condicoesProd(){return {pagamento:'20',presenca:'2',frete:'1',volumes:4,especie:'CAIXAS',pesoBruto:'25.500',pesoLiquido:'24.500',semNotaAnterior:true};}
+test('produção: configuração explícita e perfil por UF obrigatórios; dados de teste não são reutilizados automaticamente',()=>{
+  const config=configProducao(),ctx=contexto(),entrada=condicoesProd();
+  assert.throws(()=>nfeProd.configValidada(null,agoraProd()),e=>e.code==='PRODUCAO_CONFIG_PENDENTE');
+  assert.throws(()=>nfeProd.configValidada(JSON.stringify({...config,serieExclusiva:false}),agoraProd()));
+  assert.throws(()=>nfeProd.configValidada(JSON.stringify({...config,perfis:[{...config.perfis[0],csosn:'500'}]}),agoraProd()));
+  assert.throws(()=>nfeProd.criarNota(ctx,{...config,perfis:[]},entrada,agoraProd()),e=>e.code==='PRODUCAO_PERFIL');
+  assert.throws(()=>nfeProd.criarNota(ctx,config,{...entrada,semNotaAnterior:false},agoraProd()));
+  const nota=nfeProd.criarNota(ctx,config,entrada,agoraProd());
+  assert.equal(nota.identificacao.ambiente,1);
+  assert.equal(nota.destinatario.nome,'DESTINATARIO FICTICIO');
+  assert.equal(nota.produtos[0].tributosAproximados,180);
+  assert.equal(nota.transporte.volumes[0].quantidade,4);
+  assert.equal(nota.transporte.volumes[0].pesoBruto,25.5);
+});
+test('produção: prévia, reserva isolada, confirmação, protocolo e DANFE; sem chamada real; protege contra envio duplicado',async()=>{
+  const banco=await criarBancoFiscalFicticio();
+  try{
+    const ctx=contexto();ctx.rascunho.revisaoXml='a'.repeat(64);const config=configProducao();let habilitado=false,calls=0;
+    const pem=fs.readFileSync(path.join(dir,'a.crt'),'utf8');
+    const certificado={assinarXmlProducao:svc.assinarXmlProducao,enviarNfeProducao:async req=>{
+      calls++;
+      const {digest}=sefaz.dadosNfe(req.xml,CNPJ,req.chave,pem,'1');
+      const soap=sefaz.montarRequisicao({...req,certPem:pem,ambiente:'1'});
+      assert.match(soap.url,/^https:\/\/nfe\.svrs\.rs\.gov\.br\//);
+      assert.match(soap.interno,/<tpAmb>1<\/tpAmb>/);
+      return respostaNfe({chave:req.chave,digest,amb:'1'});
+    }};
+    const prod=nfeProd.criarServico({pool:banco.pool,rascunho:{gerarContexto:async()=>ctx},certificado,obterConfig:()=>JSON.stringify(config),habilitado:()=>habilitado,agora:agoraProd});
+    const ent=condicoesProd();
+    await assert.rejects(prod.previa('123','0001',ent,'admin'),e=>e.code==='PRODUCAO_DESABILITADA');
+    habilitado=true;
+    const p=await prod.previa('123','0001',ent,'admin');assert.equal(p.total,'3600.00');assert.equal(calls,0);
+    await assert.rejects(prod.preparar('123','0001',ent,'desatualizado','admin'),e=>e.code==='REVISAO_XML');
+    const r=await prod.preparar('123','0001',ent,p.revisao,'admin');
+    assert.equal(r.numero,506);assert.equal(r.estado,'preparado');assert.equal(calls,0);
+    assert.equal((await prod.preparar('123','0001',ent,p.revisao,'admin')).chave,r.chave);
+    await assert.rejects(prod.documento(r.chave,'danfe','admin'),e=>e.code==='NAO_AUTORIZADA');
+    const out=await prod.transmitir(r.chave,'admin');assert.equal(out.estado,'autorizado');assert.equal(calls,1);
+    assert.equal((await prod.transmitir(r.chave,'admin')).estado,'autorizado');assert.equal(calls,1);
+    const xml=(await prod.documento(r.chave,'xml','admin')).toString();
+    assert.match(xml,/<nfeProc /);assert.match(xml,/<tpAmb>1<\/tpAmb>/);assert.match(xml,/<nProt>225260000000001<\/nProt>/);
+    assert.match(xml,/<qVol>4<\/qVol>/);assert.match(xml,/<pesoB>25.500<\/pesoB>/);assert.doesNotMatch(xml,/SEM VALOR FISCAL/);
+    await validarXsd(xml,'procNFe_v4.00.xsd');
+    const danfe=await prod.documento(r.chave,'danfe','admin');assert.equal(danfe.subarray(0,4).toString(),'%PDF');
+    const hist=await prod.status('123','0001','admin');assert.equal(hist.tentativas.length,1);assert.equal(hist.tentativas[0].autorizado,true);
+    const nova=await prod.previa('123','0001',{...ent,volumes:5},'admin');
+    await assert.rejects(prod.preparar('123','0001',{...ent,volumes:5},nova.revisao,'admin'),e=>e.code==='TENTATIVA_EXISTENTE');
+    assert.equal(calls,1);
+  }finally{await banco.close();}
+});
+
+test('produção: resposta perdida não permite segunda emissão nem confirma protocolo de homologação',async()=>{
+  const banco=await criarBancoFiscalFicticio();
+  try{
+    const ctx=contexto();ctx.rascunho.revisaoXml='a'.repeat(64);const config=configProducao(),ent=condicoesProd();
+    const pem=fs.readFileSync(path.join(dir,'a.crt'),'utf8');let calls=0,digest;
+    const prod=nfeProd.criarServico({pool:banco.pool,rascunho:{gerarContexto:async()=>ctx},certificado:{
+      assinarXmlProducao:svc.assinarXmlProducao,
+      enviarNfeProducao:async req=>{
+        calls++;
+        if(req.tipo==='autorizar'){digest=sefaz.dadosNfe(req.xml,CNPJ,req.chave,pem,'1').digest;throw new Error('Timeout simulado');}
+        return respostaNfe({tipo:'consultar',chave:req.chave,digest,amb:'2'});
+      }
+    },obterConfig:()=>JSON.stringify(config),habilitado:()=>true,agora:agoraProd});
+    const p=await prod.previa('123','0001',ent,'admin'),r=await prod.preparar('123','0001',ent,p.revisao,'admin');
+    assert.equal((await prod.transmitir(r.chave,'admin')).estado,'incerto');
+    assert.equal((await prod.transmitir(r.chave,'admin')).estado,'incerto');assert.equal(calls,1);
+    const outra={...ent,volumes:5},p2=await prod.previa('123','0001',outra,'admin');
+    await assert.rejects(prod.preparar('123','0001',outra,p2.revisao,'admin'),e=>e.code==='TENTATIVA_EXISTENTE');
+    await assert.rejects(prod.consultar(r.chave,'admin'),e=>e.code==='CONSULTA_AGUARDE');
+    await banco.pool.query("UPDATE public.fiscal_nfe_autorizacao_producao SET enviado_em=NOW()-INTERVAL '40 seconds' WHERE chave=$1",[r.chave]);
+    assert.equal((await prod.consultar(r.chave,'admin')).estado,'incerto');assert.equal(calls,2);
+    await assert.rejects(prod.documento(r.chave,'xml','admin'),e=>e.code==='NAO_AUTORIZADA');
+  }finally{await banco.close();}
+});
