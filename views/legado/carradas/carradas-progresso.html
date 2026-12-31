@@ -3049,7 +3049,7 @@
         const observacaoPedido = String(pedido.observacaoPedido || '').trim();
         const nomeCliente = escapeHtml(formatarNomeClienteExibicao(pedido.cliente?.nome || '-'));
         const nomeClienteHtml = pedido.cliente?.favorecido
-          ? `<a class="cliente-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent(pedido.cliente.favorecido)}" target="_blank" rel="noopener noreferrer">${nomeCliente}</a>`
+          ? `<a class="cliente-link" href="/pedidos-cliente?favorecido=${encodeURIComponent(pedido.cliente.favorecido)}" target="_blank" rel="noopener noreferrer">${nomeCliente}</a>`
           : nomeCliente;
         const telefoneCliente = pedido.cliente?.telefonePrincipal || pedido.resumoPedido?.cliente?.telefonePrincipal || '';
         const telefoneClienteFormatado = formatarTelefoneCliente(telefoneCliente);
@@ -3090,7 +3090,7 @@
             <tr class="cliente-subtotal">
               <td class="sticky-col"></td>
               ${FASES.map(fase => fase.codigo === 'PAGAMENTO_QUITADO'
-                ? `<td aria-label="Saldo restante dos pedidos do cliente">Saldo restante: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(clientesComSaldoIndisponivel.has(chaveCliente(pedido)) ? 'Indisponível' : formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(clientesComSaldoIndisponivel.has(chaveCliente(pedido)) ? 'Indisponível' : formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
+                ? `<td aria-label="Saldo restante dos pedidos do cliente">Saldo restante: ${(pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido) ? `<a class="cliente-subtotal-link" href="/pedidos-cliente?favorecido=${encodeURIComponent((pedido.cliente?.favorecido || pedido.resumoPedido?.cliente?.favorecido))}" target="_blank" rel="noopener noreferrer">${escapeHtml(clientesComSaldoIndisponivel.has(chaveCliente(pedido)) ? 'Indisponível' : formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}</a>` : `${escapeHtml(clientesComSaldoIndisponivel.has(chaveCliente(pedido)) ? 'Indisponível' : formatarMoeda(totaisClientes.get(chaveCliente(pedido)) / 100))}`}</td>`
                 : '<td></td>').join('')}
             </tr>` : ''}
         `;

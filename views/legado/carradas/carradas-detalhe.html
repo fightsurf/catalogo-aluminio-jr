@@ -641,7 +641,7 @@
             : 'Pedido -';
           const nomeCliente = escapeHtml(pedido.cliente?.nome || '-');
           const nomeClienteHtml = pedido.cliente?.favorecido
-            ? `<a class="cliente-link" href="/legado/pedidos-cliente?favorecido=${encodeURIComponent(pedido.cliente.favorecido)}" target="_blank" rel="noopener noreferrer">${nomeCliente}</a>`
+            ? `<a class="cliente-link" href="/pedidos-cliente?favorecido=${encodeURIComponent(pedido.cliente.favorecido)}" target="_blank" rel="noopener noreferrer">${nomeCliente}</a>`
             : nomeCliente;
           const cardsStatus = montarCardsStatusPedido(pedido, null, true);
 

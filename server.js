@@ -194,7 +194,11 @@ app.use('/', pedidosLegadoPageRoutes);
 app.use('/api/legado/clientes', clientesLegadoRoutes);
 app.use('/legado/clientes', clientesLegadoViewRoutes);
 app.use('/api/legado/pedidos-cliente', pedidosClienteApiRoutes);
-app.use('/legado/pedidos-cliente', pedidosClienteViewRoutes);
+app.use('/pedidos-cliente', pedidosClienteViewRoutes);
+app.get('/legado/pedidos-cliente', (req, res) => {
+  const inicio = req.originalUrl.indexOf('?');
+  return res.redirect(308, '/pedidos-cliente' + (inicio < 0 ? '' : req.originalUrl.slice(inicio)));
+});
 app.use('/api/legado/pedidos-insercao', pedidosInsercaoLegadoRoutes);
 app.use('/legado/pedidos-insercao', pedidosInsercaoLegadoViewRoutes);
 app.use('/api/legado/itens', itensLegadoRoutes);
